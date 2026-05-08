@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Policy Event",
+  "type": "object",
+  "required": ["event_id", "run_id", "task_id", "operation", "decision", "reason", "created_at"],
+  "properties": {
+    "event_id": {"type": "string", "minLength": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "task_id": {"type": "string", "minLength": 1},
+    "operation": {"enum": ["read", "write", "execute", "external_access", "secret_access", "docker", "kubernetes", "database", "kafka", "browser"]},
+    "decision": {"enum": ["allow", "deny", "requires_approval"]},
+    "target": {"type": "string"},
+    "reason": {"type": "string", "minLength": 1},
+    "approval_artifact": {"type": "string"},
+    "created_at": {"type": "string", "minLength": 1}
+  },
+  "additionalProperties": false
+}

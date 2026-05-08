@@ -1,0 +1,2010 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Length 3049 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 12 Tf
+(CodeFactory Post-Implementation Analysis) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Generated: 2026-05-07) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Updated after full runtime fallback implementation: 2026-05-07) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Summary) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This implementation applied the safe learning from the Claude Code reference analysis) Tj
+0 -13 Td
+/F1 10 Tf
+(without copying external source code. The work focused on user-facing harness) Tj
+0 -13 Td
+/F1 10 Tf
+(ergonomics, not runtime enforcement rewrites.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Implemented improvements:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Added Visioner and Interactive Agent command entries to project and global OpenCode) Tj
+0 -13 Td
+/F1 10 Tf
+(config.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Added a user-facing command catalog.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Added a runtime control-room README.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Added a generated human-readable dashboard status file.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Added file-backed runtime fallback when PostgreSQL/backend environment variables are) Tj
+0 -13 Td
+/F1 10 Tf
+(not configured.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Added project name and run id to runtime status artifacts for parallel IDE and) Tj
+0 -13 Td
+/F1 10 Tf
+(multi-system runs.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Added dashboard schema support for optional slice_id, requirement_id, and story_id.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Added intervention schema and intervention folder documentation.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Extended validation for user commands, file-first runtime behavior, dashboard status,) Tj
+0 -13 Td
+/F1 10 Tf
+(and intervention schema.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Added cf-runtime-push command and cf_runtime_push_push_outbox tool to push local) Tj
+0 -13 Td
+/F1 10 Tf
+(outbox events to backend/PostgreSQL later.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Added pushed-event archive path with receipt ids.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Ran the existing harness validator successfully.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Validation result:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(opencode harness validation ok) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Files Changed) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- project/opencode.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- global/.config/opencode/opencode.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- docs/codefactory-command-catalog.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.agent-runtime/current/README.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.agent-runtime/current/dashboard/status.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/schemas/dashboard-task-matrix.schema.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/schemas/intervention.schema.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/tools/cf_runtime.ts) Tj
+0 -13 Td
+/F1 10 Tf
+(- global/.config/opencode/tools/cf_runtime.ts) Tj
+0 -13 Td
+ET
+endstream
+endobj
+3 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 2 0 R >>
+endobj
+4 0 obj
+<< /Length 2444 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- project/.agent-runtime/current/interventions/README.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- tools/generate_dashboard_status.js) Tj
+0 -13 Td
+/F1 10 Tf
+(- tools/validate_opencode_harness.js) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/tools/cf_runtime_push.ts) Tj
+0 -13 Td
+/F1 10 Tf
+(- global/.config/opencode/tools/cf_runtime_push.ts) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.agent-runtime/current/archive/pushed-events/.gitkeep) Tj
+0 -13 Td
+/F1 10 Tf
+(- README.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- codefactory-platform/backend/README.md) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What Was Implemented) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(User-Facing Visioner Command) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added command:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(cf-vision) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- starts or resumes Visioner from a requirement document) Tj
+0 -13 Td
+/F1 10 Tf
+(- creates or updates vision, PRD, story map, functional slices, DAG, task packets,) Tj
+0 -13 Td
+/F1 10 Tf
+(dashboard state, and handoff artifacts) Tj
+0 -13 Td
+/F1 10 Tf
+(- reinforces PostgreSQL as source of truth) Tj
+0 -13 Td
+/F1 10 Tf
+(- prevents application implementation unless a complete task packet explicitly allows it) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- users no longer need to know whether /visioner exists) Tj
+0 -13 Td
+/F1 10 Tf
+(- command UX becomes explicit) Tj
+0 -13 Td
+/F1 10 Tf
+(- Visioner remains the long-running coordinator instead of a hidden concept) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(User-Facing Slice Inspection Command) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added command:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(cf-slices) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- shows functional slices and active task claims) Tj
+0 -13 Td
+/F1 10 Tf
+(- reads PostgreSQL and task-matrix.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- reports stale or empty local dashboard mirror clearly) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 2404 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- users can ask which slice is taken) Tj
+0 -13 Td
+/F1 10 Tf
+(- users can see owner, status, selected folder, blockers, evidence, and next action) Tj
+0 -13 Td
+/F1 10 Tf
+(- it reduces confusion when task-matrix.json has no visible rows) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(User-Facing Intervention Command) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added command:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(cf-intervene) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- routes requirement changes and direction changes to Interactive Agent) Tj
+0 -13 Td
+/F1 10 Tf
+(- records intervention) Tj
+0 -13 Td
+/F1 10 Tf
+(- identifies affected task branches) Tj
+0 -13 Td
+/F1 10 Tf
+(- notifies affected parent agents) Tj
+0 -13 Td
+/F1 10 Tf
+(- avoids stopping unrelated work) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- users get a safe way to change active work) Tj
+0 -13 Td
+/F1 10 Tf
+(- Interactive Agent becomes the official change-control channel) Tj
+0 -13 Td
+/F1 10 Tf
+(- mid-run changes become durable artifacts instead of chat-only instructions) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Task Explanation Command) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added command:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(cf-explain-task) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- explains one slice or task id from runtime state and local artifacts) Tj
+0 -13 Td
+/F1 10 Tf
+(- includes requirement, owner, status, acceptance criteria, files changed, tests,) Tj
+0 -13 Td
+/F1 10 Tf
+(evidence, blockers, review state, approval state, and next action) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- users can audit a single slice without reading raw JSON) Tj
+0 -13 Td
+/F1 10 Tf
+(- task explainability improves trust and debuggability) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Dashboard Sync Command) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added command:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 2214 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(cf-sync-dashboard) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- refreshes or diagnoses the local dashboard mirror) Tj
+0 -13 Td
+/F1 10 Tf
+(- preserves PostgreSQL as source of truth) Tj
+0 -13 Td
+/F1 10 Tf
+(- prevents inventing task rows from chat memory) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- users have a clear recovery path when the dashboard is empty or stale) Tj
+0 -13 Td
+/F1 10 Tf
+(- runtime-maintainer gets a bounded command for sync diagnosis) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Command Catalog) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(docs/codefactory-command-catalog.md) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- documents primary user commands) Tj
+0 -13 Td
+/F1 10 Tf
+(- documents existing harness commands) Tj
+0 -13 Td
+/F1 10 Tf
+(- identifies default agents, mutation behavior, outputs, and stop conditions) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- makes command behavior reviewable) Tj
+0 -13 Td
+/F1 10 Tf
+(- reduces ambiguity for users and agents) Tj
+0 -13 Td
+/F1 10 Tf
+(- follows the external reference pattern of a discoverable command system without) Tj
+0 -13 Td
+/F1 10 Tf
+(copying code) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Runtime Control Room README) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/README.md) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- explains runtime mirror files and folders) Tj
+0 -13 Td
+/F1 10 Tf
+(- documents how users inspect work) Tj
+0 -13 Td
+/F1 10 Tf
+(- states key runtime rules) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 2670 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- .agent-runtime/current becomes understandable to users) Tj
+0 -13 Td
+/F1 10 Tf
+(- runtime mirror artifacts are less opaque) Tj
+0 -13 Td
+/F1 10 Tf
+(- PostgreSQL versus file mirror responsibilities are clearer) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Generated Human-Readable Dashboard Status) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/dashboard/status.md) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- provides a generated human-readable status summary) Tj
+0 -13 Td
+/F1 10 Tf
+(- includes project name and run id for parallel run safety) Tj
+0 -13 Td
+/F1 10 Tf
+(- includes source-of-truth mode and PostgreSQL configured state) Tj
+0 -13 Td
+/F1 10 Tf
+(- clearly states that no task rows are currently visible in local task-matrix.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- points users to /cf-sync-dashboard, /cf-slices, and /cf-vision) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- users do not need to interpret empty JSON alone) Tj
+0 -13 Td
+/F1 10 Tf
+(- the dashboard has a plain-language entry point) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(File-First Runtime Fallback) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Updated:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.opencode/tools/cf_runtime.ts) Tj
+0 -13 Td
+/F1 10 Tf
+(global/.config/opencode/tools/cf_runtime.ts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- use PostgreSQL/backend only when CODEFACTORY_API_URL and CODEFACTORY_API_TOKEN are) Tj
+0 -13 Td
+/F1 10 Tf
+(configured) Tj
+0 -13 Td
+/F1 10 Tf
+(- otherwise use .agent-runtime/current files as the active runtime source) Tj
+0 -13 Td
+/F1 10 Tf
+(- write outbox events with postgres_push_pending: true) Tj
+0 -13 Td
+/F1 10 Tf
+(- allow later synchronization to PostgreSQL without blocking local work) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- local/offline work does not repeatedly try backend logging) Tj
+0 -13 Td
+/F1 10 Tf
+(- PII/PIR initiation can start without PostgreSQL environment variables) Tj
+0 -13 Td
+/F1 10 Tf
+(- parallel IDE or multi-system work can continue file-backed and sync later) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 2265 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 12 Tf
+(Parallel Run Identity) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Updated:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/status.json) Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/run.json) Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/dashboard/task-matrix.json) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- include project name) Tj
+0 -13 Td
+/F1 10 Tf
+(- include run id) Tj
+0 -13 Td
+/F1 10 Tf
+(- include source-of-truth mode) Tj
+0 -13 Td
+/F1 10 Tf
+(- include PostgreSQL configured state) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- dashboards from different IDEs or systems can be distinguished) Tj
+0 -13 Td
+/F1 10 Tf
+(- agents can avoid acting on the wrong run) Tj
+0 -13 Td
+/F1 10 Tf
+(- later PostgreSQL push can preserve origin identity) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Intervention Schema) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.opencode/schemas/intervention.schema.json) Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/interventions/README.md) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- standardize Interactive Agent direction-change records) Tj
+0 -13 Td
+/F1 10 Tf
+(- preserve project/run identity) Tj
+0 -13 Td
+/F1 10 Tf
+(- identify affected tasks) Tj
+0 -13 Td
+/F1 10 Tf
+(- document enforcement and unrelated-task policy) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- user changes become durable and replayable) Tj
+0 -13 Td
+/F1 10 Tf
+(- unrelated task branches can keep running safely) Tj
+0 -13 Td
+/F1 10 Tf
+(- interventions can be pushed to PostgreSQL later) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Runtime Outbox Push) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added command:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 12 0 R >>
+endobj
+14 0 obj
+<< /Length 2815 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(cf-runtime-push) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Added tool:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.opencode/tools/cf_runtime_push.ts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Purpose:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- read local JSON events from project/.agent-runtime/current/outbox) Tj
+0 -13 Td
+/F1 10 Tf
+(- require CODEFACTORY_API_URL and CODEFACTORY_API_TOKEN before pushing) Tj
+0 -13 Td
+/F1 10 Tf
+(- report pending count and stop if configuration is missing) Tj
+0 -13 Td
+/F1 10 Tf
+(- post events to /runtime/outbox when backend is configured) Tj
+0 -13 Td
+/F1 10 Tf
+(- archive successfully pushed events under) Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/archive/pushed-events) Tj
+0 -13 Td
+/F1 10 Tf
+(- include receipt ids, source file path, push time, backend receipt, and pushed event) Tj
+0 -13 Td
+/F1 10 Tf
+(body) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Why this helps:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- local/offline runs can work file-backed first) Tj
+0 -13 Td
+/F1 10 Tf
+(- events are not lost when PostgreSQL is unavailable) Tj
+0 -13 Td
+/F1 10 Tf
+(- synchronization can happen later when configuration appears) Tj
+0 -13 Td
+/F1 10 Tf
+(- pushed events become auditable and do not remain mixed with pending outbox files) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Architectural Impact) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The implementation improves the harness at the user-experience and observability layer.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Before:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Visioner existed as an agent but not as an obvious user command.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Interactive Agent existed but was not surfaced as the standard change-control path.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Users had to inspect raw runtime files to understand active work.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Empty task-matrix.json could be misread as proof that no work existed.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(After:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Visioner has a clear command entry point.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Interactive Agent has command entry points for slice inspection, interventions, and) Tj
+0 -13 Td
+/F1 10 Tf
+(task explanation.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Runtime files are documented.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Dashboard status has a human-readable scaffold.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Command behavior is documented in a catalog.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What Was Intentionally Not Implemented) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 14 0 R >>
+endobj
+16 0 obj
+<< /Length 2713 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(The following were not implemented in this pass:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- no copied source from the linked Claude Code repository) Tj
+0 -13 Td
+/F1 10 Tf
+(- no external dependency on the linked repository) Tj
+0 -13 Td
+/F1 10 Tf
+(- no runtime backend schema changes) Tj
+0 -13 Td
+/F1 10 Tf
+(- no new mutating policy bypasses) Tj
+0 -13 Td
+/F1 10 Tf
+(- no application feature implementation) Tj
+0 -13 Td
+/F1 10 Tf
+(- no automatic dashboard sync daemon) Tj
+0 -13 Td
+/F1 10 Tf
+(- no generated slash command file system because this repo stores commands inside) Tj
+0 -13 Td
+/F1 10 Tf
+(OpenCode JSON config) Tj
+0 -13 Td
+/F1 10 Tf
+(- no browser-rendered PDF output because no browser renderer was available on PATH) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Deeper Analysis: What Could Still Be Improved) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(PostgreSQL Push Verification Should Be Tested Against A Live) Tj
+0 -13 Td
+/F1 12 Tf
+(Backend) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- cf-runtime-push and cf_runtime_push_push_outbox exist.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Missing backend configuration is handled without repeated retries.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Successful push archiving is implemented.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Run an integration test with a live local backend.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Verify backend receipt shape and archive naming across real responses.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Add a fixture-based unit test for dry-run, missing-config, success, and failure cases.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: high.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Dashboard Status Should Be Auto-Regenerated On Changes) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- tools/generate_dashboard_status.js generates dashboard/status.md from local runtime) Tj
+0 -13 Td
+/F1 10 Tf
+(files.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Add a hook or runtime-maintainer command that regenerates status after task matrix) Tj
+0 -13 Td
+/F1 10 Tf
+(changes.) Tj
+0 -13 Td
+/F1 10 Tf
+(- If PostgreSQL is available, sync first and then render.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: high.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Command Execution Should Produce Receipts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+17 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 16 0 R >>
+endobj
+18 0 obj
+<< /Length 2429 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Command catalog documents required outputs.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Runtime receipts are not automatically tied to command invocation.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Add a command receipt schema.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Record command invocation, input summary, resolved agent, affected run id, affected) Tj
+0 -13 Td
+/F1 10 Tf
+(task ids, artifacts written, and result status.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: medium.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Intervention Records Should Be Validated Automatically) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- intervention.schema.json exists.) Tj
+0 -13 Td
+/F1 10 Tf
+(- interventions/README.md exists.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Ensure cf-intervene outputs match schema.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Add validator coverage for intervention files once real intervention records exist.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: high.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Task Matrix Producers Should Populate Functional Slice Ids) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Dashboard schema supports optional slice_id, requirement_id, and story_id.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Ensure planners and runtime tools populate these fields in each task row.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Include these fields in dashboard summaries and PostgreSQL tables.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: high.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Tool Catalog Should Be Generated From Tool Files) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- docs/codefactory-command-catalog.md is manually authored.) Tj
+0 -13 Td
+/F1 10 Tf
+(- No generated cf_* tool catalog exists yet.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+19 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 18 0 R >>
+endobj
+20 0 obj
+<< /Length 2612 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- Generate docs/codefactory-tool-catalog.md by scanning project/.opencode/tools/*.ts and) Tj
+0 -13 Td
+/F1 10 Tf
+(global/.config/opencode/tools/*.ts.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Extract exported tool names, descriptions, and whether each tool mutates state.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: medium.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Runtime Source-Of-Truth Conflicts Need A Visible Warning) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Docs state PostgreSQL wins over files.) Tj
+0 -13 Td
+/F1 10 Tf
+(- The dashboard does not show concrete conflict diagnostics.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Add a sync_diagnostics object to task-matrix.json.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Include last successful PostgreSQL read, last local write, stale reason, and recovery) Tj
+0 -13 Td
+/F1 10 Tf
+(action.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: medium.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Visioner Start Should Create A First-Class Run Bootstrap Artifact) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- cf-vision tells Visioner what to create.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Add a run-bootstrap.schema.json requiring requirement source, run id, selected folder,) Tj
+0 -13 Td
+/F1 10 Tf
+(user intent, forbidden assumptions, and initial blockers.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Store bootstrap records under project/.agent-runtime/current/bootstrap/.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: medium.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Slash Command Discoverability Depends On OpenCode UI Behavior) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Commands are in OpenCode JSON config.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Some UIs may not display all configured commands immediately.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Add a short docs/how-to-start-codefactory.md with both slash command and plain prompt) Tj
+0 -13 Td
+/F1 10 Tf
+(fallback.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Include troubleshooting for missing slash commands.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: low.) Tj
+0 -13 Td
+ET
+endstream
+endobj
+21 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 20 0 R >>
+endobj
+22 0 obj
+<< /Length 2706 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(PDF Generation Should Use A Real Renderer When Available) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- PDFs are generated through a minimal Node PDF writer.) Tj
+0 -13 Td
+/F1 10 Tf
+(- The HTML file has modern styling, but the PDF cannot preserve that styling without a) Tj
+0 -13 Td
+/F1 10 Tf
+(browser renderer.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Improvement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Add optional Playwright or Chromium-based PDF rendering when available.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Keep the Node-only PDF path as a fallback.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Priority: low.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Recommended Next Implementation Slice) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The next best slice is dashboard generation and command validation.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Acceptance criteria:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Validator checks all primary user commands exist in project and global config.) Tj
+0 -13 Td
+/F1 10 Tf
+(- dashboard/status.md is generated from task-matrix.json by a script.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Generated dashboard status includes counts by status, sync state, active owners,) Tj
+0 -13 Td
+/F1 10 Tf
+(blockers, and next actions.) Tj
+0 -13 Td
+/F1 10 Tf
+(- No runtime truth is invented when tasks is empty.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Harness validation passes.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Suggested files:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/tools/cf_runtime_push.ts) Tj
+0 -13 Td
+/F1 10 Tf
+(- tools/validate_opencode_harness.js) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.agent-runtime/current/outbox/*.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.agent-runtime/current/archive/pushed-events/) Tj
+0 -13 Td
+/F1 10 Tf
+(- codefactory-platform/backend/app.py) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Risk Assessment) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Risk level: low.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Reasons:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Changes are documentation and config command entries.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Runtime fallback changes are local/file-backed and preserve optional backend behavior.) Tj
+0 -13 Td
+/F1 10 Tf
+(- No runtime enforcement was weakened.) Tj
+0 -13 Td
+/F1 10 Tf
+(- No external source was copied.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Existing validator passes.) Tj
+0 -13 Td
+/F1 10 Tf
+(- No application code was modified.) Tj
+0 -13 Td
+ET
+endstream
+endobj
+23 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 22 0 R >>
+endobj
+24 0 obj
+<< /Length 1784 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Residual risks:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- OpenCode UI may require reload or restart before new commands appear.) Tj
+0 -13 Td
+/F1 10 Tf
+(- The static dashboard summary can become stale until generated automatically.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Command catalog can drift unless validation checks it.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Validation Evidence) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Command:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(node tools/validate_opencode_harness.js) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Result:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(opencode harness validation ok) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Conclusion) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The implementation safely adopted the most useful learning from the reference analysis:) Tj
+0 -13 Td
+/F1 10 Tf
+(make agentic workflow entry points explicit and inspectable. The harness is now easier) Tj
+0 -13 Td
+/F1 10 Tf
+(for a user to operate because Visioner, Interactive Agent, task explanation, slice) Tj
+0 -13 Td
+/F1 10 Tf
+(visibility, and dashboard sync are surfaced as commands and documented in local runtime) Tj
+0 -13 Td
+/F1 10 Tf
+(artifacts.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The next improvements should make these new documents executable and self-validating:) Tj
+0 -13 Td
+/F1 10 Tf
+(generated dashboard summaries, command validation, intervention schemas, and explicit) Tj
+0 -13 Td
+/F1 10 Tf
+(slice ids in the task matrix.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+25 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 24 0 R >>
+endobj
+26 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R 17 0 R 19 0 R 21 0 R 23 0 R 25 0 R] /Count 12 >>
+endobj
+27 0 obj
+<< /Type /Catalog /Pages 26 0 R >>
+endobj
+xref
+0 28
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000003180 00000 n 
+0000003307 00000 n 
+0000005803 00000 n 
+0000005930 00000 n 
+0000008386 00000 n 
+0000008513 00000 n 
+0000010779 00000 n 
+0000010906 00000 n 
+0000013629 00000 n 
+0000013758 00000 n 
+0000016076 00000 n 
+0000016205 00000 n 
+0000019073 00000 n 
+0000019202 00000 n 
+0000021968 00000 n 
+0000022097 00000 n 
+0000024579 00000 n 
+0000024708 00000 n 
+0000027373 00000 n 
+0000027502 00000 n 
+0000030261 00000 n 
+0000030390 00000 n 
+0000032227 00000 n 
+0000032356 00000 n 
+0000032489 00000 n 
+trailer
+<< /Size 28 /Root 27 0 R >>
+startxref
+32540
+%%EOF

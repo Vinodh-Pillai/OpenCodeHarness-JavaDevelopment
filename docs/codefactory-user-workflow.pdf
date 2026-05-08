@@ -1,0 +1,1473 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Length 3141 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 12 Tf
+(CodeFactory User Workflow Guide) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Generated: 2026-05-07) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Purpose) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This guide explains how a user should start and control a CodeFactory OpenCode project.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The intended user workflow is simple:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- The user starts Visioner to begin or resume a project.) Tj
+0 -13 Td
+/F1 10 Tf
+(- The user gives Visioner a requirement document or a requirement statement.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Visioner coordinates planning, slicing, delegation, validation, and closure.) Tj
+0 -13 Td
+/F1 10 Tf
+(- The user starts Interactive Agent only when they need to change direction, clarify) Tj
+0 -13 Td
+/F1 10 Tf
+(behavior, pause work, enforce a decision, or correct the run.) Tj
+0 -13 Td
+/F1 10 Tf
+(- The user does not manually start Developer, Tester, Architect, Product Owner, or Release) Tj
+0 -13 Td
+/F1 10 Tf
+(Agent for normal product delivery.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Should Project Config Copy Global Config?) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Do not copy every global OpenCode configuration file into every project by default.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use this rule:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Keep shared defaults in the global OpenCode configuration.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Put only project-specific rules, agents, hooks, skills, scopes, and conventions inside) Tj
+0 -13 Td
+/F1 10 Tf
+(the project.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Copy global config into the project only when the project must carry that behavior with) Tj
+0 -13 Td
+/F1 10 Tf
+(the repository.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Global configuration is best for stable defaults that apply to many projects, such as) Tj
+0 -13 Td
+/F1 10 Tf
+(common agent roles, safety rules, general skills, and personal or team defaults.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Project configuration is best for project-owned behavior, such as:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific AGENTS.md rules) Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific .opencode/agents/* overrides) Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific .opencode/rules/*) Tj
+0 -13 Td
+/F1 10 Tf
+(- required validation commands) Tj
+0 -13 Td
+/F1 10 Tf
+(- task packet conventions) Tj
+0 -13 Td
+/F1 10 Tf
+(- allowed folders and selected folder rules) Tj
+0 -13 Td
+/F1 10 Tf
+(- repo-specific skills) Tj
+0 -13 Td
+/F1 10 Tf
+(- repo-specific hooks) Tj
+0 -13 Td
+/F1 10 Tf
+(- product or harness-specific governance rules) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Avoid duplicating identical global files into the project because duplicated config) Tj
+0 -13 Td
+/F1 10 Tf
+(becomes harder to maintain. If a global rule changes, a copied project version can) Tj
+0 -13 Td
+/F1 10 Tf
+(silently drift and agents may follow the wrong rule.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+3 0 obj
+<< /Type /Page /Parent 20 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 2 0 R >>
+endobj
+4 0 obj
+<< /Length 2399 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(Copy or override only when there is a clear project reason.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Recommended Project Layout) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(A typical project should have a small local governance layer:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/) Tj
+0 -13 Td
+/F1 10 Tf
+(AGENTS.md) Tj
+0 -13 Td
+/F1 10 Tf
+(.opencode/) Tj
+0 -13 Td
+/F1 10 Tf
+(agents/) Tj
+0 -13 Td
+/F1 10 Tf
+(rules/) Tj
+0 -13 Td
+/F1 10 Tf
+(skills/) Tj
+0 -13 Td
+/F1 10 Tf
+(hooks/) Tj
+0 -13 Td
+/F1 10 Tf
+(config/) Tj
+0 -13 Td
+/F1 10 Tf
+(.agent-runtime/) Tj
+0 -13 Td
+/F1 10 Tf
+(current/) Tj
+0 -13 Td
+/F1 10 Tf
+(vision.md) Tj
+0 -13 Td
+/F1 10 Tf
+(pi.json) Tj
+0 -13 Td
+/F1 10 Tf
+(pir.json) Tj
+0 -13 Td
+/F1 10 Tf
+(dag.json) Tj
+0 -13 Td
+/F1 10 Tf
+(run.json) Tj
+0 -13 Td
+/F1 10 Tf
+(status.json) Tj
+0 -13 Td
+/F1 10 Tf
+(decisions.md) Tj
+0 -13 Td
+/F1 10 Tf
+(dashboard/) Tj
+0 -13 Td
+/F1 10 Tf
+(task-matrix.json) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The important distinction is:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- .opencode contains project instructions and behavior.) Tj
+0 -13 Td
+/F1 10 Tf
+(- .agent-runtime/current contains the active run mirror, handoffs, decisions, dashboard) Tj
+0 -13 Td
+/F1 10 Tf
+(state, and evidence.) Tj
+0 -13 Td
+/F1 10 Tf
+(- PostgreSQL is the operational source of truth when the runtime backend is enabled.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(How To Start Visioner With A Requirement Document) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Start Visioner with the requirement document as the primary input. The requirement) Tj
+0 -13 Td
+/F1 10 Tf
+(document can be a Markdown file, PDF, issue text, product brief, or pasted request.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use a prompt like this:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner, start a new CodeFactory run for this project.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Requirement document:) Tj
+0 -13 Td
+/F1 10 Tf
+(<path-to-requirement-document>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Create or update the vision, product requirements, story map, functional slices, DAG, task) Tj
+0 -13 Td
+/F1 10 Tf
+(packets, dashboard state, and handoff artifacts.) Tj
+0 -13 Td
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 20 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 3040 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use PostgreSQL as the operational source of truth and mirror durable artifacts under) Tj
+0 -13 Td
+/F1 10 Tf
+(.agent-runtime/current.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Do not implement application code unless a complete task packet explicitly assigns) Tj
+0 -13 Td
+/F1 10 Tf
+(implementation scope.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(If the requirement is still informal, use this prompt:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner, start a new project from this requirement statement:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<paste requirement here>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(First turn it into a clear requirement document. Ask me only for missing decisions that) Tj
+0 -13 Td
+/F1 10 Tf
+(block planning. Then create the story map, functional slices, execution DAG, task packets,) Tj
+0 -13 Td
+/F1 10 Tf
+(and dashboard state.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(If the project is already running, use:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner, resume the current run from PostgreSQL and .agent-runtime/current.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use the latest requirement document and continue from the active task matrix. Do not rely) Tj
+0 -13 Td
+/F1 10 Tf
+(on chat memory as the source of truth.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What Visioner Does) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner is the long-running coordinator.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner is responsible for:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- reading the requirement document) Tj
+0 -13 Td
+/F1 10 Tf
+(- creating or updating vision.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- requesting requirement enrichment from Product Strategist or Product Owner when needed) Tj
+0 -13 Td
+/F1 10 Tf
+(- asking Principal Planner to create PI, PIR, stories, and functional slices) Tj
+0 -13 Td
+/F1 10 Tf
+(- ensuring each implementation task has a complete task packet) Tj
+0 -13 Td
+/F1 10 Tf
+(- ensuring task packets define read scope, edit scope, execute scope, acceptance criteria,) Tj
+0 -13 Td
+/F1 10 Tf
+(validation, artifacts, review owner, risk, and stop condition) Tj
+0 -13 Td
+/F1 10 Tf
+(- coordinating downstream agents as subsessions) Tj
+0 -13 Td
+/F1 10 Tf
+(- keeping durable artifacts in .agent-runtime/current) Tj
+0 -13 Td
+/F1 10 Tf
+(- keeping dashboard status visible) Tj
+0 -13 Td
+/F1 10 Tf
+(- routing implementation to the correct bounded worker) Tj
+0 -13 Td
+/F1 10 Tf
+(- ensuring independent testing and review happen before acceptance) Tj
+0 -13 Td
+/F1 10 Tf
+(- requesting final approval before closure) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner should not behave like a free-form coding assistant. It should coordinate) Tj
+0 -13 Td
+/F1 10 Tf
+(governed delivery.) Tj
+0 -13 Td
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 20 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 2436 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What Interactive Agent Is For) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent is the user's control channel during an active run.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use Interactive Agent when you need to change anything after the run starts.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Examples:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- change priority) Tj
+0 -13 Td
+/F1 10 Tf
+(- add a new requirement) Tj
+0 -13 Td
+/F1 10 Tf
+(- remove a requirement) Tj
+0 -13 Td
+/F1 10 Tf
+(- clarify expected behavior) Tj
+0 -13 Td
+/F1 10 Tf
+(- pause a slice) Tj
+0 -13 Td
+/F1 10 Tf
+(- cancel a slice) Tj
+0 -13 Td
+/F1 10 Tf
+(- approve a tradeoff) Tj
+0 -13 Td
+/F1 10 Tf
+(- reject a direction) Tj
+0 -13 Td
+/F1 10 Tf
+(- enforce a policy decision) Tj
+0 -13 Td
+/F1 10 Tf
+(- tell agents to stop touching a folder) Tj
+0 -13 Td
+/F1 10 Tf
+(- ask why a slice is blocked) Tj
+0 -13 Td
+/F1 10 Tf
+(- request a status summary) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use a prompt like this:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent, apply this mid-run change:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<change request>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Affected tasks or slices:) Tj
+0 -13 Td
+/F1 10 Tf
+(<task ids, slice ids, or unknown>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Record the intervention, update runtime state, update the task matrix, and notify affected) Tj
+0 -13 Td
+/F1 10 Tf
+(agents without stopping unrelated work.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(If you do not know the task id, say so. Interactive Agent should locate the affected slice) Tj
+0 -13 Td
+/F1 10 Tf
+(from runtime state and the dashboard.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Where To See Which Functional Slice Is Taken) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The runtime source of truth is PostgreSQL.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The local user-visible mirror is:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/dashboard/task-matrix.json) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(That file should show the active task rows. Each task row should identify:) Tj
+0 -13 Td
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 20 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 2688 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- task id) Tj
+0 -13 Td
+/F1 10 Tf
+(- parent task id) Tj
+0 -13 Td
+/F1 10 Tf
+(- agent role) Tj
+0 -13 Td
+/F1 10 Tf
+(- status) Tj
+0 -13 Td
+/F1 10 Tf
+(- selected folder) Tj
+0 -13 Td
+/F1 10 Tf
+(- read scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- edit scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- required action) Tj
+0 -13 Td
+/F1 10 Tf
+(- acceptance criteria) Tj
+0 -13 Td
+/F1 10 Tf
+(- evidence) Tj
+0 -13 Td
+/F1 10 Tf
+(- retry count) Tj
+0 -13 Td
+/F1 10 Tf
+(- immediate parent agent) Tj
+0 -13 Td
+/F1 10 Tf
+(- previous status) Tj
+0 -13 Td
+/F1 10 Tf
+(- review or approval status when available) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Common statuses:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- planned: slice or task exists but is not ready to run) Tj
+0 -13 Td
+/F1 10 Tf
+(- ready: task is ready to be claimed) Tj
+0 -13 Td
+/F1 10 Tf
+(- claimed: an agent session has claimed it) Tj
+0 -13 Td
+/F1 10 Tf
+(- running: work is in progress) Tj
+0 -13 Td
+/F1 10 Tf
+(- handoff: work has been handed to another role) Tj
+0 -13 Td
+/F1 10 Tf
+(- blocked: work cannot continue without a decision or dependency) Tj
+0 -13 Td
+/F1 10 Tf
+(- failed: task failed) Tj
+0 -13 Td
+/F1 10 Tf
+(- retrying: parent approved a retry) Tj
+0 -13 Td
+/F1 10 Tf
+(- review: implementation is waiting for review or validation) Tj
+0 -13 Td
+/F1 10 Tf
+(- done: task is complete) Tj
+0 -13 Td
+/F1 10 Tf
+(- cancelled: task was intentionally stopped) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(If task-matrix.json has an empty tasks array, no local mirrored task rows are currently) Tj
+0 -13 Td
+/F1 10 Tf
+(visible. In that case, ask Visioner or Interactive Agent for a runtime status sync.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use this prompt:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent, show me the current functional slices and active task claims.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Read PostgreSQL runtime state and .agent-runtime/current/dashboard/task-matrix.json. If) Tj
+0 -13 Td
+/F1 10 Tf
+(the local dashboard mirror is stale or empty, refresh it or report why it cannot be) Tj
+0 -13 Td
+/F1 10 Tf
+(refreshed.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(How To Understand How A Slice Is Getting Done) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(A functional slice should be traceable through these artifacts:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- requirement or story that created the slice) Tj
+0 -13 Td
+/F1 10 Tf
+(- task packet for the slice) Tj
+0 -13 Td
+/F1 10 Tf
+(- task matrix row) Tj
+0 -13 Td
+/F1 10 Tf
+(- handoff records) Tj
+0 -13 Td
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 20 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 2817 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- implementation evidence) Tj
+0 -13 Td
+/F1 10 Tf
+(- validation evidence) Tj
+0 -13 Td
+/F1 10 Tf
+(- review verdict) Tj
+0 -13 Td
+/F1 10 Tf
+(- approval or closure record) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The task packet explains what the agent is allowed to do. It should include:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- objective) Tj
+0 -13 Td
+/F1 10 Tf
+(- selected folder) Tj
+0 -13 Td
+/F1 10 Tf
+(- read scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- edit scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- execute scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- acceptance criteria) Tj
+0 -13 Td
+/F1 10 Tf
+(- validation commands) Tj
+0 -13 Td
+/F1 10 Tf
+(- required artifacts) Tj
+0 -13 Td
+/F1 10 Tf
+(- review owner) Tj
+0 -13 Td
+/F1 10 Tf
+(- risk level) Tj
+0 -13 Td
+/F1 10 Tf
+(- consensus needs) Tj
+0 -13 Td
+/F1 10 Tf
+(- stop condition) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The task matrix shows who has the task and what state it is in.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Evidence shows what was changed and how it was validated.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Review verdicts show whether the task was approved or rejected.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(The Normal Delivery Flow) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The normal flow is:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(User starts Visioner with a requirement document.) Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner writes or updates the project vision.) Tj
+0 -13 Td
+/F1 10 Tf
+(Product roles clarify goals and acceptance expectations.) Tj
+0 -13 Td
+/F1 10 Tf
+(Principal Planner creates functional slices and a dependency DAG.) Tj
+0 -13 Td
+/F1 10 Tf
+(Architect reviews boundaries and contracts.) Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner or the planner creates complete task packets.) Tj
+0 -13 Td
+/F1 10 Tf
+(Developer performs only the bounded implementation assigned in the task packet.) Tj
+0 -13 Td
+/F1 10 Tf
+(Tester validates functional behavior.) Tj
+0 -13 Td
+/F1 10 Tf
+(UI Tester validates UI behavior when relevant.) Tj
+0 -13 Td
+/F1 10 Tf
+(Integration Agent validates contracts when relevant.) Tj
+0 -13 Td
+/F1 10 Tf
+(Security Reviewer checks sensitive surfaces when relevant.) Tj
+0 -13 Td
+/F1 10 Tf
+(Architect or Principal Engineer reviews higher-risk technical changes.) Tj
+0 -13 Td
+/F1 10 Tf
+(Product Owner approves expected behavior.) Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner closes the slice and updates the run state.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(As the user, you normally interact only at steps 1 and 14, or through Interactive Agent) Tj
+0 -13 Td
+/F1 10 Tf
+(when you need to change something mid-run.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What Good Slice Evidence Looks Like) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 20 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 12 0 R >>
+endobj
+14 0 obj
+<< /Length 2550 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(A completed functional slice should have evidence such as:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- files changed) Tj
+0 -13 Td
+/F1 10 Tf
+(- tests run) Tj
+0 -13 Td
+/F1 10 Tf
+(- validation command output or receipt) Tj
+0 -13 Td
+/F1 10 Tf
+(- screenshots or traces for UI work) Tj
+0 -13 Td
+/F1 10 Tf
+(- API contract validation for integration work) Tj
+0 -13 Td
+/F1 10 Tf
+(- security scan or review for sensitive work) Tj
+0 -13 Td
+/F1 10 Tf
+(- review verdict) Tj
+0 -13 Td
+/F1 10 Tf
+(- product approval when behavior changed) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(A slice should not be considered done just because code was written. It should be) Tj
+0 -13 Td
+/F1 10 Tf
+(considered done only when acceptance criteria and validation evidence match.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(How To Ask For Status) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use this prompt:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent, give me a user-level status report.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Show active functional slices, claimed tasks, blocked tasks, completed tasks, current) Tj
+0 -13 Td
+/F1 10 Tf
+(owners, evidence collected, and decisions needed from me.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(For a specific slice:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent, explain this slice:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<slice id or task id>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Tell me the requirement it came from, who owns it, what has been done, what evidence) Tj
+0 -13 Td
+/F1 10 Tf
+(exists, what remains, and whether it is blocked.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(How To Change Requirements Mid-Run) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use Interactive Agent, not Developer.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Prompt:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent, change the requirement as follows:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<new requirement or correction>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Update affected functional slices, task packets, dashboard rows, and handoff records. Tell) Tj
+0 -13 Td
+/F1 10 Tf
+(me which active work is impacted and which work can continue safely.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 20 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 14 0 R >>
+endobj
+16 0 obj
+<< /Length 3020 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent should record the intervention and route updates to the right roles.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(When To Stop And Ask The User) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Agents should stop and ask the user when:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- scope is unclear) Tj
+0 -13 Td
+/F1 10 Tf
+(- the requirement is missing a blocking decision) Tj
+0 -13 Td
+/F1 10 Tf
+(- a requested edit is outside the task packet scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- secret or .env access is required) Tj
+0 -13 Td
+/F1 10 Tf
+(- deployment target is not local or dev) Tj
+0 -13 Td
+/F1 10 Tf
+(- Kubernetes changes would affect shared or production environments) Tj
+0 -13 Td
+/F1 10 Tf
+(- application implementation is requested while the active goal is harness enhancement) Tj
+0 -13 Td
+/F1 10 Tf
+(only) Tj
+0 -13 Td
+/F1 10 Tf
+(- external repository assimilation could weaken safety, licensing clarity, or review gates) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Practical User Rules) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use these rules during normal work:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- Start with Visioner.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Change direction with Interactive Agent.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Do not manually assign Developer unless you are debugging the harness itself.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Keep project config minimal and project-specific.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Look at project/.agent-runtime/current/dashboard/task-matrix.json for the local task) Tj
+0 -13 Td
+/F1 10 Tf
+(matrix mirror.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Ask Interactive Agent to refresh or summarize runtime status if the dashboard looks) Tj
+0 -13 Td
+/F1 10 Tf
+(empty or stale.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Treat PostgreSQL as the source of truth when there is a mismatch between files and) Tj
+0 -13 Td
+/F1 10 Tf
+(runtime.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Require evidence before accepting a slice as complete.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Quick Start Prompt) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use this when beginning a new project:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner, start a new CodeFactory project from this requirement document:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<path or pasted requirement>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Create the vision, PRD, story map, functional slices, DAG, task packets, and dashboard) Tj
+0 -13 Td
+/F1 10 Tf
+(state. Use PostgreSQL as the operational source of truth and mirror durable artifacts) Tj
+0 -13 Td
+/F1 10 Tf
+(under .agent-runtime/current. Ask me only for blocking decisions. Do not implement) Tj
+0 -13 Td
+/F1 10 Tf
+(application code until each implementation task has a complete task packet.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Quick Status Prompt) Tj
+0 -13 Td
+ET
+endstream
+endobj
+17 0 obj
+<< /Type /Page /Parent 20 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 16 0 R >>
+endobj
+18 0 obj
+<< /Length 1203 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use this after work has started:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent, show me which functional slice is currently taken and how it is getting) Tj
+0 -13 Td
+/F1 10 Tf
+(done.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Include task id, owner agent, status, selected folder, acceptance criteria, files changed,) Tj
+0 -13 Td
+/F1 10 Tf
+(tests run, evidence, blockers, and next action.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Quick Change Prompt) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use this to alter a running project:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent, apply this change to the active run:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<change>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Record the intervention, identify affected slices, update task packets and dashboard) Tj
+0 -13 Td
+/F1 10 Tf
+(state, notify affected agents, and do not stop unrelated work.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+19 0 obj
+<< /Type /Page /Parent 20 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 18 0 R >>
+endobj
+20 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R 17 0 R 19 0 R] /Count 9 >>
+endobj
+21 0 obj
+<< /Type /Catalog /Pages 20 0 R >>
+endobj
+xref
+0 22
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000003272 00000 n 
+0000003399 00000 n 
+0000005850 00000 n 
+0000005977 00000 n 
+0000009069 00000 n 
+0000009196 00000 n 
+0000011684 00000 n 
+0000011811 00000 n 
+0000014552 00000 n 
+0000014681 00000 n 
+0000017551 00000 n 
+0000017680 00000 n 
+0000020283 00000 n 
+0000020412 00000 n 
+0000023485 00000 n 
+0000023614 00000 n 
+0000024870 00000 n 
+0000024999 00000 n 
+0000025110 00000 n 
+trailer
+<< /Size 22 /Root 21 0 R >>
+startxref
+25161
+%%EOF

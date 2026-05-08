@@ -1,0 +1,1178 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Length 3492 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 12 Tf
+(CodeFactory OpenCode Harness Capability And Gap Report) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Generated: 2026-05-07) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Executive Summary) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The CodeFactory OpenCode harness is a governed agentic runtime for turning OpenCode) Tj
+0 -13 Td
+/F1 10 Tf
+(sessions into bounded task workers. Its strongest capabilities are role separation,) Tj
+0 -13 Td
+/F1 10 Tf
+(task-packet based scope control, tool permissioning, path safety rules, PostgreSQL-backed) Tj
+0 -13 Td
+/F1 10 Tf
+(runtime intelligence, local artifact handoff, model-routing separation, and) Tj
+0 -13 Td
+/F1 10 Tf
+(validation-oriented workflow gates.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness should use Git-tracked files as the governance and review source for rules,) Tj
+0 -13 Td
+/F1 10 Tf
+(agents, tools, schemas, task packet templates, and durable human-readable artifacts.) Tj
+0 -13 Td
+/F1 10 Tf
+(PostgreSQL should be used for async runtime intelligence, synthetic datasets, scenario) Tj
+0 -13 Td
+/F1 10 Tf
+(coverage, task claims, locks, dashboard indexing, policy events, receipts, and replay) Tj
+0 -13 Td
+/F1 10 Tf
+(metadata.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The key remaining challenge is enforcement depth. The harness must make written rules) Tj
+0 -13 Td
+/F1 10 Tf
+(executable through runtime policy checks, machine-readable receipts, dashboard) Tj
+0 -13 Td
+/F1 10 Tf
+(synchronization, concurrency-safe locking, edge-case regression tests, and no-hardcoding) Tj
+0 -13 Td
+/F1 10 Tf
+(controls.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What The Harness Is) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness upgrades CodeFactory from isolated agents and skills into a governed runtime.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Core principles:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- PostgreSQL stores queryable operational and test intelligence.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Files under .agent-runtime/current are local mirrors and handoff artifacts.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Git-tracked files remain the governance source for rules, tools, schemas, and reviews.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Agents must not rely on chat memory as authoritative state.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Every autonomous implementation requires a complete task packet.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Every mutating action must be tied to a task packet and checked against runtime scope.) Tj
+0 -13 Td
+/F1 10 Tf
+(- GPT-5.5 owns requirements analysis, planning, architecture, risk decisions, review, and) Tj
+0 -13 Td
+/F1 10 Tf
+(final verification.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Local LLM workers may perform implementation and async runtime calls, but final) Tj
+0 -13 Td
+/F1 10 Tf
+(acceptance returns to GPT-5.5.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Current Capability) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Governance And Role Separation) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness defines specialized roles for product, planning, architecture, development,) Tj
+0 -13 Td
+/F1 10 Tf
+(testing, UI testing, integration, security, release, database review, documentation, and) Tj
+0 -13 Td
+/F1 10 Tf
+(runtime maintenance. This reduces the risk that one agent implements and approves its own) Tj
+0 -13 Td
+ET
+endstream
+endobj
+3 0 obj
+<< /Type /Page /Parent 16 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 2 0 R >>
+endobj
+4 0 obj
+<< /Length 2965 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(work.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Task Packet Discipline) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Autonomous work is bounded by task packets containing objective, selected folder, read) Tj
+0 -13 Td
+/F1 10 Tf
+(scope, edit scope, execute scope, acceptance criteria, validation, artifacts, review) Tj
+0 -13 Td
+/F1 10 Tf
+(owner, risk level, consensus needs, and stop condition.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Path Safety) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness requires canonical project-root-relative paths. It rejects traversal,) Tj
+0 -13 Td
+/F1 10 Tf
+(out-of-root paths, UNC paths, hidden secret paths, and ambiguous edit targets unless) Tj
+0 -13 Td
+/F1 10 Tf
+(explicitly registered and approved.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Tool And Permission Model) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness uses custom tools and MCP tools for runtime state, messages, artifacts,) Tj
+0 -13 Td
+/F1 10 Tf
+(context, writes, tests, Docker, Kubernetes, PostgreSQL, Kafka, Gradle, Spring inspection,) Tj
+0 -13 Td
+/F1 10 Tf
+(Git/GitHub read-only operations, OpenAPI, security scans, product flows, scope audit,) Tj
+0 -13 Td
+/F1 10 Tf
+(vision UI, and run matrices.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Async PostgreSQL Runtime Intelligence) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(PostgreSQL should store runtime and test intelligence without slowing agents down. Local) Tj
+0 -13 Td
+/F1 10 Tf
+(LLM workers and agents enqueue events through a runtime outbox. The backend persists) Tj
+0 -13 Td
+/F1 10 Tf
+(events asynchronously and refreshes dashboard state.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(PostgreSQL should store:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- synthetic datasets and generation seeds) Tj
+0 -13 Td
+/F1 10 Tf
+(- test scenarios and edge-case catalogs) Tj
+0 -13 Td
+/F1 10 Tf
+(- requirements-to-scenario coverage) Tj
+0 -13 Td
+/F1 10 Tf
+(- task claims and edit locks) Tj
+0 -13 Td
+/F1 10 Tf
+(- policy events) Tj
+0 -13 Td
+/F1 10 Tf
+(- validation, review, approval, and recovery receipt indexes) Tj
+0 -13 Td
+/F1 10 Tf
+(- dashboard state) Tj
+0 -13 Td
+/F1 10 Tf
+(- failure analytics) Tj
+0 -13 Td
+/F1 10 Tf
+(- observability events and replay metadata) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Local Artifact Mirror) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(.agent-runtime/current remains useful for local handoff, audit evidence, restart) Tj
+0 -13 Td
+/F1 10 Tf
+(inspection, and Git-reviewable artifacts. It should mirror the important PostgreSQL state) Tj
+0 -13 Td
+/F1 10 Tf
+(but should not be the only runtime coordination mechanism when concurrency matters.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Model Routing) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 16 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 2913 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness separates intelligence, implementation, and verification. GPT-5.5 handles) Tj
+0 -13 Td
+/F1 10 Tf
+(high-judgment work and final verification. Local implementation models can perform bounded) Tj
+0 -13 Td
+/F1 10 Tf
+(work and enqueue runtime updates.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Validation Orientation) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness includes validation scripts and should continue evolving toward linter-style) Tj
+0 -13 Td
+/F1 10 Tf
+(validation for rules, agents, tools, schemas, permissions, task packets, receipts, and) Tj
+0 -13 Td
+/F1 10 Tf
+(edge-case coverage.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What Is Missing For Efficient Edge-Case Coverage) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Runtime Enforcement Must Match Written Policy) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Written rules are not enough. Every mutating tool must call a central policy layer before) Tj
+0 -13 Td
+/F1 10 Tf
+(execution.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Required:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- mandatory run_id and task_id for mutating operations) Tj
+0 -13 Td
+/F1 10 Tf
+(- scope checks for read, write, execute, external access, Docker, Kubernetes, database,) Tj
+0 -13 Td
+/F1 10 Tf
+(Kafka, browser, and filesystem actions) Tj
+0 -13 Td
+/F1 10 Tf
+(- deny-by-default when task context is missing or ambiguous) Tj
+0 -13 Td
+/F1 10 Tf
+(- policy events recorded asynchronously to PostgreSQL) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Dashboard Contract Must Be Fully Materialized) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The dashboard needs a complete task matrix, not just prose status.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Required:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- run id, task id, parent task id, status, owner role, session id, selected folder, risk) Tj
+0 -13 Td
+/F1 10 Tf
+(level, retry count, blocker id, validation receipts, review decisions, last event id,) Tj
+0 -13 Td
+/F1 10 Tf
+(updated time, and sync status) Tj
+0 -13 Td
+/F1 10 Tf
+(- sync states: synced, sync_pending, sync_failed) Tj
+0 -13 Td
+/F1 10 Tf
+(- automatic blocker creation on sync failure) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Concurrency And Locking Need Hard Guarantees) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Files alone cannot safely prevent two agents from claiming or editing the same work.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Required:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- atomic PostgreSQL task claims) Tj
+0 -13 Td
+/F1 10 Tf
+(- edit locks by canonical path or overlapping glob) Tj
+0 -13 Td
+/F1 10 Tf
+(- lease expiration and heartbeat tracking) Tj
+0 -13 Td
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 16 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 2502 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- stale lock recovery) Tj
+0 -13 Td
+/F1 10 Tf
+(- conflict detection before writes) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Edge-Case Regression Matrix Is Incomplete) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness needs automated negative and adversarial tests.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Required tests:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- relative, absolute in-root, absolute out-of-root, Windows drive, UNC, home, traversal,) Tj
+0 -13 Td
+/F1 10 Tf
+(glob, hidden secret, symlink, and junction paths) Tj
+0 -13 Td
+/F1 10 Tf
+(- missing task packet fields) Tj
+0 -13 Td
+/F1 10 Tf
+(- read/edit/execute scope separation) Tj
+0 -13 Td
+/F1 10 Tf
+(- disabled or unknown tools) Tj
+0 -13 Td
+/F1 10 Tf
+(- missing configuration) Tj
+0 -13 Td
+/F1 10 Tf
+(- concurrent claims and overlapping locks) Tj
+0 -13 Td
+/F1 10 Tf
+(- stale lock recovery) Tj
+0 -13 Td
+/F1 10 Tf
+(- retry exhaustion) Tj
+0 -13 Td
+/F1 10 Tf
+(- forbidden secrets) Tj
+0 -13 Td
+/F1 10 Tf
+(- unapproved operational mutation) Tj
+0 -13 Td
+/F1 10 Tf
+(- application edits during harness-only objectives) Tj
+0 -13 Td
+/F1 10 Tf
+(- hardcoded domain constants where configuration is required) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Failure Recovery Must Be Systematic) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Failures must be classified and retried within bounds.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Required failure classes:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- invalid_tool) Tj
+0 -13 Td
+/F1 10 Tf
+(- permission_denied) Tj
+0 -13 Td
+/F1 10 Tf
+(- path_denied) Tj
+0 -13 Td
+/F1 10 Tf
+(- missing_context) Tj
+0 -13 Td
+/F1 10 Tf
+(- validation_failed) Tj
+0 -13 Td
+/F1 10 Tf
+(- flaky_test) Tj
+0 -13 Td
+/F1 10 Tf
+(- timeout) Tj
+0 -13 Td
+/F1 10 Tf
+(- dependency_unavailable) Tj
+0 -13 Td
+/F1 10 Tf
+(- model_failure) Tj
+0 -13 Td
+/F1 10 Tf
+(- conflicting_edit) Tj
+0 -13 Td
+/F1 10 Tf
+(- stale_lock) Tj
+0 -13 Td
+/F1 10 Tf
+(- policy_conflict) Tj
+0 -13 Td
+/F1 10 Tf
+(- unknown) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Every failure needs retry count, max retries, immediate parent owner, escalation owner,) Tj
+0 -13 Td
+/F1 10 Tf
+(recovery artifact, and sibling-continuation decision.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Verification Must Be Multi-Layered) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Required verification layers:) Tj
+0 -13 Td
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 16 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 2946 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- static harness linting) Tj
+0 -13 Td
+/F1 10 Tf
+(- schema validation) Tj
+0 -13 Td
+/F1 10 Tf
+(- unit tests for policy and path logic) Tj
+0 -13 Td
+/F1 10 Tf
+(- integration tests for backend runtime state and async outbox persistence) Tj
+0 -13 Td
+/F1 10 Tf
+(- negative tests for forbidden actions) Tj
+0 -13 Td
+/F1 10 Tf
+(- end-to-end dry run of Product Owner -> Planner -> Architect -> Worker -> Tester ->) Tj
+0 -13 Td
+/F1 10 Tf
+(Reviewer -> Leader Decision) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Operational Tools Need Safer Mutation Gates) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Docker, Kubernetes, PostgreSQL, Kafka, browser, filesystem, and external network mutation) Tj
+0 -13 Td
+/F1 10 Tf
+(must default to read-only unless explicitly authorized.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Required evidence:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- local/dev environment proof) Tj
+0 -13 Td
+/F1 10 Tf
+(- task packet mutation scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- approval artifact for medium/high risk) Tj
+0 -13 Td
+/F1 10 Tf
+(- dry-run or preview when supported) Tj
+0 -13 Td
+/F1 10 Tf
+(- rollback plan) Tj
+0 -13 Td
+/F1 10 Tf
+(- validation receipt after mutation) Tj
+0 -13 Td
+/F1 10 Tf
+(- policy allow event) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Observability And Replay Are Under-Specified) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Every event should include correlation IDs for run, task, session, tool call, policy) Tj
+0 -13 Td
+/F1 10 Tf
+(decision, artifact, and receipt. A new agent should be able to replay the run from) Tj
+0 -13 Td
+/F1 10 Tf
+(PostgreSQL plus artifacts without chat memory.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(No Hardcoding Or Assumptions) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Agents must not invent domain constants, pricing rules, thresholds, rates, regulatory) Tj
+0 -13 Td
+/F1 10 Tf
+(values, model endpoints, credentials, ports, or environment assumptions.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Example: if LTV > 80 affects baseRate, the value must come from a configuration file,) Tj
+0 -13 Td
+/F1 10 Tf
+(PostgreSQL reference/configuration table, approved task packet, synthetic dataset) Tj
+0 -13 Td
+/F1 10 Tf
+(metadata, or explicit requirement artifact. If the source is missing, the correct behavior) Tj
+0 -13 Td
+/F1 10 Tf
+(is to record a blocker, not hallucinate a plausible value.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Acceptance Gates Need Machine-Readable Receipts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Acceptance should not depend only on prose summaries.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Required receipts:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- validation receipt) Tj
+0 -13 Td
+/F1 10 Tf
+(- review decision) Tj
+0 -13 Td
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 16 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 2806 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- approval receipt) Tj
+0 -13 Td
+/F1 10 Tf
+(- policy event) Tj
+0 -13 Td
+/F1 10 Tf
+(- recovery receipt) Tj
+0 -13 Td
+/F1 10 Tf
+(- operational mutation receipt) Tj
+0 -13 Td
+/F1 10 Tf
+(- data configuration receipt) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Each receipt should include run id, task id, receipt id, status, evidence paths, commands) Tj
+0 -13 Td
+/F1 10 Tf
+(where applicable, configuration sources, and created time.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Skill And Agent Metadata Validation Needs Completion) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Every agent and skill should have complete metadata: description, mode, permissions,) Tj
+0 -13 Td
+/F1 10 Tf
+(trigger conditions, allowed tools, denied surfaces, output artifacts, and escalation) Tj
+0 -13 Td
+/F1 10 Tf
+(owner.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Product/Application Boundary Needs Stronger Checks) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(When the objective is harness improvement, application source edits must be rejected) Tj
+0 -13 Td
+/F1 10 Tf
+(unless a task packet explicitly authorizes application implementation.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Required:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- path classification for harness, docs, runtime artifacts, generated evidence,) Tj
+0 -13 Td
+/F1 10 Tf
+(application source, dependency, secret, and external paths) Tj
+0 -13 Td
+/F1 10 Tf
+(- automated rejection of out-of-bound application edits) Tj
+0 -13 Td
+/F1 10 Tf
+(- consensus artifact before scope expansion) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Priority Roadmap) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Priority 1: Make Policy Runtime-Enforced) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Route every mutating operation through a central policy engine. Deny by default when task) Tj
+0 -13 Td
+/F1 10 Tf
+(context or configuration is missing.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Priority 2: Complete Runtime State And Dashboard Contracts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use PostgreSQL for operational state and .agent-runtime/current/dashboard/task-matrix.json) Tj
+0 -13 Td
+/F1 10 Tf
+(as the local mirror.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Priority 3: Add Edge-Case Regression Suite) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Automate the edge-case matrix so policy, path, lock, receipt, secret, and operational) Tj
+0 -13 Td
+/F1 10 Tf
+(boundaries are continuously tested.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Priority 4: Standardize Evidence Receipts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 16 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 12 0 R >>
+endobj
+14 0 obj
+<< /Length 2661 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use JSON schemas for task packets, dashboard state, evidence receipts, policy events, and) Tj
+0 -13 Td
+/F1 10 Tf
+(recovery receipts.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Priority 5: Harden Operational And Secret Boundaries) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Deny secrets and production/shared environment mutation by default. Require explicit) Tj
+0 -13 Td
+/F1 10 Tf
+(registration, approval, and rollback evidence.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Priority 6: Improve Observability And Replay) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Add correlation IDs, structured event logs, metrics, and replay support.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Definition Of An Efficient Edge-Case-Ready Harness) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness is efficient and edge-case-ready when:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- every mutating action is tied to a valid task packet) Tj
+0 -13 Td
+/F1 10 Tf
+(- every path and command is checked against runtime scope before execution) Tj
+0 -13 Td
+/F1 10 Tf
+(- every task claim is atomic and conflict-safe) Tj
+0 -13 Td
+/F1 10 Tf
+(- every failure is classified, retried within bounds, escalated correctly, and recorded) Tj
+0 -13 Td
+/F1 10 Tf
+(durably) Tj
+0 -13 Td
+/F1 10 Tf
+(- every acceptance criterion has machine-readable evidence) Tj
+0 -13 Td
+/F1 10 Tf
+(- every reviewer decision is independently reproducible) Tj
+0 -13 Td
+/F1 10 Tf
+(- every operational mutation has environment proof, approval, and rollback evidence) Tj
+0 -13 Td
+/F1 10 Tf
+(- every secret or external path access is denied unless explicitly registered) Tj
+0 -13 Td
+/F1 10 Tf
+(- every run can be resumed from PostgreSQL and artifacts without chat memory) Tj
+0 -13 Td
+/F1 10 Tf
+(- every important edge case has an automated regression test) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Bottom Line) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness already has a strong governance model and useful role, tool, path, and) Tj
+0 -13 Td
+/F1 10 Tf
+(validation concepts. To become efficient under edge cases, it needs executable policy) Tj
+0 -13 Td
+/F1 10 Tf
+(enforcement, async PostgreSQL runtime intelligence, complete dashboard state,) Tj
+0 -13 Td
+/F1 10 Tf
+(transaction-safe locks, systematic failure recovery, layered verification, no-hardcoding) Tj
+0 -13 Td
+/F1 10 Tf
+(controls, machine-readable receipts, and stronger product/application boundary checks.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 16 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 14 0 R >>
+endobj
+16 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R] /Count 7 >>
+endobj
+17 0 obj
+<< /Type /Catalog /Pages 16 0 R >>
+endobj
+xref
+0 18
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000003623 00000 n 
+0000003750 00000 n 
+0000006767 00000 n 
+0000006894 00000 n 
+0000009859 00000 n 
+0000009986 00000 n 
+0000012540 00000 n 
+0000012667 00000 n 
+0000015666 00000 n 
+0000015795 00000 n 
+0000018654 00000 n 
+0000018783 00000 n 
+0000021497 00000 n 
+0000021626 00000 n 
+0000021723 00000 n 
+trailer
+<< /Size 18 /Root 17 0 R >>
+startxref
+21774
+%%EOF

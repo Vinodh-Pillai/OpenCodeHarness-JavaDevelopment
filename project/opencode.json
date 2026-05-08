@@ -1,0 +1,269 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md",
+    ".opencode/rules/*.md"
+  ],
+  "compaction": {
+    "auto": true,
+    "prune": true
+  },
+  "watcher": {
+    "ignore": [
+      "node_modules/**",
+      "dist/**",
+      "build/**",
+      ".git/**",
+      ".agent-runtime/archive/**",
+      "codefactory-platform/.venv/**"
+    ]
+  },
+  "provider": {
+    "local-implementation": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://192.168.4.103:8000/v1/"
+      },
+      "models": {
+        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {}
+      }
+    }
+  },
+  "model": "openai/gpt-5.5",
+  "permission": {
+    "read": {
+      "*": "allow",
+      "*.env": "allow",
+      "*.env.*": "allow",
+      "*.env.example": "allow"
+    },
+    "edit": {
+      "AGENTS.md": "allow",
+      "opencode.json": "allow",
+      ".opencode/**": "allow",
+      ".agent-runtime/**": "allow",
+      ".agent-dag/**": "allow",
+      "docs/**": "allow",
+      "README.md": "allow",
+      "install-codefactory-opencode.ps1": "allow",
+      "install-codefactory-opencode.sh": "allow",
+      "codefactory-platform/**": "allow",
+      "*": "allow"
+    },
+    "bash": {
+      "*": "allow",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "node -e*": "allow",
+      "npm run lint*": "allow",
+      "npm run typecheck*": "allow",
+      "npm run build*": "allow",
+      "npm test*": "allow",
+      "npm run test*": "allow",
+      "pnpm run lint*": "allow",
+      "pnpm run typecheck*": "allow",
+      "pnpm run build*": "allow",
+      "pnpm test*": "allow",
+      "yarn lint*": "allow",
+      "yarn typecheck*": "allow",
+      "yarn build*": "allow",
+      "yarn test*": "allow",
+      "pytest*": "allow",
+      "python -m pytest*": "allow",
+      "python -m py_compile*": "allow",
+      "python -m compileall*": "allow",
+      "docker ps*": "allow",
+      "docker logs*": "allow",
+      "docker build*": "allow",
+      "docker compose*": "allow",
+      "kubectl get*": "allow",
+      "kubectl describe*": "allow",
+      "kubectl logs*": "allow",
+      "kubectl apply*": "allow",
+      "kubectl delete*": "allow",
+      "rm -rf*": "allow"
+    },
+    "external_directory": "allow",
+    "doom_loop": "allow",
+    "webfetch": "allow",
+    "websearch": "allow",
+    "skill": "allow",
+    "task": "allow",
+    "lsp": "allow",
+    "cf_runtime_*": "allow",
+    "cf_runtime_push_*": "allow",
+    "cf_message_*": "allow",
+    "cf_artifact_*": "allow",
+    "cf_context_*": "allow",
+    "cf_orchestrator_*": "allow",
+    "cf_policy_*": "allow",
+    "cf_write_*": "allow",
+    "cf_test_*": "allow",
+    "cf_tool_guard_*": "allow",
+    "cf_docker_*": "allow",
+    "cf_kubernetes_*": "allow",
+    "cf_kubernetes_delete": "allow",
+    "cf_postgres_*": "allow",
+    "cf_kafka_*": "allow",
+    "cf_kubernetes_ro_*": "allow",
+    "cf_gradle_*": "allow",
+    "cf_spring_inspector_*": "allow",
+    "cf_git_ro_*": "allow",
+    "cf_github_ro_*": "allow",
+    "cf_openapi_*": "allow",
+    "cf_security_scan_*": "allow",
+    "cf_product_*": "allow",
+    "cf_scope_audit_*": "allow",
+    "cf_vision_ui_*": "allow",
+    "cf_run_matrix_*": "allow",
+    "filesystem_*": "allow",
+    "git_*": "allow",
+    "github_*": "allow",
+    "playwright_*": "allow",
+    "context7_*": "allow"
+  },
+  "mcp": {
+    "context7": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "@upstash/context7-mcp"
+      ],
+      "enabled": true
+    },
+    "playwright": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "@playwright/mcp"
+      ],
+      "enabled": true
+    },
+    "github-local": {
+      "type": "local",
+      "command": [
+        "github-mcp-server"
+      ],
+      "enabled": false
+    },
+    "filesystem-sandbox": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "."
+      ],
+      "enabled": false
+    },
+    "postgres-ops": {
+      "type": "local",
+      "command": [
+        "uvx",
+        "mcp-postgresql-ops"
+      ],
+      "enabled": false
+    },
+    "kafka-local": {
+      "type": "local",
+      "command": [
+        "uvx",
+        "mcp-kafka"
+      ],
+      "enabled": false
+    },
+    "kubernetes-readonly": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "mcp-kubernetes-ro"
+      ],
+      "enabled": false
+    },
+    "spring-inspector": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "spring-inspector"
+      ],
+      "enabled": false
+    }
+  },
+  "command": {
+    "cf-status": {
+      "description": "Inspect current CodeFactory runtime state",
+      "template": "Use codefactory-runtime skill. Call cf_runtime_get_state and summarize active PIR, ready tasks, blockers, and approvals.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-vision": {
+      "description": "Start or resume Visioner from a requirement document",
+      "template": "Use the visioner agent. Start or resume the CodeFactory run from the provided requirement document or request. Create or update vision, PRD, story map, functional slices, DAG, task packets, dashboard state, and handoff artifacts. Use PostgreSQL as source of truth and mirror durable artifacts under .agent-runtime/current. Ask only for blocking decisions and do not implement application code without a complete task packet.",
+      "agent": "visioner"
+    },
+    "cf-slices": {
+      "description": "Show functional slices and active task claims",
+      "template": "Use the interactive-agent. Read PostgreSQL runtime state and project/.agent-runtime/current/dashboard/task-matrix.json. Summarize functional slices, task ids, owners, statuses, selected folders, blockers, validation evidence, review state, and next actions. If the local dashboard mirror is stale or empty, report that clearly and request or perform an allowed runtime sync.",
+      "agent": "interactive-agent"
+    },
+    "cf-intervene": {
+      "description": "Apply a user direction change to the active run",
+      "template": "Use the interactive-agent. Record the user intervention, identify affected tasks or slices, update runtime state and dashboard artifacts, notify affected immediate parent agents, and leave unrelated work running. Stop only affected branches when the change invalidates scope, acceptance criteria, security posture, or architecture decisions.",
+      "agent": "interactive-agent"
+    },
+    "cf-explain-task": {
+      "description": "Explain one functional slice or task id",
+      "template": "Use the interactive-agent. Explain the requested slice or task id from runtime state and local artifacts. Include source requirement, owner role, status, selected folder, acceptance criteria, files changed, tests run, evidence, blockers, review state, approval state, and next action.",
+      "agent": "interactive-agent"
+    },
+    "cf-sync-dashboard": {
+      "description": "Refresh or diagnose the local dashboard mirror",
+      "template": "Use codefactory-runtime skill and runtime-maintainer role. Compare PostgreSQL runtime state with project/.agent-runtime/current/dashboard/task-matrix.json. Refresh allowed dashboard artifacts or report why sync cannot be completed. Preserve PostgreSQL as source of truth and do not invent task rows from chat memory.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-runtime-push": {
+      "description": "Push local file-backed outbox events to PostgreSQL when backend configuration is available",
+      "template": "Use runtime-maintainer role. Call cf_runtime_push_push_outbox. If CODEFACTORY_API_URL or CODEFACTORY_API_TOKEN is missing, report pending outbox count and do not retry repeatedly. If configured, push local project/.agent-runtime/current/outbox JSON events to /runtime/outbox, archive each successful event under project/.agent-runtime/current/archive/pushed-events with receipt ids, and report pushed, archived, pending, and failed counts.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-next": {
+      "description": "Claim next ready task for the current role",
+      "template": "Use codefactory-runtime skill. List ready tasks, claim the highest-priority task matching your role, then execute only that task packet.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-review": {
+      "description": "Review a completed task",
+      "template": "Use architecture-review or tester skill based on task type. Read result artifact, run allowed validation, then record approval/rejection.",
+      "agent": "architect"
+    },
+    "cf-factory": {
+      "description": "Run the autonomous harness factory loop for requirements or harness improvements",
+      "template": "Use factory-orchestration, requirement-slicing, path-safety, and local-sandbox-validation skills. Convert the request or local requirement document into functional slices, create scoped task packets, run Product Owner -> Planner -> Architect -> Worker -> Tester -> Reviewer -> Leader Decision, and stop only when all slices are accepted or a concrete blocker is recorded. Do not implement application features unless the task packet explicitly assigns application implementation.",
+      "agent": "principal-planner"
+    },
+    "cf-slice": {
+      "description": "Convert a requirement document into vertical functional slices",
+      "template": "Use requirement-slicing skill. Read the specified local requirement document, produce a product brief, functional slices, dependencies, read/edit/execute scopes, validation commands, and review gates. Do not implement code.",
+      "agent": "product-owner"
+    },
+    "cf-assimilate-skills": {
+      "description": "Assimilate external Claude skill repository learnings into this harness",
+      "template": "Use skill-assimilation skill and claude-skill-assimilation rules. Review the requested repositories sorted by stars descending and forks descending, record each repository in docs/CLAUDE_SKILLS_100_REPO_AUDIT.md, and update only OpenCode harness skills, tools, agents, rules, instructions, permissions, and docs. Do not copy external source code or implement application features.",
+      "agent": "principal-planner"
+    },
+    "cf-design-review": {
+      "description": "Review design readiness before UI implementation",
+      "template": "Use design-spec-review skill. Verify visual language, responsive behavior, accessibility requirements, interaction states, and review evidence before any UI implementation task proceeds.",
+      "agent": "architect"
+    },
+    "cf-retro": {
+      "description": "Capture harness mistakes and continuous improvements",
+      "template": "Use continuous-improvement skill. Record mistake, root cause, proposed harness improvement, safety impact, and reviewer requirement without changing application code.",
+      "agent": "runtime-maintainer"
+    }
+  }
+}

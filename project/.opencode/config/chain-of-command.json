@@ -1,0 +1,69 @@
+{
+  "roles": [
+    "visioner",
+    "product-owner",
+    "planner",
+    "principal-planner",
+    "architect",
+    "developer",
+    "tester",
+    "ui-tester",
+    "e2e-runner",
+    "test-lead",
+    "code-reviewer",
+    "security-reviewer",
+    "database-reviewer",
+    "integration-agent",
+    "release-agent",
+    "principal-engineer",
+    "runtime-maintainer",
+    "interactive-agent"
+  ],
+  "allowed_handoffs": {
+    "visioner": ["product-owner", "planner", "principal-planner", "runtime-maintainer", "interactive-agent"],
+    "product-owner": ["planner", "architect", "tester", "ui-tester", "visioner"],
+    "planner": ["architect", "developer", "tester", "runtime-maintainer", "principal-planner"],
+    "principal-planner": ["planner", "architect", "developer", "tester", "runtime-maintainer", "visioner"],
+    "architect": ["developer", "integration-agent", "security-reviewer", "database-reviewer", "principal-engineer", "planner"],
+    "developer": ["tester", "code-reviewer", "architect"],
+    "tester": ["test-lead", "code-reviewer", "developer", "product-owner"],
+    "ui-tester": ["product-owner", "architect", "developer", "test-lead"],
+    "e2e-runner": ["test-lead", "developer", "code-reviewer"],
+    "test-lead": ["product-owner", "developer", "architect", "code-reviewer"],
+    "code-reviewer": ["developer", "architect", "security-reviewer", "database-reviewer", "integration-agent", "product-owner"],
+    "security-reviewer": ["architect", "developer", "principal-engineer", "code-reviewer"],
+    "database-reviewer": ["architect", "developer", "principal-engineer", "code-reviewer"],
+    "integration-agent": ["architect", "developer", "principal-engineer", "code-reviewer"],
+    "release-agent": ["product-owner", "principal-engineer", "runtime-maintainer"],
+    "principal-engineer": ["visioner", "product-owner", "planner", "architect", "developer", "tester", "code-reviewer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent", "runtime-maintainer"],
+    "runtime-maintainer": ["visioner", "product-owner", "planner", "architect", "developer", "tester", "code-reviewer", "interactive-agent"],
+    "interactive-agent": ["visioner", "product-owner", "planner", "architect", "developer", "tester", "runtime-maintainer"]
+  },
+  "state_transitions": {
+    "planned": ["ready", "cancelled"],
+    "ready": ["claimed", "blocked", "cancelled"],
+    "claimed": ["running", "blocked", "cancelled"],
+    "running": ["handoff", "review", "blocked", "failed"],
+    "handoff": ["claimed", "running", "review", "blocked"],
+    "review": ["done", "rejected", "blocked"],
+    "rejected": ["retrying", "blocked", "cancelled"],
+    "failed": ["retrying", "blocked", "cancelled"],
+    "retrying": ["ready", "blocked", "cancelled"],
+    "blocked": ["ready", "cancelled"],
+    "done": [],
+    "cancelled": []
+  },
+  "forbidden_actions": [
+    "implementation_agent_approves_own_work",
+    "tester_closes_product_acceptance",
+    "developer_hands_off_directly_to_release_without_review",
+    "runtime_maintainer_makes_product_architecture_security_or_release_decision",
+    "child_task_chooses_own_retry_strategy"
+  ],
+  "completion_requirements": [
+    "all_acceptance_criteria_have_machine_readable_receipts",
+    "required_reviews_are_approved",
+    "blockers_are_resolved",
+    "stop_condition_is_satisfied"
+  ]
+}

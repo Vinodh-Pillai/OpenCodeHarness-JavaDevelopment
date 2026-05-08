@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Evidence Receipt",
+  "type": "object",
+  "required": ["receipt_id", "run_id", "task_id", "receipt_type", "status", "summary", "evidence", "created_at"],
+  "properties": {
+    "receipt_id": {"type": "string", "minLength": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "task_id": {"type": "string", "minLength": 1},
+    "receipt_type": {"enum": ["validation", "review", "approval", "policy", "recovery", "operational_mutation", "data_configuration"]},
+    "status": {"enum": ["passed", "failed", "blocked", "approved", "rejected", "allow", "deny", "requires_approval"]},
+    "summary": {"type": "string", "minLength": 1},
+    "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+    "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "commands": {"type": "array", "items": {"type": "string"}},
+    "configuration_sources": {"type": "array", "items": {"type": "string"}},
+    "created_at": {"type": "string", "minLength": 1}
+  },
+  "additionalProperties": false
+}

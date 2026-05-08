@@ -1,0 +1,20 @@
+{
+  "project_name": "codefactory-opencode-100x",
+  "run_id": "RUN-LOCAL-001",
+  "source_of_truth": "files",
+  "postgres_configured": false,
+  "sync_status": "sync_pending",
+  "updated_at": "2026-05-07T00:00:00Z",
+  "last_event_id": "bootstrap",
+  "sync_diagnostics": {
+    "last_file_write_at": "2026-05-07T00:00:00Z",
+    "stale_reason": "postgres environment is not configured; file-backed runtime mirror is active",
+    "recovery_action": "configure CODEFACTORY_API_URL and CODEFACTORY_API_TOKEN later to push or sync runtime events to PostgreSQL"
+  },
+  "orchestration": {
+    "chain_of_command_config": "project/.opencode/config/chain-of-command.json",
+    "orchestrator_tool": "project/.opencode/tools/cf_orchestrator.ts",
+    "loop": ["visioner", "product-owner", "planner", "architect", "developer", "tester", "code-reviewer", "product-owner", "done"]
+  },
+  "tasks": []
+}

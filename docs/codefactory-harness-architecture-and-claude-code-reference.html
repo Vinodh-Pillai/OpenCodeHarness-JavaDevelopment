@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CodeFactory Harness Architecture And Claude Code Reference Analysis</title>
+  <style>
+    :root {
+      --ink: #111827;
+      --muted: #64748b;
+      --line: #dbe4f0;
+      --panel: #ffffff;
+      --soft: #f8fafc;
+      --blue: #2563eb;
+      --violet: #7c3aed;
+      --cyan: #0891b2;
+      --green: #059669;
+      --amber: #b45309;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: #eef3f8;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.55;
+    }
+    .page {
+      width: 980px;
+      margin: 32px auto;
+      background: var(--panel);
+      border-radius: 28px;
+      overflow: hidden;
+      box-shadow: 0 24px 80px rgba(15, 23, 42, 0.14);
+    }
+    .hero {
+      padding: 58px 64px;
+      color: white;
+      background:
+        radial-gradient(circle at 92% 12%, rgba(255,255,255,0.25), transparent 26%),
+        linear-gradient(135deg, #0f172a 0%, #1e3a8a 46%, #6d28d9 100%);
+    }
+    .eyebrow {
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      font-size: 12px;
+      font-weight: 800;
+      opacity: 0.78;
+    }
+    h1 {
+      margin: 18px 0 12px;
+      font-size: 48px;
+      line-height: 1.02;
+      letter-spacing: -0.04em;
+    }
+    .hero p {
+      max-width: 760px;
+      margin: 0;
+      font-size: 18px;
+      color: rgba(255,255,255,0.84);
+    }
+    .content { padding: 44px 64px 64px; }
+    h2 {
+      margin: 42px 0 16px;
+      font-size: 28px;
+      letter-spacing: -0.03em;
+    }
+    h3 {
+      margin: 26px 0 10px;
+      font-size: 19px;
+      letter-spacing: -0.02em;
+    }
+    p { margin: 0 0 14px; }
+    ul, ol { margin: 10px 0 18px 22px; padding: 0; }
+    li { margin: 6px 0; }
+    code {
+      padding: 2px 6px;
+      border-radius: 7px;
+      background: #eef2ff;
+      color: #3730a3;
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 0.92em;
+    }
+    pre {
+      padding: 18px;
+      overflow: auto;
+      border-radius: 18px;
+      border: 1px solid #1f2937;
+      background: #0f172a;
+      color: #dbeafe;
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 13px;
+    }
+    pre code { padding: 0; background: transparent; color: inherit; }
+    .grid { display: grid; gap: 16px; }
+    .grid-3 { grid-template-columns: repeat(3, 1fr); }
+    .grid-2 { grid-template-columns: repeat(2, 1fr); }
+    .card {
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    }
+    .card strong { display: block; margin-bottom: 6px; font-size: 16px; }
+    .metric {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .badge {
+      display: inline-block;
+      margin: 4px 6px 4px 0;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: #e0f2fe;
+      color: #075985;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .warning {
+      border-left: 5px solid var(--amber);
+      background: #fffbeb;
+      padding: 16px 18px;
+      border-radius: 16px;
+    }
+    .good {
+      border-left: 5px solid var(--green);
+      background: #ecfdf5;
+      padding: 16px 18px;
+      border-radius: 16px;
+    }
+    .diagram {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 12px;
+      margin: 20px 0;
+    }
+    .node {
+      min-height: 82px;
+      padding: 16px;
+      border-radius: 18px;
+      color: white;
+      background: linear-gradient(135deg, var(--blue), var(--violet));
+      box-shadow: 0 12px 26px rgba(37, 99, 235, 0.18);
+    }
+    .node:nth-child(2n) { background: linear-gradient(135deg, var(--cyan), var(--blue)); }
+    .node:nth-child(3n) { background: linear-gradient(135deg, var(--green), var(--cyan)); }
+    .node strong { display: block; font-size: 15px; margin-bottom: 4px; }
+    .node span { font-size: 12px; opacity: 0.86; }
+    table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 14px; }
+    th, td { padding: 12px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { color: #334155; background: #f8fafc; }
+    .footer {
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 13px;
+    }
+    @media print {
+      body { background: white; }
+      .page { width: auto; margin: 0; box-shadow: none; border-radius: 0; }
+      .hero { border-radius: 0; }
+      h2 { break-after: avoid; }
+      .card, .node, pre, table { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="hero">
+      <div class="eyebrow">CodeFactory OpenCode Harness</div>
+      <h1>Architecture, Workflow, And Claude Code Reference Analysis</h1>
+      <p>A practical guide to what this harness contains, how it helps govern autonomous software delivery, and which high-level patterns can be safely learned from the linked Claude Code reference without copying leaked source.</p>
+    </section>
+    <section class="content">
+      <div class="grid grid-3">
+        <div class="card"><strong>Control Model</strong><span class="metric">User starts Visioner, changes direction through Interactive Agent, and avoids manually driving worker roles.</span></div>
+        <div class="card"><strong>Runtime Truth</strong><span class="metric">PostgreSQL is operational truth. <code>.agent-runtime/current</code> is the local mirror and audit surface.</span></div>
+        <div class="card"><strong>Safe Reference</strong><span class="metric">The linked repo is useful for architecture patterns only. Do not copy source or assimilate leaked code.</span></div>
+      </div>
+
+      <h2>Executive Summary</h2>
+      <p>This repository is a governed OpenCode configuration and runtime harness. It turns OpenCode sessions into scoped, auditable, replaceable task workers controlled by task packets, role boundaries, runtime state, policy checks, and validation gates.</p>
+      <p>The linked <code>tanbiralam/claude-code</code> repository describes leaked Claude Code source. It should not be copied. Its safe value is architectural: command UX, tool registries, permission hooks, skills, plugins, task management, context compression, IDE bridges, feature flags, and runtime observability.</p>
+      <div class="warning"><strong>Licensing and safety position:</strong> learn from public architectural descriptions only. Do not import, copy, translate, or depend on leaked source.</div>
+
+      <h2>What This Repo Contains</h2>
+      <div class="grid grid-3">
+        <div class="card"><strong>Global Layer</strong><p><code>global/.config/opencode</code></p><p>Shared agents, tools, rules, skills, hooks, and defaults for many projects.</p></div>
+        <div class="card"><strong>Project Layer</strong><p><code>project/.opencode</code></p><p>Project-owned overrides, schemas, safety tools, orchestration config, and role files.</p></div>
+        <div class="card"><strong>Runtime Mirror</strong><p><code>project/.agent-runtime/current</code></p><p>Local mirror for dashboard state, task packets, claims, results, reviews, artifacts, decisions, PI/PIR, and DAG.</p></div>
+      </div>
+
+      <h2>How The Harness Helps</h2>
+      <p>The harness replaces informal assistant behavior with governed delivery. Requirements become product artifacts, product artifacts become functional slices, slices become DAG nodes, and DAG nodes become task packets. Each task packet defines scope, validation, artifacts, risk, review owner, and stop conditions.</p>
+      <div class="diagram">
+        <div class="node"><strong>Requirement</strong><span>User document, issue, product brief, or pasted request.</span></div>
+        <div class="node"><strong>Visioner</strong><span>Coordinates product, planning, architecture, task packets, and state.</span></div>
+        <div class="node"><strong>Functional Slices</strong><span>Vertical units with acceptance criteria and dependencies.</span></div>
+        <div class="node"><strong>Task Packets</strong><span>Bounded read, edit, execute, validation, review, and stop scope.</span></div>
+        <div class="node"><strong>Worker Agents</strong><span>Developer, tester, reviewer, security, integration, and release roles.</span></div>
+        <div class="node"><strong>Evidence</strong><span>Files changed, tests, receipts, reviews, approvals, and closure records.</span></div>
+      </div>
+
+      <h2>User Control Model</h2>
+      <table>
+        <thead><tr><th>Role</th><th>User Purpose</th><th>What It Should Do</th></tr></thead>
+        <tbody>
+          <tr><td>Visioner</td><td>Start or resume a project</td><td>Read requirements, create vision, coordinate slicing, spawn child roles, maintain state, and avoid implementation context.</td></tr>
+          <tr><td>Interactive Agent</td><td>Change or inspect active work</td><td>Record interventions, identify affected slices, notify parent agents, update runtime state, and leave unrelated work running.</td></tr>
+        </tbody>
+      </table>
+      <pre><code>Use the visioner agent to start a new CodeFactory run from this requirement document:
+
+&lt;path-to-requirement-document&gt;
+
+Create the vision, PRD, story map, functional slices, DAG, task packets, dashboard state, and handoff artifacts.</code></pre>
+
+      <h2>Functional Slice Visibility</h2>
+      <p>The primary local file for user-visible active work is <code>project/.agent-runtime/current/dashboard/task-matrix.json</code>. PostgreSQL remains the source of truth when runtime is enabled.</p>
+      <p>Important fields include task id, parent task id, status, owner role, selected folder, risk level, retry count, validation receipts, review decisions, current loop step, next allowed roles, review owner, approval owner, and sync status.</p>
+      <p>Status values include <span class="badge">planned</span><span class="badge">ready</span><span class="badge">claimed</span><span class="badge">running</span><span class="badge">handoff</span><span class="badge">blocked</span><span class="badge">failed</span><span class="badge">retrying</span><span class="badge">review</span><span class="badge">done</span><span class="badge">cancelled</span></p>
+
+      <h2>Safety Architecture</h2>
+      <div class="grid grid-2">
+        <div class="card"><strong>Task Packet Schema</strong><p><code>project/.opencode/schemas/task-packet.schema.json</code></p><p>Requires objective, selected folder, read scope, edit scope, execute scope, acceptance criteria, validation, artifacts, review owner, risk, consensus needs, and stop condition.</p></div>
+        <div class="card"><strong>Policy Tool</strong><p><code>project/.opencode/tools/cf_policy.ts</code></p><p>Denies secret paths, external paths, out-of-scope operations, and unsafe operational mutations by default.</p></div>
+        <div class="card"><strong>Orchestrator</strong><p><code>project/.opencode/tools/cf_orchestrator.ts</code></p><p>Validates handoffs, transitions, retries, review, and closure. Prevents self-approval and invalid role decisions.</p></div>
+        <div class="card"><strong>Safety Net Plugin</strong><p><code>project/.opencode/plugins/codefactory-safety-net.js</code></p><p>Blocks dangerous commands such as hard reset, force push, Kubernetes delete, production apply, Docker login, and destructive cleanup.</p></div>
+      </div>
+
+      <h2>Claude Code Reference: Safe Lessons</h2>
+      <table>
+        <thead><tr><th>Reference Pattern</th><th>Safe Local Application</th></tr></thead>
+        <tbody>
+          <tr><td>Slash commands</td><td>Add command aliases such as <code>/cf-vision</code>, <code>/cf-status</code>, <code>/cf-slices</code>, and <code>/cf-intervene</code>.</td></tr>
+          <tr><td>Tool registry</td><td>Generate a tool catalog for every <code>cf_*</code> tool with purpose, mutability, roles, and required context.</td></tr>
+          <tr><td>Permission hooks</td><td>Keep OpenCode permissions broad if needed, but enforce true boundaries through task packets and policy checks.</td></tr>
+          <tr><td>Task management</td><td>Improve human-readable dashboard summaries derived from PostgreSQL and <code>task-matrix.json</code>.</td></tr>
+          <tr><td>Context compression</td><td>Compress old context only into durable summaries that preserve task ids, decisions, evidence, blockers, and approvals.</td></tr>
+          <tr><td>IDE bridge</td><td>Expose the same runtime state to chat, terminal, VS Code, and web dashboard without creating separate truths.</td></tr>
+          <tr><td>Feature flags</td><td>Gate experimental harness behavior such as auto-sync, stricter locks, or extra review gates.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>What Not To Adopt</h2>
+      <div class="warning">
+        <p>Do not adopt leaked source code, copied implementations, license-unclear files, internal vendor code, unsafe bypass modes, hidden unauditable state, production mutation without release gates, unreviewed remote triggers, or autonomous secret access.</p>
+      </div>
+
+      <h2>Configuration Guidance</h2>
+      <div class="good"><strong>Recommended rule:</strong> keep shared defaults global and put only project-specific overrides in the project. Copy global config into a project only when that project must own the behavior with the repository.</div>
+      <p>Good project-local config includes project rules, project agent overrides, validation commands, task packet schemas, dashboard schemas, safety hooks, and project-specific tools. Bad project-local config includes duplicated global files with no changes, stale copies, source copied from external repos, or local permissions that weaken global safety.</p>
+
+      <h2>Recommended Enhancements</h2>
+      <ol>
+        <li>Add user-facing command documentation for starting Visioner, checking status, listing slices, and applying interventions.</li>
+        <li>Create a human-readable dashboard summary at <code>project/.agent-runtime/current/dashboard/status.md</code>.</li>
+        <li>Create a runtime control-room README under <code>project/.agent-runtime/current/README.md</code>.</li>
+        <li>Create a tool catalog at <code>docs/codefactory-tool-catalog.md</code>.</li>
+        <li>Document the slice lifecycle from requirement to closed evidence-backed task.</li>
+        <li>Require every user-facing command to declare default agent, tools, edit permission, execution permission, artifacts, and stop conditions.</li>
+      </ol>
+
+      <h2>Practical User Prompts</h2>
+      <pre><code>Use the interactive-agent to show which functional slice is currently taken and how it is getting done. Include task id, owner, status, selected folder, acceptance criteria, evidence, blockers, and next action.</code></pre>
+      <pre><code>Use the interactive-agent to apply this change:
+
+&lt;change&gt;
+
+Identify affected slices, update runtime state, notify affected agents, and do not stop unrelated work.</code></pre>
+
+      <h2>Conclusion</h2>
+      <p>This harness helps by converting AI coding from chat-driven edits into a governed delivery runtime. The next best improvement is not copying external code. It is making the harness easier to operate with clear Visioner and Interactive Agent commands, a human-readable dashboard, a command catalog, and better runtime documentation.</p>
+      <div class="footer">Generated for the local CodeFactory OpenCode harness. External repository used only as a high-level reference for architecture patterns.</div>
+    </section>
+  </main>
+</body>
+</html>

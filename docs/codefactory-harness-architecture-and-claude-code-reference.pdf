@@ -1,0 +1,1989 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Length 2953 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 16 Tf
+(CodeFactory Harness Architecture And Claude Code Reference Analysis) Tj
+0 -18 Td
+/F1 10 Tf
+(Generated: 2026-05-07) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Generated: 2026-05-07) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Executive Summary) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This repository is a governed OpenCode configuration and runtime harness. It is not just) Tj
+0 -13 Td
+/F1 10 Tf
+(a collection of agents. It turns OpenCode sessions into scoped, auditable, replaceable) Tj
+0 -13 Td
+/F1 10 Tf
+(task workers controlled by task packets, role boundaries, runtime state, and validation) Tj
+0 -13 Td
+/F1 10 Tf
+(gates.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The linked tanbiralam/claude-code repository should not be copied or assimilated because) Tj
+0 -13 Td
+/F1 10 Tf
+(it describes itself as leaked Anthropic source. It can still be used as a high-level) Tj
+0 -13 Td
+/F1 10 Tf
+(architecture reference. The safe value is not code. The safe value is learning from the) Tj
+0 -13 Td
+/F1 10 Tf
+(public description of mature agentic CLI patterns: command UX, tool registries,) Tj
+0 -13 Td
+/F1 10 Tf
+(permission hooks, skills, plugins, task management, context compression, IDE bridges,) Tj
+0 -13 Td
+/F1 10 Tf
+(feature flags, and runtime observability.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The strongest opportunity for this harness is to combine CodeFactory governance with a) Tj
+0 -13 Td
+/F1 10 Tf
+(clearer user-facing command and dashboard experience. The user should start Visioner,) Tj
+0 -13 Td
+/F1 10 Tf
+(intervene through Interactive Agent, and inspect functional slices through the runtime) Tj
+0 -13 Td
+/F1 10 Tf
+(dashboard. All other roles should remain delegated workers behind task packets.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What This Local Repository Contains) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The local repository is organized around three layers.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Global OpenCode Layer) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Path: global/.config/opencode) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This layer contains shared defaults:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- global AGENTS.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- global agent role files) Tj
+0 -13 Td
+/F1 10 Tf
+(- global rules) Tj
+0 -13 Td
+/F1 10 Tf
+(- shared skills) Tj
+0 -13 Td
+/F1 10 Tf
+(- shared tools) Tj
+0 -13 Td
+/F1 10 Tf
+(- hooks) Tj
+0 -13 Td
+/F1 10 Tf
+(- OpenCode package metadata) Tj
+0 -13 Td
+/F1 10 Tf
+(- common CodeFactory safety and runtime conventions) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use this layer for behavior that should apply across many projects.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Project OpenCode Layer) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+3 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 2 0 R >>
+endobj
+4 0 obj
+<< /Length 2523 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(Path: project/.opencode) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This layer contains project-owned overrides and project-specific governance:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/agents/*) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/rules/*) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/tools/*) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/schemas/*) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/config/chain-of-command.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/plugins/codefactory-safety-net.js) Tj
+0 -13 Td
+/F1 10 Tf
+(- project/.opencode/hooks/hooks.json) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use this layer only for project-specific behavior. Do not copy the whole global config) Tj
+0 -13 Td
+/F1 10 Tf
+(into every project unless the project must own those exact rules.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Runtime Mirror Layer) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Path: project/.agent-runtime/current) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This layer is the local visible mirror of runtime state:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- vision.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- pi.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- pir.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- dag.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- run.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- status.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- decisions.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- dashboard/task-matrix.json) Tj
+0 -13 Td
+/F1 10 Tf
+(- tasks/) Tj
+0 -13 Td
+/F1 10 Tf
+(- claims/) Tj
+0 -13 Td
+/F1 10 Tf
+(- reviews/) Tj
+0 -13 Td
+/F1 10 Tf
+(- results/) Tj
+0 -13 Td
+/F1 10 Tf
+(- artifacts/) Tj
+0 -13 Td
+/F1 10 Tf
+(- inbox/) Tj
+0 -13 Td
+/F1 10 Tf
+(- outbox/) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(PostgreSQL is the operational source of truth. Files under .agent-runtime/current are) Tj
+0 -13 Td
+/F1 10 Tf
+(the local mirror and audit surface.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(How The Harness Helps) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness helps by replacing informal agent work with governed delivery.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Instead of one assistant reading a request and editing freely, the harness enforces this) Tj
+0 -13 Td
+/F1 10 Tf
+(model:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- requirements become product artifacts) Tj
+0 -13 Td
+/F1 10 Tf
+(- product artifacts become functional slices) Tj
+0 -13 Td
+/F1 10 Tf
+(- slices become DAG nodes) Tj
+0 -13 Td
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 2626 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- DAG nodes become task packets) Tj
+0 -13 Td
+/F1 10 Tf
+(- task packets define read, edit, execute, validation, artifact, review, risk, and stop) Tj
+0 -13 Td
+/F1 10 Tf
+(boundaries) Tj
+0 -13 Td
+/F1 10 Tf
+(- implementation is isolated to scoped agents) Tj
+0 -13 Td
+/F1 10 Tf
+(- testing and review are independent) Tj
+0 -13 Td
+/F1 10 Tf
+(- completion requires evidence) Tj
+0 -13 Td
+/F1 10 Tf
+(- runtime state is recorded outside chat memory) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This turns agent work into a controlled factory process.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(User Control Model) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The user should normally operate through two roles.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Visioner) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner starts or resumes a project. It is the only long-running coordinator.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner should:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- read the requirement document) Tj
+0 -13 Td
+/F1 10 Tf
+(- create or update the vision) Tj
+0 -13 Td
+/F1 10 Tf
+(- coordinate product clarification) Tj
+0 -13 Td
+/F1 10 Tf
+(- request functional slicing) Tj
+0 -13 Td
+/F1 10 Tf
+(- create or supervise DAG planning) Tj
+0 -13 Td
+/F1 10 Tf
+(- ensure each task has a complete task packet) Tj
+0 -13 Td
+/F1 10 Tf
+(- spawn child roles as subsessions) Tj
+0 -13 Td
+/F1 10 Tf
+(- avoid becoming the implementation context) Tj
+0 -13 Td
+/F1 10 Tf
+(- keep durable artifacts updated) Tj
+0 -13 Td
+/F1 10 Tf
+(- close only when evidence and approvals exist) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Start Visioner with a prompt like:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use the visioner agent to start a new CodeFactory run from this requirement document:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<path-to-requirement-document>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Create the vision, PRD, story map, functional slices, DAG, task packets, dashboard) Tj
+0 -13 Td
+/F1 10 Tf
+(state, and handoff artifacts. Use PostgreSQL as the source of truth and mirror artifacts) Tj
+0 -13 Td
+/F1 10 Tf
+(under .agent-runtime/current.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Interactive Agent) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent is the user's mid-run control channel.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use it for:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 2230 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- changing requirements) Tj
+0 -13 Td
+/F1 10 Tf
+(- changing priority) Tj
+0 -13 Td
+/F1 10 Tf
+(- pausing work) Tj
+0 -13 Td
+/F1 10 Tf
+(- cancelling a slice) Tj
+0 -13 Td
+/F1 10 Tf
+(- clarifying expected behavior) Tj
+0 -13 Td
+/F1 10 Tf
+(- applying a policy intervention) Tj
+0 -13 Td
+/F1 10 Tf
+(- asking what is active) Tj
+0 -13 Td
+/F1 10 Tf
+(- asking what is blocked) Tj
+0 -13 Td
+/F1 10 Tf
+(- refreshing or explaining dashboard state) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use a prompt like:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use the interactive-agent to apply this mid-run change:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<change request>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Identify affected tasks, update runtime state, notify affected parent agents, and do not) Tj
+0 -13 Td
+/F1 10 Tf
+(stop unrelated work.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Functional Slice Visibility) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The user-visible file for active work is:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/dashboard/task-matrix.json) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(That file should show task rows with fields such as:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- task id) Tj
+0 -13 Td
+/F1 10 Tf
+(- parent task id) Tj
+0 -13 Td
+/F1 10 Tf
+(- status) Tj
+0 -13 Td
+/F1 10 Tf
+(- owner role) Tj
+0 -13 Td
+/F1 10 Tf
+(- session id) Tj
+0 -13 Td
+/F1 10 Tf
+(- selected folder) Tj
+0 -13 Td
+/F1 10 Tf
+(- risk level) Tj
+0 -13 Td
+/F1 10 Tf
+(- retry count) Tj
+0 -13 Td
+/F1 10 Tf
+(- validation receipts) Tj
+0 -13 Td
+/F1 10 Tf
+(- review decisions) Tj
+0 -13 Td
+/F1 10 Tf
+(- current loop step) Tj
+0 -13 Td
+/F1 10 Tf
+(- allowed next roles) Tj
+0 -13 Td
+/F1 10 Tf
+(- immediate parent role) Tj
+0 -13 Td
+/F1 10 Tf
+(- retry owner) Tj
+0 -13 Td
+/F1 10 Tf
+(- review owner) Tj
+0 -13 Td
+/F1 10 Tf
+(- approval owner) Tj
+0 -13 Td
+/F1 10 Tf
+(- escalation owner) Tj
+0 -13 Td
+/F1 10 Tf
+(- sync status) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Current status values include:) Tj
+0 -13 Td
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 2860 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- planned) Tj
+0 -13 Td
+/F1 10 Tf
+(- ready) Tj
+0 -13 Td
+/F1 10 Tf
+(- claimed) Tj
+0 -13 Td
+/F1 10 Tf
+(- running) Tj
+0 -13 Td
+/F1 10 Tf
+(- handoff) Tj
+0 -13 Td
+/F1 10 Tf
+(- blocked) Tj
+0 -13 Td
+/F1 10 Tf
+(- failed) Tj
+0 -13 Td
+/F1 10 Tf
+(- retrying) Tj
+0 -13 Td
+/F1 10 Tf
+(- review) Tj
+0 -13 Td
+/F1 10 Tf
+(- done) Tj
+0 -13 Td
+/F1 10 Tf
+(- cancelled) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(If tasks is empty, the local mirror does not currently show active slices. Ask) Tj
+0 -13 Td
+/F1 10 Tf
+(Interactive Agent to refresh or summarize runtime state from PostgreSQL.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Recommended prompt:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use the interactive-agent to show active functional slices and task claims. Read) Tj
+0 -13 Td
+/F1 10 Tf
+(PostgreSQL runtime state and project/.agent-runtime/current/dashboard/task-matrix.json.) Tj
+0 -13 Td
+/F1 10 Tf
+(If the local mirror is stale or empty, refresh it or explain why it cannot be refreshed.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Delivery Flow) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The intended delivery flow is:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(User gives Visioner a requirement document.) Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner creates or updates the vision.) Tj
+0 -13 Td
+/F1 10 Tf
+(Product roles clarify goals and acceptance criteria.) Tj
+0 -13 Td
+/F1 10 Tf
+(Principal Planner creates functional slices and a dependency DAG.) Tj
+0 -13 Td
+/F1 10 Tf
+(Architect validates boundaries, contracts, and technical direction.) Tj
+0 -13 Td
+/F1 10 Tf
+(Developer implements only a bounded task packet.) Tj
+0 -13 Td
+/F1 10 Tf
+(Tester validates behavior against acceptance criteria.) Tj
+0 -13 Td
+/F1 10 Tf
+(UI Tester validates UI behavior when relevant.) Tj
+0 -13 Td
+/F1 10 Tf
+(Integration Agent validates contracts when relevant.) Tj
+0 -13 Td
+/F1 10 Tf
+(Security Reviewer reviews sensitive surfaces when relevant.) Tj
+0 -13 Td
+/F1 10 Tf
+(Code Reviewer or Architect reviews implementation quality.) Tj
+0 -13 Td
+/F1 10 Tf
+(Product Owner approves expected behavior.) Tj
+0 -13 Td
+/F1 10 Tf
+(Visioner closes the slice and updates state.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The important rule is separation of duties. Developer does not approve its own) Tj
+0 -13 Td
+/F1 10 Tf
+(implementation. Tester does not close product acceptance. Runtime Maintainer routes) Tj
+0 -13 Td
+/F1 10 Tf
+(state but does not make product, architecture, security, or release decisions.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Safety Architecture) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness contains several safety mechanisms.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 2414 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 12 Tf
+(Task Packet Schema) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Path: project/.opencode/schemas/task-packet.schema.json) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Every autonomous implementation must define:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- run id) Tj
+0 -13 Td
+/F1 10 Tf
+(- task id) Tj
+0 -13 Td
+/F1 10 Tf
+(- objective) Tj
+0 -13 Td
+/F1 10 Tf
+(- selected folder) Tj
+0 -13 Td
+/F1 10 Tf
+(- read scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- edit scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- execute scope) Tj
+0 -13 Td
+/F1 10 Tf
+(- acceptance criteria) Tj
+0 -13 Td
+/F1 10 Tf
+(- validation) Tj
+0 -13 Td
+/F1 10 Tf
+(- artifacts) Tj
+0 -13 Td
+/F1 10 Tf
+(- review owner) Tj
+0 -13 Td
+/F1 10 Tf
+(- risk level) Tj
+0 -13 Td
+/F1 10 Tf
+(- consensus needs) Tj
+0 -13 Td
+/F1 10 Tf
+(- stop condition) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This prevents vague autonomous work.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Policy Tool) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Path: project/.opencode/tools/cf_policy.ts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The policy tool classifies targets and denies unsafe operations by default. It blocks) Tj
+0 -13 Td
+/F1 10 Tf
+(secret paths, external paths, out-of-scope reads and writes, application edits during) Tj
+0 -13 Td
+/F1 10 Tf
+(harness-only objectives, and medium or high risk operational mutations without approval.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Orchestrator Tool) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Path: project/.opencode/tools/cf_orchestrator.ts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The orchestrator validates role handoffs, status transitions, retries, review, and) Tj
+0 -13 Td
+/F1 10 Tf
+(closure. It prevents forbidden transitions such as developer self-approval and) Tj
+0 -13 Td
+/F1 10 Tf
+(runtime-maintainer product decisions.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Safety Net Plugin) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Path: project/.opencode/plugins/codefactory-safety-net.js) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The safety net blocks dangerous commands such as:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- force push) Tj
+0 -13 Td
+/F1 10 Tf
+(- hard reset) Tj
+0 -13 Td
+/F1 10 Tf
+(- production Kubernetes apply) Tj
+0 -13 Td
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 12 0 R >>
+endobj
+14 0 obj
+<< /Length 2511 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- Kubernetes delete) Tj
+0 -13 Td
+/F1 10 Tf
+(- Docker login) Tj
+0 -13 Td
+/F1 10 Tf
+(- destructive cleanup) Tj
+0 -13 Td
+/F1 10 Tf
+(- absolute drive directory changes) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Tool Guard) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Path: project/.opencode/tools/cf_tool_guard.ts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The tool guard diagnoses invalid tool names and gives recovery guidance instead of) Tj
+0 -13 Td
+/F1 10 Tf
+(allowing repeated failing calls.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What The Claude Code Reference Suggests) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The linked repository describes a mature agentic coding CLI with these architecture) Tj
+0 -13 Td
+/F1 10 Tf
+(concepts:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- slash command system) Tj
+0 -13 Td
+/F1 10 Tf
+(- typed tool registry) Tj
+0 -13 Td
+/F1 10 Tf
+(- permission checks before tool execution) Tj
+0 -13 Td
+/F1 10 Tf
+(- sub-agent spawning) Tj
+0 -13 Td
+/F1 10 Tf
+(- skill execution) Tj
+0 -13 Td
+/F1 10 Tf
+(- plugin system) Tj
+0 -13 Td
+/F1 10 Tf
+(- MCP integration) Tj
+0 -13 Td
+/F1 10 Tf
+(- LSP integration) Tj
+0 -13 Td
+/F1 10 Tf
+(- task creation and update tools) Tj
+0 -13 Td
+/F1 10 Tf
+(- context compression) Tj
+0 -13 Td
+/F1 10 Tf
+(- memory directory) Tj
+0 -13 Td
+/F1 10 Tf
+(- IDE bridge) Tj
+0 -13 Td
+/F1 10 Tf
+(- terminal UI) Tj
+0 -13 Td
+/F1 10 Tf
+(- feature flags) Tj
+0 -13 Td
+/F1 10 Tf
+(- remote sessions) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(These concepts are useful as architectural references, not as source code.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Safe Lessons To Adopt) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The following patterns can help this harness without copying external code.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(User-Facing Commands) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Add command aliases or documented commands for common workflows:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- /cf-vision to start or resume Visioner) Tj
+0 -13 Td
+/F1 10 Tf
+(- /cf-status to summarize slices and task claims) Tj
+0 -13 Td
+/F1 10 Tf
+(- /cf-slices to show functional slices) Tj
+0 -13 Td
+/F1 10 Tf
+(- /cf-intervene to route a change through Interactive Agent) Tj
+0 -13 Td
+/F1 10 Tf
+(- /cf-sync-dashboard to refresh the local task matrix mirror) Tj
+0 -13 Td
+ET
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 14 0 R >>
+endobj
+16 0 obj
+<< /Length 2689 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- /cf-explain-task to explain one task id or slice id) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(These commands should route to governed agents. They should not bypass task packets.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Tool Registry Documentation) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Add a generated tool catalog that lists each cf_* tool, its purpose, mutating behavior,) Tj
+0 -13 Td
+/F1 10 Tf
+(required context, and allowed roles.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Permission Hook Mental Model) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Keep broad OpenCode permissions possible, but enforce real boundaries through task) Tj
+0 -13 Td
+/F1 10 Tf
+(packets, policy checks, scope validation, and runtime receipts.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Context Compression) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Add a documented rule for compressing old runtime context into durable summaries without) Tj
+0 -13 Td
+/F1 10 Tf
+(losing task ids, decisions, evidence, or blockers.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Better Task UX) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Make the task matrix easier for users to inspect by adding a human-readable dashboard) Tj
+0 -13 Td
+/F1 10 Tf
+(summary generated from PostgreSQL and task-matrix.json.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Feature Flags) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use feature flags for experimental harness capabilities such as automatic dashboard) Tj
+0 -13 Td
+/F1 10 Tf
+(refresh, stricter lock checks, additional review gates, or local model delegation.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(IDE Bridge Pattern) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The harness can eventually expose the same runtime state to OpenCode chat, VS Code, a) Tj
+0 -13 Td
+/F1 10 Tf
+(web dashboard, and terminal commands.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(What Not To Adopt) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Do not adopt these patterns from the external repository:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- leaked source code) Tj
+0 -13 Td
+/F1 10 Tf
+(- copied implementations) Tj
+0 -13 Td
+/F1 10 Tf
+(- license-unclear files) Tj
+0 -13 Td
+/F1 10 Tf
+(- internal vendor code) Tj
+0 -13 Td
+/F1 10 Tf
+(- unsafe bypass permission modes) Tj
+0 -13 Td
+/F1 10 Tf
+(- hidden state that cannot be audited) Tj
+0 -13 Td
+/F1 10 Tf
+(- production mutation without release gates) Tj
+0 -13 Td
+ET
+endstream
+endobj
+17 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 16 0 R >>
+endobj
+18 0 obj
+<< /Length 2517 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+(- unreviewed remote triggers) Tj
+0 -13 Td
+/F1 10 Tf
+(- autonomous secret access) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The correct policy is capability learning, not source assimilation.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Configuration Guidance) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Do not copy all global OpenCode config into every project.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use global config for shared defaults. Use project config for project-owned behavior.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Copy or override only when the project needs to carry that behavior with the repository.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Good project-local config examples:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- project AGENTS.md) Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific rules) Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific agent overrides) Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific tool wrappers) Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific validation commands) Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific task packet schemas) Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific dashboard schemas) Tj
+0 -13 Td
+/F1 10 Tf
+(- project-specific safety hooks) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Bad project-local config examples:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- duplicated global files with no changes) Tj
+0 -13 Td
+/F1 10 Tf
+(- stale copies of global agents) Tj
+0 -13 Td
+/F1 10 Tf
+(- copied external repo source) Tj
+0 -13 Td
+/F1 10 Tf
+(- project rules that weaken global safety) Tj
+0 -13 Td
+/F1 10 Tf
+(- hidden local permissions that bypass task packet scope) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Recommended Enhancements For This Folder) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Add User Command Documentation) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Create a command catalog that tells users exactly how to start Visioner and Interactive) Tj
+0 -13 Td
+/F1 10 Tf
+(Agent.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Suggested commands:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- cf-vision-start) Tj
+0 -13 Td
+/F1 10 Tf
+(- cf-status) Tj
+0 -13 Td
+/F1 10 Tf
+(- cf-slices) Tj
+0 -13 Td
+/F1 10 Tf
+(- cf-intervene) Tj
+0 -13 Td
+/F1 10 Tf
+(- cf-task-explain) Tj
+0 -13 Td
+/F1 10 Tf
+(- cf-dashboard-sync) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Improve Dashboard Visibility) Tj
+0 -13 Td
+ET
+endstream
+endobj
+19 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 18 0 R >>
+endobj
+20 0 obj
+<< /Length 2151 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Generate a human-readable status file from task-matrix.json, for example:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/dashboard/status.md) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This should show active, blocked, review, and done slices.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Add A Runtime Control Room README) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Create:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(project/.agent-runtime/current/README.md) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(It should explain every runtime file and folder in user language.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Add A Tool Catalog) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Create:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(docs/codefactory-tool-catalog.md) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(It should list each custom tool and whether it is read-only, mutating, policy-sensitive,) Tj
+0 -13 Td
+/F1 10 Tf
+(or evidence-producing.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Add A Slice Lifecycle Diagram) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Document the lifecycle from requirement to closed slice. This should be visible in docs) Tj
+0 -13 Td
+/F1 10 Tf
+(and the dashboard.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Add Command-Level Guardrails) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Each command should declare:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- default agent) Tj
+0 -13 Td
+/F1 10 Tf
+(- allowed tools) Tj
+0 -13 Td
+/F1 10 Tf
+(- whether it may edit) Tj
+0 -13 Td
+/F1 10 Tf
+(- whether it may execute commands) Tj
+0 -13 Td
+/F1 10 Tf
+(- required artifacts) Tj
+0 -13 Td
+/F1 10 Tf
+(- stop conditions) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Modern Operating Model) Tj
+0 -13 Td
+ET
+endstream
+endobj
+21 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 20 0 R >>
+endobj
+22 0 obj
+<< /Length 2594 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The target model is a control-room style system:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(- User owns intent and decisions.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Visioner owns run coordination.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Interactive Agent owns mid-run changes.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Product roles own behavior and acceptance.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Planning roles own slicing and DAGs.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Architecture roles own boundaries and contracts.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Developer owns bounded implementation.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Tester owns reproducible validation.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Reviewers own independent review.) Tj
+0 -13 Td
+/F1 10 Tf
+(- Runtime tools own durable state.) Tj
+0 -13 Td
+/F1 10 Tf
+(- PostgreSQL owns operational truth.) Tj
+0 -13 Td
+/F1 10 Tf
+(- .agent-runtime/current owns local visibility.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Practical Prompts) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Start A Project) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use the visioner agent to start a new CodeFactory run from this requirement document:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<path>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Create the vision, PRD, story map, functional slices, DAG, task packets, dashboard) Tj
+0 -13 Td
+/F1 10 Tf
+(state, and handoff artifacts. Use PostgreSQL as the source of truth and mirror artifacts) Tj
+0 -13 Td
+/F1 10 Tf
+(under .agent-runtime/current. Ask only for blocking decisions.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Show Active Work) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use the interactive-agent to show which functional slice is currently taken and how it) Tj
+0 -13 Td
+/F1 10 Tf
+(is getting done. Include task id, owner, status, selected folder, acceptance criteria,) Tj
+0 -13 Td
+/F1 10 Tf
+(evidence, blockers, and next action.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Change Direction) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use the interactive-agent to apply this change:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<change>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Identify affected slices, update runtime state, notify affected agents, and do not stop) Tj
+0 -13 Td
+/F1 10 Tf
+(unrelated work.) Tj
+0 -13 Td
+ET
+endstream
+endobj
+23 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 22 0 R >>
+endobj
+24 0 obj
+<< /Length 1643 >>
+stream
+BT
+/F1 10 Tf
+54 738 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Explain One Slice) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Use the interactive-agent to explain this slice:) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(<slice id or task id>) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(Show the source requirement, owner, status, files changed, tests run, evidence,) Tj
+0 -13 Td
+/F1 10 Tf
+(blockers, and remaining work.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 12 Tf
+(Conclusion) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(This harness helps by converting AI coding from a chat-driven activity into a governed) Tj
+0 -13 Td
+/F1 10 Tf
+(delivery runtime. The linked Claude Code reference reinforces the value of strong) Tj
+0 -13 Td
+/F1 10 Tf
+(command UX, tool registries, permission hooks, skills, plugins, memory, task management,) Tj
+0 -13 Td
+/F1 10 Tf
+(and IDE integration. The local CodeFactory harness adds stronger delivery governance:) Tj
+0 -13 Td
+/F1 10 Tf
+(task packets, role boundaries, PostgreSQL runtime truth, local mirrors, policy checks,) Tj
+0 -13 Td
+/F1 10 Tf
+(handoffs, evidence, and independent review.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+/F1 10 Tf
+(The next best improvement is not copying external code. It is making this harness easier) Tj
+0 -13 Td
+/F1 10 Tf
+(for users to operate by adding clear Visioner and Interactive Agent commands, a) Tj
+0 -13 Td
+/F1 10 Tf
+(human-readable dashboard, a command catalog, and better runtime documentation.) Tj
+0 -13 Td
+/F1 10 Tf
+() Tj
+0 -13 Td
+ET
+endstream
+endobj
+25 0 obj
+<< /Type /Page /Parent 26 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 24 0 R >>
+endobj
+26 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R 17 0 R 19 0 R 21 0 R 23 0 R 25 0 R] /Count 12 >>
+endobj
+27 0 obj
+<< /Type /Catalog /Pages 26 0 R >>
+endobj
+xref
+0 28
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000003084 00000 n 
+0000003211 00000 n 
+0000005786 00000 n 
+0000005913 00000 n 
+0000008591 00000 n 
+0000008718 00000 n 
+0000011000 00000 n 
+0000011127 00000 n 
+0000014040 00000 n 
+0000014169 00000 n 
+0000016636 00000 n 
+0000016765 00000 n 
+0000019329 00000 n 
+0000019458 00000 n 
+0000022200 00000 n 
+0000022329 00000 n 
+0000024899 00000 n 
+0000025028 00000 n 
+0000027232 00000 n 
+0000027361 00000 n 
+0000030008 00000 n 
+0000030137 00000 n 
+0000031833 00000 n 
+0000031962 00000 n 
+0000032095 00000 n 
+trailer
+<< /Size 28 /Root 27 0 R >>
+startxref
+32146
+%%EOF

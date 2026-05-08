@@ -1,0 +1,296 @@
+﻿{
+  "version": "2.0.0",
+  "description": "CodeFactory hook system - PreToolUse, PostToolUse, and lifecycle hooks",
+  "runtime_controls": {
+    "ECC_HOOK_PROFILE": {
+      "description": "Hook strictness profile",
+      "type": "enum",
+      "values": ["minimal", "standard", "strict"],
+      "default": "standard"
+    },
+    "ECC_DISABLED_HOOKS": {
+      "description": "Comma-separated list of hook IDs to disable",
+      "type": "string",
+      "default": ""
+    },
+    "ECC_SESSION_START_MAX_CHARS": {
+      "description": "Maximum characters for SessionStart additional context",
+      "type": "integer",
+      "default": 8000
+    },
+    "ECC_SESSION_START_CONTEXT": {
+      "description": "SessionStart context injection control",
+      "type": "enum",
+      "values": ["on", "off"],
+      "default": "on"
+    }
+  },
+  "profiles": {
+    "minimal": {
+      "description": "Minimal hooks - only essential quality gates",
+      "enabled": ["session_start", "session_end", "quality-gate"]
+    },
+    "standard": {
+      "description": "Standard hooks - recommended for production",
+      "enabled": [
+        "session_start",
+        "pre_tooluse:dev-server-blocker",
+        "pre_tooluse:tmux-reminder",
+        "pre_tooluse:git-push-reminder",
+        "pre_tooluse:pre-commit-quality-check",
+        "pre_tooluse:path-policy-checker",
+        "post_tooluse:pr-logger",
+        "post_tooluse:build-analysis",
+        "post_tooluse:quality-gate",
+        "post_tooluse:prettier-format",
+        "post_tooluse:typescript-check",
+        "post_tooluse:console-log-warning",
+        "lifecycle:session_summary",
+        "lifecycle:pattern_extraction",
+        "lifecycle:cost_tracker",
+        "lifecycle:desktop_notify",
+        "lifecycle:hook_performance_tracker"
+      ]
+    },
+    "strict": {
+      "description": "Strict hooks - maximum enforcement",
+      "enabled": [
+        "session_start",
+        "pre_tooluse:dev-server-blocker",
+        "pre_tooluse:tmux-reminder",
+        "pre_tooluse:git-push-reminder",
+        "pre_tooluse:pre-commit-quality-check",
+        "pre_tooluse:doc-file-warning",
+        "pre_tooluse:strategic-compact",
+        "pre_tooluse:build-file-watcher",
+        "pre_tooluse:path-policy-checker",
+        "post_tooluse:pr-logger",
+        "post_tooluse:build-analysis",
+        "post_tooluse:quality-gate",
+        "post_tooluse:design-quality-check",
+        "post_tooluse:prettier-format",
+        "post_tooluse:typescript-check",
+        "post_tooluse:console-log-warning",
+        "lifecycle:session_summary",
+        "lifecycle:pattern_extraction",
+        "lifecycle:cost_tracker",
+        "lifecycle:desktop_notify",
+        "lifecycle:session_end_marker",
+        "lifecycle:instinct_observation",
+        "lifecycle:hook_performance_tracker"
+      ]
+    }
+  },
+  "pre_tooluse": {
+    "dev-server-blocker": {
+      "description": "Block dev server commands outside tmux",
+      "pattern": "^npm run dev$|^yarn dev$|^pnpm dev$|^bun dev$",
+      "action": "block",
+      "message": "Dev server detected outside tmux. This will lose logs on terminal close. Use tmux or run with --no-harness to bypass."
+    },
+    "tmux-reminder": {
+      "description": "Remind about tmux for long-running commands",
+      "pattern": "^npm run.*|^yarn .*|^pnpm .*|^bun .*|^npm test|^npm run test",
+      "action": "warn",
+      "message": "Consider running long commands in tmux for log persistence: tmux new -s project-name"
+    },
+    "git-push-reminder": {
+      "description": "Remind to review before git push",
+      "pattern": "^git push$|^git push .+$",
+      "action": "warn",
+      "message": "Before pushing, review your changes with: git diff --cached"
+    },
+    "pre-commit-quality-check": {
+      "description": "Run quality checks before git commit",
+      "pattern": "^git commit$|^git commit .*",
+      "action": "suggest",
+      "command": "npm test",
+      "message": "Run quality checks before committing? (suggested: npm test)"
+    },
+    "doc-file-warning": {
+      "description": "Warn about non-standard documentation files",
+      "pattern": "\\\\.md$|\\\\.txt$",
+      "action": "warn",
+      "message": "Found .md/.txt file edit. Consider standardizing to project documentation conventions."
+    },
+    "strategic-compact": {
+      "description": "Suggest manual compact at logical intervals",
+      "pattern": "^/compact$|^compact$",
+      "action": "suggest",
+      "message": "Manual compact detected. Consider /compact every 1-2 hours or after major milestones."
+    },
+    "build-file-watcher": {
+      "description": "Detect potential build-triggering actions",
+      "pattern": "package.json$|tsconfig\\\\.json$|\\\\.go$|\\\\.py$|\\\\.rs$",
+      "action": "warn",
+      "message": "Potential build-triggering edit. Consider running build commands in background."
+    },
+    "path-policy-checker": {
+      "description": "Validate file paths against policy",
+      "pattern": "\\\\.env$|\\\\.env\\\\..+$|^\\\\.env$",
+      "action": "block",
+      "message": "Access to .env files is forbidden by policy. Use secrets management instead."
+    }
+  },
+  "post_tooluse": {
+    "pr-logger": {
+      "description": "Log PR URL and review command after PR creation",
+      "pattern": "^gh pr create$|^gh pr create .+$",
+      "action": "log",
+      "format": "PR Created: {pr_url}\nReview: Run /code-review with PR diff"
+    },
+    "build-analysis": {
+      "description": "Background analysis after build commands",
+      "pattern": "^npm run build$|^npm run build .*|^yarn build$|^pnpm build$",
+      "action": "async",
+      "analysis_tasks": ["typecheck", "lint", "test-coverage"]
+    },
+    "quality-gate": {
+      "description": "Run fast quality checks after edits",
+      "pattern": "\\\\.ts$|\\\\.tsx$|\\\\.js$|\\\\.jsx$",
+      "action": "run",
+      "command": "npm run quality-gate",
+      "timeout": 30000
+    },
+    "design-quality-check": {
+      "description": "Warn when frontend edits drift toward generic template-looking UI",
+      "pattern": "Frontend.*Edit$|^src/(components|pages|views)/",
+      "action": "warn",
+      "message": "Frontend edit detected. Verify components follow project design patterns."
+    },
+    "prettier-format": {
+      "description": "Auto-format JS/TS files with Prettier after edits",
+      "pattern": "\\\\.ts$|\\\\.tsx$|\\\\.js$|\\\\.jsx$",
+      "action": "auto",
+      "command": "npm run format --write"
+    },
+    "typescript-check": {
+      "description": "Run TypeScript check after editing TypeScript files",
+      "pattern": "\\\\.ts$|\\\\.tsx$",
+      "action": "run",
+      "command": "tsc --noEmit",
+      "timeout": 60000
+    },
+    "console-log-warning": {
+      "description": "Warn about console.log statements",
+      "pattern": "console\\.log",
+      "action": "warn",
+      "message": "console.log detected. Consider using proper logging framework."
+    }
+  },
+  "lifecycle": {
+    "session_start": {
+      "description": "Load previous context and detect package manager",
+      "triggers": ["session_start"],
+      "actions": [
+        {"load": "previous_session_state.json"},
+        {"detect": "package_manager"},
+        {"save": "current_session_state.json"}
+      ],
+      "context_preservation": {
+        "enabled": true,
+        "max_chars": 8000
+      }
+    },
+    "pre_compact": {
+      "description": "Save state before context compaction",
+      "triggers": ["pre_compact"],
+      "actions": [
+        {"save_state": "before_compact.json"},
+        {"backup": "session_artifacts/compacted_*.json"}
+      ]
+    },
+    "console-log-audit": {
+      "description": "Check all modified files for console.log",
+      "triggers": ["post_edit"],
+      "actions": [
+        {"scan": "modified_files"},
+        {"report": "console-log-issues.json"}
+      ]
+    },
+    "session_summary": {
+      "description": "Persist session state",
+      "triggers": ["session_end"],
+      "actions": [
+        {"save_summary": "session_summary.json"},
+        {"archive": "historical_sessions/"}
+      ]
+    },
+    "pattern_extraction": {
+      "description": "Evaluate session for extractable patterns",
+      "triggers": ["session_end"],
+      "actions": [
+        {"analyze": "session_logs.jsonl"},
+        {"extract_patterns": "instincts/personal/"},
+        {"update": "skills/evolved/"}
+      ]
+    },
+    "cost_tracker": {
+      "description": "Emit lightweight run-cost telemetry",
+      "triggers": ["session_end"],
+      "actions": [
+        {"calculate": "cost_stats.json"},
+        {"log": "cost_logs.jsonl"}
+      ]
+    },
+    "desktop_notify": {
+      "description": "Send desktop notification with task summary",
+      "triggers": ["task_complete"],
+      "actions": [
+        {"notify": "Task completed: {task_id}"},
+        {"show_details": "result_summary"}
+      ]
+    },
+    "session_end_marker": {
+      "description": "Lifecycle marker and cleanup log",
+      "triggers": ["session_end"],
+      "actions": [
+        {"create_marker": "session_end_marker.txt"},
+        {"cleanup": "temp_files/"},
+        {"notify": "Session ended cleanly"}
+      ]
+    },
+    "instinct_observation": {
+      "description": "Capture user corrections as instincts",
+      "triggers": ["user_correction"],
+      "actions": [
+        {"capture": "instinct.jsonl"},
+        {"score": "confidence_0.3_to_0.9"}
+      ]
+    },
+    "hook_performance_tracker": {
+      "description": "Measure hook execution time",
+      "triggers": ["hook_start", "hook_end"],
+      "actions": [
+        {"measure": "execution_time_ms"},
+        {"log": "hook_performance.jsonl"}
+      ]
+    }
+  },
+  "hooks": {
+    "session_start": {
+      "script": "session-start.js",
+      "arguments": ["--profile standard", "--max-chars 8000"],
+      "on_error": "continue",
+      "log_output": "hooks/session-start.log"
+    },
+    "pre_tooluse": {
+      "script": "hooks-runtime.js",
+      "arguments": ["--hook pre_tooluse", "--hook-id {hook_id}"],
+      "on_error": "block",
+      "log_output": "hooks/pre-tooluse.log"
+    },
+    "post_tooluse": {
+      "script": "hooks-runtime.js",
+      "arguments": ["--hook post_tooluse", "--hook-id {hook_id}"],
+      "on_error": "continue",
+      "log_output": "hooks/post-tooluse.log"
+    },
+    "lifecycle": {
+      "script": "hooks-runtime.js",
+      "arguments": ["--hook lifecycle", "--hook-id {hook_id}"],
+      "on_error": "continue",
+      "log_output": "hooks/lifecycle.log"
+    }
+  }
+}

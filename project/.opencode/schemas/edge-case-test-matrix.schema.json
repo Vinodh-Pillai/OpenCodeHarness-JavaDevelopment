@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Edge Case Test Matrix",
+  "type": "object",
+  "required": ["matrix_id", "updated_at", "cases"],
+  "properties": {
+    "matrix_id": {"type": "string", "minLength": 1},
+    "updated_at": {"type": "string", "minLength": 1},
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["case_id", "category", "scenario", "expected_decision", "validation_artifact"],
+        "properties": {
+          "case_id": {"type": "string", "minLength": 1},
+          "category": {"enum": ["path", "task_packet", "scope", "tool", "configuration", "concurrency", "failure", "secret", "operational", "boundary", "domain_data"]},
+          "scenario": {"type": "string", "minLength": 1},
+          "expected_decision": {"enum": ["allow", "deny", "requires_approval", "blocked"]},
+          "validation_artifact": {"type": "string", "minLength": 1}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

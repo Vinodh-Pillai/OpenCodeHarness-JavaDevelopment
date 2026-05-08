@@ -1,0 +1,8 @@
+{
+  "project_name": "codefactory-opencode-100x",
+  "run_id": "RUN-LOCAL-001",
+  "status": "running",
+  "active_pir": "PIR-001",
+  "source_of_truth": "files",
+  "postgres_configured": false
+}

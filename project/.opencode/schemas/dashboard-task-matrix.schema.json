@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Dashboard Task Matrix",
+  "type": "object",
+  "required": ["project_name", "run_id", "source_of_truth", "sync_status", "updated_at", "tasks"],
+  "properties": {
+    "project_name": {"type": "string", "minLength": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "source_of_truth": {"enum": ["files", "postgres"]},
+    "postgres_configured": {"type": "boolean"},
+    "sync_status": {"enum": ["synced", "sync_pending", "sync_failed"]},
+    "updated_at": {"type": "string", "minLength": 1},
+    "last_event_id": {"type": "string"},
+    "sync_diagnostics": {
+      "type": "object",
+      "properties": {
+        "last_postgres_read_at": {"type": "string"},
+        "last_file_write_at": {"type": "string"},
+        "stale_reason": {"type": "string"},
+        "recovery_action": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+          "required": ["task_id", "status", "owner_role", "selected_folder", "risk_level", "retry_count", "sync_status", "current_loop_step", "allowed_next_roles", "immediate_parent_role", "retry_owner", "review_owner", "approval_owner", "escalation_owner"],
+          "properties": {
+            "task_id": {"type": "string", "minLength": 1},
+            "parent_task_id": {"type": "string"},
+            "slice_id": {"type": "string"},
+            "requirement_id": {"type": "string"},
+            "story_id": {"type": "string"},
+          "status": {"enum": ["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]},
+          "owner_role": {"type": "string", "minLength": 1},
+          "session_id": {"type": "string"},
+          "selected_folder": {"type": "string", "minLength": 1},
+          "risk_level": {"enum": ["low", "medium", "high"]},
+          "retry_count": {"type": "integer", "minimum": 0},
+          "blocker_id": {"type": "string"},
+          "validation_receipts": {"type": "array", "items": {"type": "string"}},
+          "review_decisions": {"type": "array", "items": {"type": "string"}},
+          "current_loop_step": {"enum": ["product", "planning", "architecture", "implementation", "testing", "review", "approval", "release", "done"]},
+          "allowed_next_roles": {"type": "array", "items": {"type": "string"}},
+          "immediate_parent_role": {"type": "string", "minLength": 1},
+          "retry_owner": {"type": "string", "minLength": 1},
+          "review_owner": {"type": "string", "minLength": 1},
+          "approval_owner": {"type": "string", "minLength": 1},
+          "escalation_owner": {"type": "string", "minLength": 1},
+          "sync_status": {"enum": ["synced", "sync_pending", "sync_failed"]}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

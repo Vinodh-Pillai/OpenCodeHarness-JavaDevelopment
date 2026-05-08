@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Task Packet",
+  "type": "object",
+  "required": ["run_id", "task_id", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "validation", "artifacts", "review_owner", "risk_level", "consensus_needs", "stop_condition"],
+  "properties": {
+    "run_id": {"type": "string", "minLength": 1},
+    "task_id": {"type": "string", "minLength": 1},
+    "parent_task_id": {"type": "string"},
+    "objective": {"type": "string", "minLength": 1},
+    "selected_folder": {"type": "string", "minLength": 1},
+    "read_scope": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "edit_scope": {"type": "array", "items": {"type": "string"}},
+    "execute_scope": {"type": "array", "items": {"type": "string"}},
+    "acceptance_criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "validation": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "artifacts": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "review_owner": {"type": "string", "minLength": 1},
+    "risk_level": {"enum": ["low", "medium", "high"]},
+    "consensus_needs": {"type": "array", "items": {"type": "string"}},
+    "stop_condition": {"type": "string", "minLength": 1},
+    "configuration_sources": {"type": "array", "items": {"type": "string"}},
+    "forbidden_assumptions": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Intervention Record",
+  "type": "object",
+  "required": ["intervention_id", "project_name", "run_id", "affected_tasks", "instruction", "enforcement", "created_by", "created_at", "status"],
+  "properties": {
+    "intervention_id": {"type": "string", "minLength": 1},
+    "project_name": {"type": "string", "minLength": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "affected_tasks": {"type": "array", "items": {"type": "string"}},
+    "instruction": {"type": "string", "minLength": 1},
+    "enforcement": {"type": "string", "minLength": 1},
+    "created_by": {"type": "string", "minLength": 1},
+    "created_at": {"type": "string", "minLength": 1},
+    "status": {"enum": ["active", "applied", "cancelled", "superseded"]},
+    "unrelated_tasks_policy": {"type": "string"},
+    "artifacts": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

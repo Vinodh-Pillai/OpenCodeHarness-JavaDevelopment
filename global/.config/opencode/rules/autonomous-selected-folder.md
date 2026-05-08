@@ -1,0 +1,38 @@
+# Autonomous Selected Folder Rules
+
+## Selected Folder Contract
+
+The selected folder is the project workspace for the current autonomous factory run. Store all generated commands, task packets, PRDs, story maps, validation receipts, screenshots, traces, review notes, and decisions under that selected folder unless a task packet explicitly names another artifact path.
+
+Default artifact locations inside the selected folder:
+
+- `.agent-runtime/current/` for active run state, receipts, and handoffs.
+- `.agent-dag/current/` for task packets, DAGs, decisions, and blockers.
+- `docs/` for durable user-facing reports.
+- `test-results/`, `playwright-report/`, or project-native report folders for UI/test evidence.
+
+## Permission Model
+
+The OpenCode permission profile is intentionally broad `allow` for autonomous factory operation. Real boundaries are enforced by these rules, task packets, path preflight tools, completion gates, and consensus review.
+
+Agents may edit files outside the selected folder only when all are true:
+
+- the task packet states the external path and why it is required
+- the change is necessary for the selected folder's project to build, test, run, or integrate
+- a consensus decision artifact records Product/Planner plus Architect or Principal Engineer agreement
+- rollback/recovery instructions are recorded
+
+## Consensus Gate
+
+Before changing external configuration, shared machine configuration, global harness configuration, cloud configuration, or deployment configuration, create a consensus artifact containing:
+
+- proposed path or command
+- reason it is required
+- expected project benefit
+- risk and rollback
+- approving roles
+- validation command
+
+## Still Forbidden Without Explicit User Instruction
+
+Even in broad allow mode, do not intentionally expose secrets, exfiltrate credentials, mutate production/shared infrastructure, or destroy user data. If a tool technically allows it, stop and record a blocker unless the user explicitly requested that exact action.
