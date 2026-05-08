@@ -1,0 +1,13 @@
+{
+  "project_name": "codefactory-opencode-100x",
+  "run_id": "RUN-LOCAL-001",
+  "runtime_mode": "files",
+  "backend": {
+    "enabled": false,
+    "source": "file-backed runtime is active until this is set true and CODEFACTORY_API_URL/CODEFACTORY_API_TOKEN are configured"
+  },
+  "postgres": {
+    "enabled": false,
+    "push_later": true
+  }
+}

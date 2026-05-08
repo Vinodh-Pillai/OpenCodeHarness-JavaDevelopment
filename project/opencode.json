@@ -227,7 +227,7 @@
     },
     "cf-runtime-push": {
       "description": "Push local file-backed outbox events to PostgreSQL when backend configuration is available",
-      "template": "Use runtime-maintainer role. Call cf_runtime_push_push_outbox. If CODEFACTORY_API_URL or CODEFACTORY_API_TOKEN is missing, report pending outbox count and do not retry repeatedly. If configured, push local project/.agent-runtime/current/outbox JSON events to /runtime/outbox, archive each successful event under project/.agent-runtime/current/archive/pushed-events with receipt ids, and report pushed, archived, pending, and failed counts.",
+      "template": "Use runtime-maintainer role. Call cf_runtime_push_push_outbox. First check project/.agent-runtime/current/runtime-config.json. If backend.enabled is not true or CODEFACTORY_API_URL/CODEFACTORY_API_TOKEN are missing, report pending outbox count and do not attempt backend or PostgreSQL calls. If configured, push local project/.agent-runtime/current/outbox JSON events to /runtime/outbox, archive each successful event under project/.agent-runtime/current/archive/pushed-events with receipt ids, and report pushed, archived, pending, and failed counts.",
       "agent": "runtime-maintainer"
     },
     "cf-next": {

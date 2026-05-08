@@ -3,8 +3,18 @@ import { tool } from "@opencode-ai/plugin"
 const runtimeRoot = "project/.agent-runtime/current"
 const outboxDir = `${runtimeRoot}/outbox`
 const archiveDir = `${runtimeRoot}/archive/pushed-events`
+const runtimeConfigPath = `${runtimeRoot}/runtime-config.json`
 
-function getConfig() {
+async function readJson(path: string, fallback?: unknown) {
+  try { return JSON.parse(await Bun.file(path).text()) } catch { return fallback }
+}
+
+async function getConfig() {
+  const runtimeConfig = await readJson(runtimeConfigPath, {}) as Record<string, unknown>
+  const backend = runtimeConfig.backend as Record<string, unknown> | undefined
+  const enabled = backend?.enabled === true || process.env.CODEFACTORY_RUNTIME_BACKEND_ENABLED === "true"
+  if (!enabled) return undefined
+
   const api = process.env.CODEFACTORY_API_URL
   const token = process.env.CODEFACTORY_API_TOKEN
   if (!api || !token) return undefined
@@ -16,14 +26,14 @@ async function ensureDir(path: string) {
 }
 
 async function listJsonFiles(path: string) {
-  const proc = Bun.spawn(["find", path, "-maxdepth", "1", "-type", "f", "-name", "*.json"], { stdout: "pipe", stderr: "pipe" })
-  const stdout = await new Response(proc.stdout).text()
-  await proc.exited
-  return stdout.split("\n").map((line) => line.trim()).filter(Boolean)
-}
-
-async function readJson(path: string) {
-  return JSON.parse(await Bun.file(path).text())
+  try {
+    const dir = new Bun.Glob("*.json")
+    const files = []
+    for await (const file of dir.scan({ cwd: path, onlyFiles: true })) files.push(`${path}/${file}`)
+    return files
+  } catch {
+    return []
+  }
 }
 
 async function writeJson(path: string, value: unknown) {
@@ -64,7 +74,7 @@ export const push_outbox = tool({
     limit: tool.schema.number().optional().describe("Maximum number of outbox JSON files to push."),
   },
   async execute(args) {
-    const config = getConfig()
+    const config = await getConfig()
     const files = (await listJsonFiles(outboxDir)).slice(0, args.limit || undefined)
     if (!config) {
       return JSON.stringify({
@@ -72,7 +82,9 @@ export const push_outbox = tool({
         archived: 0,
         pending: files.length,
         postgres_configured: false,
-        reason: "CODEFACTORY_API_URL and CODEFACTORY_API_TOKEN are required to push local outbox events",
+        backend_enabled: false,
+        reason: "runtime backend push is disabled or missing CODEFACTORY_API_URL/CODEFACTORY_API_TOKEN; using file-backed runtime only",
+        configuration_required: [runtimeConfigPath, "backend.enabled=true", "CODEFACTORY_API_URL", "CODEFACTORY_API_TOKEN"],
         outbox_dir: outboxDir,
       }, null, 2)
     }
@@ -92,7 +104,7 @@ export const push_outbox = tool({
 
     for (const file of files) {
       try {
-        const event = await readJson(file)
+        const event = await readJson(file, {})
         const receipt = await postOutboxEvent(config, { ...event, pushed_from_file: file })
         const id = receiptId(file, receipt)
         const archivedPath = `${archiveDir}/${id}.json`
@@ -103,7 +115,7 @@ export const push_outbox = tool({
           receipt,
           event: { ...event, postgres_push_pending: false },
         })
-        await Bun.spawn(["rm", "-f", file]).exited
+        await Bun.file(file).delete()
         pushed.push({ source_file: file, archive_file: archivedPath, receipt_id: id })
       } catch (error) {
         failed.push({ source_file: file, error: error instanceof Error ? error.message : String(error) })

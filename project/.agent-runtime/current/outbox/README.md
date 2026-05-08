@@ -4,7 +4,7 @@ Runtime tools enqueue PostgreSQL-bound events with `write_mode: async`.
 
 When backend configuration is present, tools can post directly to `/runtime/outbox`.
 
-When `CODEFACTORY_API_URL` or `CODEFACTORY_API_TOKEN` is not configured, runtime tools write local JSON events here with `postgres_push_pending: true`. This file-backed mode is intentional and should not repeatedly attempt backend logging.
+When `project/.agent-runtime/current/runtime-config.json` has `backend.enabled: false`, or when `CODEFACTORY_API_URL` / `CODEFACTORY_API_TOKEN` are not configured, runtime tools write local JSON events here with `postgres_push_pending: true`. This file-backed mode is intentional and should not attempt backend logging.
 
 Later, run:
 
@@ -12,7 +12,7 @@ Later, run:
 /cf-runtime-push
 ```
 
-That command uses `cf_runtime_push_push_outbox` to push local JSON events to the backend when configuration is available. Successful events are archived under:
+That command uses `cf_runtime_push_push_outbox` to push local JSON events to the backend only when `backend.enabled` is true and required environment variables exist. Successful events are archived under:
 
 ```text
 project/.agent-runtime/current/archive/pushed-events/

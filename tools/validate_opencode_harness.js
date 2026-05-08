@@ -207,6 +207,9 @@ function validateRuntimePushTool(relativePath) {
   const text = readText(relativePath)
   for (const required of [
     "push_outbox",
+    "runtime-config.json",
+    "backend.enabled=true",
+    "backend_enabled: false",
     "CODEFACTORY_API_URL",
     "CODEFACTORY_API_TOKEN",
     "/runtime/outbox",
@@ -216,6 +219,8 @@ function validateRuntimePushTool(relativePath) {
   ]) {
     assert(text.includes(required), `${relativePath}: missing runtime push behavior ${required}`)
   }
+  assert(!text.includes('Bun.spawn(["find"'), `${relativePath}: must not use Unix find for outbox listing`)
+  assert(!text.includes('Bun.spawn(["rm"'), `${relativePath}: must not use Unix rm for cleanup`)
 }
 
 function validateSchemaCatalog() {
@@ -301,6 +306,7 @@ for (const required of [
   "project/.opencode/rules/edge-case-ready-harness.md",
   "project/.agent-runtime/current/dashboard/task-matrix.json",
   "project/.agent-runtime/current/dashboard/status.md",
+  "project/.agent-runtime/current/runtime-config.json",
   "project/.agent-runtime/current/interventions/README.md",
   "tools/generate_dashboard_status.js",
   "docs/codefactory-command-catalog.md",

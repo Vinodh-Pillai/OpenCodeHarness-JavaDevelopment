@@ -58,8 +58,8 @@ Commands are convenience entry points. They do not replace task packets, runtime
 - Default agent: `runtime-maintainer`
 - Purpose: push local file-backed outbox events to the backend/PostgreSQL path when configuration becomes available.
 - Mutates runtime state: yes, by posting pending outbox JSON events and archiving successful pushes.
-- Required configuration: `CODEFACTORY_API_URL` and `CODEFACTORY_API_TOKEN`.
-- If configuration is missing: report pending count and stop without repeated retries.
+- Required configuration: `project/.agent-runtime/current/runtime-config.json` with `backend.enabled: true`, plus `CODEFACTORY_API_URL` and `CODEFACTORY_API_TOKEN`.
+- If configuration is missing or disabled: report pending count and stop without backend/PostgreSQL calls.
 - Required output: pushed count, archived count, failed count, pending count, archive paths, and receipt ids.
 - Archive path: `project/.agent-runtime/current/archive/pushed-events/`.
 - Stop condition: backend config missing, backend rejects an event, or local outbox cannot be read.
