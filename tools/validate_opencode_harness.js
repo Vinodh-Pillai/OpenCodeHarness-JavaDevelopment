@@ -90,6 +90,7 @@ function validateJsonFile(relativePath, requiredKeys) {
 
 function validateNoRuntimeHardcodedDefaults(relativePath) {
   const text = readText(relativePath)
+  assert(!text.includes("export * from"), `${relativePath}: must be self-contained; global installs cannot re-export project modules`)
   assert(!text.includes('|| "http://localhost:8711"'), `${relativePath}: must not hardcode default API URL`)
   assert(!text.includes('|| "dev-token"'), `${relativePath}: must not hardcode default API token`)
   assert(text.includes('mode: "file"'), `${relativePath}: missing file-backed fallback mode`)
@@ -339,6 +340,7 @@ for (const required of [
 }
 
 validateNoRuntimeHardcodedDefaults("project/.opencode/tools/cf_runtime.ts")
+validateNoRuntimeHardcodedDefaults("global/.config/opencode/tools/cf_runtime.ts")
 validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
 validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
 validatePolicyTool("project/.opencode/tools/cf_policy.ts")
