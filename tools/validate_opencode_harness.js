@@ -37,15 +37,19 @@ function validateConfig(relativePath) {
   assert(config.permission?.["cf_gradle_*"] === "allow", `${relativePath}: missing cf_gradle_* allow`)
   assert(config.permission?.["cf_orchestrator_*"] === "allow", `${relativePath}: missing cf_orchestrator_* allow`)
   assert(config.permission?.["cf_policy_*"] === "allow", `${relativePath}: missing cf_policy_* allow`)
-  assert(config.model === "openai/gpt-5.5", `${relativePath}: default model must be GPT-5.5`)
+  assert(config.model === "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: default model must route to reachable local LLM`)
+  assert(config.small_model === "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: small_model must route to reachable local LLM`)
+  assert(config.provider?.["local-llm"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local-llm endpoint mismatch`)
+  assert(config.provider?.["local-llm"]?.options?.timeout === 900000, `${relativePath}: local-llm timeout missing`)
+  assert(config.provider?.["local-llm"]?.options?.chunkTimeout === 120000, `${relativePath}: local-llm chunkTimeout missing`)
+  assert(config.provider?.["local-llm"]?.models?.["saricles/Qwen3-Coder-Next-NVFP4-GB10"]?.name === "saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: local-llm model missing`)
   assert(config.provider?.["local-implementation"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local implementation model endpoint mismatch`)
-  assert(config.provider?.["local-implementation"]?.options?.apiKey === "EMPTY", `${relativePath}: local OpenAI-compatible provider must set placeholder apiKey`)
+  assert(config.provider?.["local-implementation"]?.options?.timeout === 900000, `${relativePath}: local implementation timeout missing`)
+  assert(config.provider?.["local-implementation"]?.options?.chunkTimeout === 120000, `${relativePath}: local implementation chunkTimeout missing`)
   assert(config.provider?.["local-implementation"]?.name === "Local Implementation Model", `${relativePath}: local implementation provider display name missing`)
   const localModel = config.provider?.["local-implementation"]?.models?.["saricles/Qwen3-Coder-Next-NVFP4-GB10"]
   assert(localModel, `${relativePath}: local implementation model missing`)
-  assert(localModel.name === "Qwen3 Coder Next NVFP4 GB10", `${relativePath}: local implementation model display name missing`)
-  assert(localModel.limit?.context === 98304, `${relativePath}: local implementation model context limit must match vLLM /v1/models`)
-  assert(localModel.limit?.output === 32768, `${relativePath}: local implementation model output limit missing`)
+  assert(localModel.name === "saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: local implementation model display name missing`)
   // assert(config.modelRouting?.intelligence === "openai/gpt-5.5", `${relativePath}: intelligence routing must use GPT-5.5`)
   // assert(config.modelRouting?.implementation === "local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: implementation routing must use local model`)
   // assert(config.modelRouting?.verification === "openai/gpt-5.5", `${relativePath}: verification routing must use GPT-5.5`)
@@ -297,10 +301,6 @@ function validateAgent(relativePath) {
   const text = readText(relativePath)
   assert(text.includes('"cf_run_matrix_*": "allow"'), `${relativePath}: missing cf_run_matrix_* permission`)
   assert(!/"ask"|"deny"/.test(text), `${relativePath}: contains ask/deny permission strings`)
-}
-
-for (const config of ["project/opencode.json", "global/.config/opencode/opencode.json"]) {
-  validateConfig(config)
 }
 
 for (const config of ["project/opencode.jsonc", "global/.config/opencode/opencode.jsonc"]) {

@@ -19,25 +19,60 @@
     ]
   },
   "provider": {
+    "local-llm": {
+      "name": "Local LLM",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://192.168.4.103:8000/v1",
+        "timeout": 900000,
+        "chunkTimeout": 120000
+      },
+      "models": {
+        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
+          "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10"
+        }
+      }
+    },
     "local-implementation": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Local Implementation Model",
       "options": {
         "baseURL": "http://192.168.4.103:8000/v1",
-        "apiKey": "EMPTY"
+        "timeout": 900000,
+        "chunkTimeout": 120000
       },
       "models": {
         "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
-          "name": "Qwen3 Coder Next NVFP4 GB10",
-          "limit": {
-            "context": 98304,
-            "output": 32768
-          }
+          "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10"
         }
       }
     }
   },
-  "model": "openai/gpt-5.5",
+  "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10",
+  "small_model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10",
+  "agent": {
+    "build": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "plan": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "general": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "explore": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "compaction": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "summary": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "title": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    }
+  },
   "permission": {
     "read": {
       "*": "allow",
@@ -254,14 +289,24 @@
       "template": "Use factory-orchestration, requirement-slicing, path-safety, and local-sandbox-validation skills. Convert the request or local requirement document into functional slices, create scoped task packets, run Product Owner -> Planner -> Architect -> Worker -> Tester -> Reviewer -> Leader Decision, and stop only when all slices are accepted or a concrete blocker is recorded. Do not implement application features unless the task packet explicitly assigns application implementation.",
       "agent": "principal-planner"
     },
+    "cf-slice": {
+      "description": "Convert a requirement document into vertical functional slices",
+      "template": "Use requirement-slicing skill. Read the specified local requirement document, produce a product brief, functional slices, dependencies, read/edit/execute scopes, validation commands, and review gates. Do not implement code.",
+      "agent": "product-owner"
+    },
+    "cf-assimilate-skills": {
+      "description": "Assimilate external Claude skill repository learnings into this harness",
+      "template": "Use skill-assimilation skill and claude-skill-assimilation rules. Review the requested repositories sorted by stars descending and forks descending, record each repository in docs/CLAUDE_SKILLS_100_REPO_AUDIT.md, and update only OpenCode harness skills, tools, agents, rules, instructions, permissions, and docs. Do not copy external source code or implement application features.",
+      "agent": "principal-planner"
+    },
     "cf-design-review": {
       "description": "Review design readiness before UI implementation",
-      "template": "Use ui-tester and architecture-review skills. Verify visual language, responsive behavior, accessibility requirements, interaction states, and review evidence before any UI implementation task proceeds.",
+      "template": "Use design-spec-review skill. Verify visual language, responsive behavior, accessibility requirements, interaction states, and review evidence before any UI implementation task proceeds.",
       "agent": "architect"
     },
     "cf-retro": {
       "description": "Capture harness mistakes and continuous improvements",
-      "template": "Record mistake, root cause, proposed harness improvement, safety impact, and reviewer requirement without changing application code.",
+      "template": "Use continuous-improvement skill. Record mistake, root cause, proposed harness improvement, safety impact, and reviewer requirement without changing application code.",
       "agent": "runtime-maintainer"
     }
   }

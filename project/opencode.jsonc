@@ -19,25 +19,60 @@
     ]
   },
   "provider": {
+    "local-llm": {
+      "name": "Local LLM",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://192.168.4.103:8000/v1",
+        "timeout": 900000,
+        "chunkTimeout": 120000
+      },
+      "models": {
+        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
+          "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10"
+        }
+      }
+    },
     "local-implementation": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Local Implementation Model",
       "options": {
         "baseURL": "http://192.168.4.103:8000/v1",
-        "apiKey": "EMPTY"
+        "timeout": 900000,
+        "chunkTimeout": 120000
       },
       "models": {
         "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
-          "name": "Qwen3 Coder Next NVFP4 GB10",
-          "limit": {
-            "context": 98304,
-            "output": 32768
-          }
+          "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10"
         }
       }
     }
   },
-  "model": "openai/gpt-5.5",
+  "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10",
+  "small_model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10",
+  "agent": {
+    "build": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "plan": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "general": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "explore": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "compaction": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "summary": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "title": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    }
+  },
   "permission": {
     "read": {
       "*": "allow",
