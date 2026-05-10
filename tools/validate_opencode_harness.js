@@ -219,6 +219,7 @@ function validateRuntimePushTool(relativePath) {
   ]) {
     assert(text.includes(required), `${relativePath}: missing runtime push behavior ${required}`)
   }
+  assert(!text.includes("export * from"), `${relativePath}: must be self-contained; global installs cannot re-export project modules`)
   assert(!text.includes('Bun.spawn(["find"'), `${relativePath}: must not use Unix find for outbox listing`)
   assert(!text.includes('Bun.spawn(["rm"'), `${relativePath}: must not use Unix rm for cleanup`)
 }
@@ -327,6 +328,7 @@ for (const required of [
 
 validateNoRuntimeHardcodedDefaults("project/.opencode/tools/cf_runtime.ts")
 validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
+validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
 validatePolicyTool("project/.opencode/tools/cf_policy.ts")
 validateOrchestratorTool("project/.opencode/tools/cf_orchestrator.ts")
 validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")
