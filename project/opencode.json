@@ -23,13 +23,14 @@
       "npm": "@ai-sdk/openai-compatible",
       "name": "Local Implementation Model",
       "options": {
-        "baseURL": "http://192.168.4.103:8000/v1/"
+        "baseURL": "http://192.168.4.103:8000/v1",
+        "apiKey": "EMPTY"
       },
       "models": {
         "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
           "name": "Qwen3 Coder Next NVFP4 GB10",
           "limit": {
-            "context": 262144,
+            "context": 98304,
             "output": 32768
           }
         }
