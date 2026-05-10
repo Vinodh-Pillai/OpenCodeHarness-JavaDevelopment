@@ -4,7 +4,7 @@ Generated: 2026-05-07
 
 ## Purpose
 
-This catalog documents the user-facing CodeFactory commands configured in `project/opencode.json` and `global/.config/opencode/opencode.json`.
+This catalog documents the user-facing CodeFactory commands configured in `project/opencode.json`, `project/opencode.jsonc`, `global/.config/opencode/opencode.json`, and `global/.config/opencode/opencode.jsonc`.
 
 Commands are convenience entry points. They do not replace task packets, runtime policy, role boundaries, validation, review, or PostgreSQL runtime truth.
 

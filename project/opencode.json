@@ -21,11 +21,18 @@
   "provider": {
     "local-implementation": {
       "npm": "@ai-sdk/openai-compatible",
+      "name": "Local Implementation Model",
       "options": {
         "baseURL": "http://192.168.4.103:8000/v1/"
       },
       "models": {
-        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {}
+        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
+          "name": "Qwen3 Coder Next NVFP4 GB10",
+          "limit": {
+            "context": 262144,
+            "output": 32768
+          }
+        }
       }
     }
   },
@@ -40,6 +47,7 @@
     "edit": {
       "AGENTS.md": "allow",
       "opencode.json": "allow",
+      "opencode.jsonc": "allow",
       ".opencode/**": "allow",
       ".agent-runtime/**": "allow",
       ".agent-dag/**": "allow",

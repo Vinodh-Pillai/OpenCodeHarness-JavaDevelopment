@@ -26,7 +26,7 @@ backup_copy "$SCRIPT_DIR/global/.config/opencode" "$HOME/.config/opencode" "glob
 for p in "$PROJECT_ROOT" "$@"; do
   p="$(cd "$p" && pwd)"
   echo "Installing project config into $p"
-  for item in AGENTS.md opencode.json .opencode .agent-runtime; do
+  for item in AGENTS.md opencode.json opencode.jsonc .opencode .agent-runtime; do
     if [ -e "$p/$item" ]; then cp -a "$p/$item" "$BACKUP_ROOT/${p//\//_}-$item"; fi
     cp -a "$SCRIPT_DIR/project/$item" "$p/$item"
   done

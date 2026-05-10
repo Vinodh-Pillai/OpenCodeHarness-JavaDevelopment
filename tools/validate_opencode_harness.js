@@ -39,7 +39,12 @@ function validateConfig(relativePath) {
   assert(config.permission?.["cf_policy_*"] === "allow", `${relativePath}: missing cf_policy_* allow`)
   assert(config.model === "openai/gpt-5.5", `${relativePath}: default model must be GPT-5.5`)
   assert(config.provider?.["local-implementation"]?.options?.baseURL === "http://192.168.4.103:8000/v1/", `${relativePath}: local implementation model endpoint mismatch`)
-  assert(config.provider?.["local-implementation"]?.models?.["saricles/Qwen3-Coder-Next-NVFP4-GB10"], `${relativePath}: local implementation model missing`)
+  assert(config.provider?.["local-implementation"]?.name === "Local Implementation Model", `${relativePath}: local implementation provider display name missing`)
+  const localModel = config.provider?.["local-implementation"]?.models?.["saricles/Qwen3-Coder-Next-NVFP4-GB10"]
+  assert(localModel, `${relativePath}: local implementation model missing`)
+  assert(localModel.name === "Qwen3 Coder Next NVFP4 GB10", `${relativePath}: local implementation model display name missing`)
+  assert(localModel.limit?.context > 0, `${relativePath}: local implementation model context limit missing`)
+  assert(localModel.limit?.output > 0, `${relativePath}: local implementation model output limit missing`)
   // assert(config.modelRouting?.intelligence === "openai/gpt-5.5", `${relativePath}: intelligence routing must use GPT-5.5`)
   // assert(config.modelRouting?.implementation === "local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: implementation routing must use local model`)
   // assert(config.modelRouting?.verification === "openai/gpt-5.5", `${relativePath}: verification routing must use GPT-5.5`)
@@ -297,6 +302,10 @@ for (const config of ["project/opencode.json", "global/.config/opencode/opencode
   validateConfig(config)
 }
 
+for (const config of ["project/opencode.jsonc", "global/.config/opencode/opencode.jsonc"]) {
+  validateConfig(config)
+}
+
 for (const required of [
   "project/.opencode/tools/cf_run_matrix.ts",
   "global/.config/opencode/tools/cf_run_matrix.ts",
@@ -311,6 +320,8 @@ for (const required of [
   "project/.agent-runtime/current/interventions/README.md",
   "tools/generate_dashboard_status.js",
   "docs/codefactory-command-catalog.md",
+  "project/opencode.jsonc",
+  "global/.config/opencode/opencode.jsonc",
   "project/.agent-runtime/current/outbox/README.md",
   "project/.opencode/tools/cf_policy.ts",
   "project/.opencode/tools/cf_runtime_push.ts",

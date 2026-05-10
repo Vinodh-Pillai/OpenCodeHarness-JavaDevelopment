@@ -32,7 +32,7 @@ foreach ($p in $allProjects) {
   Write-Host "Installing project config into $resolved"
 
   $projectSource = Join-Path $sourceRoot "project"
-  foreach ($item in @("AGENTS.md","opencode.json",".opencode",".agent-runtime")) {
+  foreach ($item in @("AGENTS.md","opencode.json","opencode.jsonc",".opencode",".agent-runtime")) {
     $srcItem = Join-Path $projectSource $item
     $dstItem = Join-Path $resolved $item
     if (Test-Path $dstItem) {
