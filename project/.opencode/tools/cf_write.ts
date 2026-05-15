@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { isPathInScopes, normalizeHarnessPath, scopePrefix } from "./cf_path"
+import { isPathInScopes, normalizeHarnessPath, scopePrefix } from "./lib/cf_path"
 
 export const validate_edit_scope = tool({
   description: "Validate whether a proposed file path is inside task edit_allowed scope. This tool does not modify files.",

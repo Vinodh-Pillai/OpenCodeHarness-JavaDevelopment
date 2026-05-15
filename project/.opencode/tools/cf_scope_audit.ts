@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { normalizeHarnessPath } from "./cf_path"
+import { normalizeHarnessPath } from "./lib/cf_path"
 
 export const preflight_files = tool({
   description: "Validate expected files/scopes before a task starts to prevent missing-file and path mismatch failures.",

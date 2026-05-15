@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { requireHarnessPath } from "./cf_path"
+import { requireHarnessPath } from "./lib/cf_path"
 
 type MatrixTask = {
   task_id: string
@@ -21,6 +21,7 @@ type MatrixTask = {
 }
 
 type Status = MatrixTask["status"] | "rejected"
+type WorkflowStage = "intake" | "delegated_to_primary_planner" | "requirement_enrichment" | "pii_planning" | "team_and_scope_design" | "pir_initiation" | "story_enrichment" | "team_lld" | "principal_technical_review" | "developer_ready_story" | "implementation" | "staff_implementation_review" | "code_review" | "functional_test" | "ui_ux_test" | "product_owner_closure" | "scope_change_review" | "closed"
 
 const stateTransitions: Record<Status, Status[]> = {
   planned: ["ready", "cancelled"],
@@ -38,18 +39,50 @@ const stateTransitions: Record<Status, Status[]> = {
 }
 
 const allowedHandoffs: Record<string, string[]> = {
-  visioner: ["product-owner", "planner", "principal-planner", "runtime-maintainer", "interactive-agent"],
-  "product-owner": ["planner", "architect", "tester", "ui-tester", "visioner"],
-  planner: ["architect", "developer", "tester", "runtime-maintainer", "principal-planner"],
-  "principal-planner": ["planner", "architect", "developer", "tester", "runtime-maintainer", "visioner"],
-  architect: ["developer", "integration-agent", "security-reviewer", "database-reviewer", "principal-engineer", "planner"],
-  developer: ["tester", "code-reviewer", "architect"],
-  tester: ["test-lead", "code-reviewer", "developer", "product-owner"],
-  "code-reviewer": ["developer", "architect", "security-reviewer", "database-reviewer", "integration-agent", "product-owner"],
-  "principal-engineer": ["visioner", "product-owner", "planner", "architect", "developer", "tester", "code-reviewer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent", "runtime-maintainer"],
-  "runtime-maintainer": ["visioner", "product-owner", "planner", "architect", "developer", "tester", "code-reviewer", "interactive-agent"],
-  "interactive-agent": ["visioner", "product-owner", "planner", "architect", "developer", "tester", "runtime-maintainer"],
+  visioner: ["primary-planner"],
+  "primary-planner": ["principal-product-owner"],
+  "principal-product-owner": ["principal-planner", "visioner"],
+  "principal-planner": ["principal-engineer"],
+  "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
+  "pir-initiator": ["product-owner", "runtime-maintainer"],
+  "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer"],
+  "staff-engineer": ["product-owner", "principal-engineer", "developer", "code-reviewer"],
+  developer: ["staff-engineer", "code-reviewer", "tester", "ui-tester"],
+  "code-reviewer": ["developer", "staff-engineer"],
+  tester: ["developer", "ui-tester", "product-owner", "test-lead"],
+  "ui-tester": ["developer", "product-owner", "test-lead"],
+  "e2e-runner": ["tester", "developer", "test-lead"],
+  "test-lead": ["product-owner", "tester", "ui-tester", "developer"],
+  "security-reviewer": ["principal-engineer", "staff-engineer", "developer"],
+  "database-reviewer": ["principal-engineer", "staff-engineer", "developer"],
+  "integration-agent": ["principal-engineer", "staff-engineer", "developer"],
+  "release-agent": ["principal-engineer", "runtime-maintainer"],
+  "runtime-maintainer": ["visioner", "primary-planner", "pir-initiator", "product-owner", "interactive-agent"],
+  "interactive-agent": ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"],
 }
+
+const stageTransitions: Record<WorkflowStage, WorkflowStage[]> = {
+  intake: ["delegated_to_primary_planner"],
+  delegated_to_primary_planner: ["requirement_enrichment"],
+  requirement_enrichment: ["pii_planning"],
+  pii_planning: ["team_and_scope_design"],
+  team_and_scope_design: ["pii_planning", "pir_initiation"],
+  pir_initiation: ["story_enrichment"],
+  story_enrichment: ["team_lld", "scope_change_review"],
+  team_lld: ["principal_technical_review", "story_enrichment"],
+  principal_technical_review: ["team_lld", "developer_ready_story"],
+  developer_ready_story: ["implementation"],
+  implementation: ["staff_implementation_review"],
+  staff_implementation_review: ["implementation", "code_review"],
+  code_review: ["implementation", "functional_test"],
+  functional_test: ["implementation", "ui_ux_test"],
+  ui_ux_test: ["implementation", "product_owner_closure"],
+  product_owner_closure: ["closed", "team_lld", "scope_change_review"],
+  scope_change_review: ["requirement_enrichment", "pii_planning"],
+  closed: [],
+}
+
+const workflowStageValues = ["intake", "delegated_to_primary_planner", "requirement_enrichment", "pii_planning", "team_and_scope_design", "pir_initiation", "story_enrichment", "team_lld", "principal_technical_review", "developer_ready_story", "implementation", "staff_implementation_review", "code_review", "functional_test", "ui_ux_test", "product_owner_closure", "scope_change_review", "closed"] as const
 
 async function ensureDir(path: string) {
   await Bun.spawn(["mkdir", "-p", path]).exited
@@ -71,6 +104,19 @@ function requireHandoff(fromRole: string, toRole: string, overrideArtifact?: str
   if (!(allowedHandoffs[fromRole] || []).includes(toRole)) {
     throw new Error(`cf_orchestrator denied handoff ${fromRole} -> ${toRole}`)
   }
+}
+
+function requireStageTransition(fromStage: WorkflowStage, toStage: WorkflowStage, actorRole: string, overrideArtifact?: string) {
+  if (overrideArtifact && actorRole === "principal-engineer") return
+  if (!(stageTransitions[fromStage] || []).includes(toStage)) {
+    throw new Error(`cf_orchestrator denied workflow stage ${fromStage} -> ${toStage}`)
+  }
+}
+
+function requireNonEmpty(value: unknown, label: string) {
+  if (Array.isArray(value) && value.length > 0) return
+  if (typeof value === "string" && value.trim()) return
+  throw new Error(`cf_orchestrator denied handoff: missing ${label}`)
 }
 
 export const upsert_task = tool({
@@ -126,6 +172,17 @@ export const record_handoff = tool({
     required_action: tool.schema.string(),
     evidence: tool.schema.array(tool.schema.string()).default([]),
     blockers: tool.schema.array(tool.schema.string()).default([]),
+    workflow_stage: tool.schema.enum(workflowStageValues),
+    next_workflow_stage: tool.schema.enum(workflowStageValues),
+    team_id: tool.schema.string(),
+    scope: tool.schema.string(),
+    expectations: tool.schema.string(),
+    artifact_paths: tool.schema.array(tool.schema.string()),
+    acceptance_criteria: tool.schema.array(tool.schema.string()),
+    contracts: tool.schema.array(tool.schema.string()),
+    happy_paths: tool.schema.array(tool.schema.string()),
+    edge_cases: tool.schema.array(tool.schema.string()),
+    reinitiation_reason: tool.schema.string(),
     from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running"),
     to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff"),
     override_artifact: tool.schema.string().optional(),
@@ -133,6 +190,8 @@ export const record_handoff = tool({
   async execute(args) {
     requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
     requireTransition(args.from_status, args.to_status, args.from_agent, args.override_artifact)
+    requireStageTransition(args.workflow_stage as WorkflowStage, args.next_workflow_stage as WorkflowStage, args.from_agent, args.override_artifact)
+    for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"] as const) requireNonEmpty(args[field], field)
     const root = requireHarnessPath(args.selected_folder)
     const dir = `${root}/.agent-runtime/current/handoffs/${args.task_id}`
     await ensureDir(dir)

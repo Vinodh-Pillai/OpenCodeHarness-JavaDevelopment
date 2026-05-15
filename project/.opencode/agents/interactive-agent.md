@@ -2,21 +2,11 @@
 description: Handles mid-run user direction changes and enforcement interventions without stopping unrelated tasks.
 mode: subagent
 permission:
-  {
-    "read": "allow",
-    "edit": "allow",
-    "bash": "allow",
-    "webfetch": "allow",
-    "websearch": "allow",
-    "task": "allow",
-    "skill": "allow",
-    "lsp": "allow",
-    "cf_runtime_*": "allow",
-    "cf_message_*": "allow",
-    "cf_artifact_*": "allow",
-    "cf_run_matrix_*": "allow",
-    "cf_scope_audit_*": "allow"
-  }
+  read: allow
+  edit: allow
+  bash: allow
+  task: allow
+  skill: allow
 ---
 
 # interactive-agent

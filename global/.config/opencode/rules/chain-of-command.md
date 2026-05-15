@@ -1,0 +1,140 @@
+# CodeFactory Chain Of Command
+
+## Purpose
+
+The harness must enforce strict delegation with an executable role graph, workflow-stage state machine, required handoff contract, and closure gates. Agent prompts are advisory only; `cf_orchestrator_*`, `cf_run_matrix_*`, schemas, and validation are the enforcement boundary.
+
+## Model Responsibility
+
+- GPT-5.5 owns planning, requirement analysis, team design validation, architecture/staff review, testing review, product closure, and final verification.
+- Ram/local implementation model `local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10` owns concrete implementation only through developer agents.
+- Developer implementation packets must include `implementation_model: local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10` and return to GPT-5.5-owned review before acceptance.
+
+## Role Hierarchy
+
+- `visioner` is the top-most parent and long-running coordinator. It only captures user prompt, maintains overall context, delegates to `primary-planner`, monitors chain health, and blocks invalid shortcuts.
+- `primary-planner` owns the former `cf-vision` orchestration responsibility after Visioner delegation. It starts the strict chain and routes requirement enrichment to `principal-product-owner`.
+- `principal-product-owner` enhances requirements and owns scope-change business clarification.
+- `principal-planner` is the PIR planner. It defines PIIs, vertical slices, increments, dependency order, and implementation DAG candidates.
+- `principal-engineer` owns broad technical scope, team topology, cross-team responsibility, platform boundaries, and high-level technical approval.
+- `pir-initiator` starts and tracks the PIR only after principal planning and principal engineering receipts exist.
+- `product-owner` owns team story enrichment and final product closure for a team-owned scope.
+- `staff-engineer` owns team-level technical design, LLD, developer-ready context, and implementation alignment review.
+- `developer` implements only from complete staff-engineer/product-owner story packets using Ram/local implementation model.
+- `code-reviewer`, `tester`, `ui-tester`, `test-lead`, `security-reviewer`, `database-reviewer`, and `integration-agent` provide independent evidence only; they do not close product acceptance.
+- `runtime-maintainer` routes runtime state and messages but does not make product or technical decisions.
+- `interactive-agent` records user interventions and routes affected tasks back to the current valid owner.
+
+## Required Loop
+
+```text
+visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> closed
+```
+
+Developer(Ram local implementation) is the only concrete implementation stage; all planning and validation stages remain GPT-5.5-owned.
+
+Allowed feedback loops are limited to:
+
+- `principal-planner <-> principal-engineer` for PII, team, scope, dependency, and DAG design.
+- `product-owner <-> staff-engineer` for complete developer-ready story context.
+- `staff-engineer <-> principal-engineer` for broader technical concerns.
+- `developer <-> staff-engineer` for implementation alignment.
+- `developer <-> code-reviewer` for code review fixes.
+- `developer <-> tester` for functional defects.
+- `developer <-> ui-tester` for UI/UX defects.
+- `product-owner -> principal-product-owner` and `product-owner -> principal-engineer` when scope changes.
+
+## Allowed Handoffs
+
+- `visioner` may hand off only to `primary-planner`.
+- `primary-planner` may hand off only to `principal-product-owner`.
+- `principal-product-owner` may hand off to `principal-planner` or back to `visioner` for blocking user clarification.
+- `principal-planner` may hand off only to `principal-engineer`.
+- `principal-engineer` may hand off to `principal-planner`, `pir-initiator`, `staff-engineer`, or specialist reviewers.
+- `pir-initiator` may hand off to `product-owner` or `runtime-maintainer`.
+- `product-owner` may hand off to `staff-engineer`, `principal-product-owner`, or `principal-engineer`.
+- `staff-engineer` may hand off to `product-owner`, `principal-engineer`, `developer`, or `code-reviewer`.
+- `developer` may hand off to `staff-engineer`, `code-reviewer`, `tester`, or `ui-tester`.
+- `code-reviewer` may hand off to `developer` or `staff-engineer`.
+- `tester` may hand off to `developer`, `ui-tester`, `product-owner`, or `test-lead`.
+- `ui-tester` may hand off to `developer`, `product-owner`, or `test-lead`.
+- `security-reviewer`, `database-reviewer`, and `integration-agent` may hand off to `principal-engineer`, `staff-engineer`, or `developer`.
+
+## Workflow Stage Machine
+
+```text
+intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> closed
+```
+
+Permitted loops:
+
+- `team_and_scope_design -> pii_planning`
+- `team_lld -> story_enrichment`
+- `principal_technical_review -> team_lld`
+- `staff_implementation_review -> implementation`
+- `code_review -> implementation`
+- `functional_test -> implementation`
+- `ui_ux_test -> implementation`
+- `product_owner_closure -> team_lld`
+- `product_owner_closure -> scope_change_review -> requirement_enrichment | pii_planning`
+
+## Runtime State Machine
+
+Allowed statuses remain:
+
+```text
+planned -> ready -> claimed -> running -> handoff -> review -> done
+running -> blocked
+running -> failed
+failed -> retrying
+retrying -> ready
+review -> rejected
+rejected -> retrying
+blocked -> ready
+blocked -> cancelled
+```
+
+Workflow stage is the strict business-process gate; runtime status is only execution progress.
+
+## Handoff Contract
+
+Every handoff must use `cf_orchestrator_evaluate_transition` and `cf_run_matrix_record_handoff`. Required handoff fields are:
+
+- `selected_folder`
+- `task_id`
+- `from_agent`
+- `to_agent`
+- `summary`
+- `required_action`
+- `workflow_stage`
+- `next_workflow_stage`
+- `team_id`
+- `scope`
+- `expectations`
+- `artifact_paths`
+- `acceptance_criteria`
+- `contracts`
+- `happy_paths`
+- `edge_cases`
+- `reinitiation_reason`
+
+No agent may exit without one of: valid handoff, blocker, escalation, reinitiation, or closure request. Reinitiated work must state why it was reinitiated, what changed, and which artifacts are superseded.
+
+## Forbidden Handoffs
+
+- Visioner must not hand off directly to product, planning, engineering, development, test, review, or release roles other than `primary-planner`.
+- Primary planner must not skip `principal-product-owner`.
+- Principal planner must not skip `principal-engineer` team/scope design.
+- PIR initiator must not plan, design, or change scope.
+- Product owner must not close without all required developer, staff-engineer, code-reviewer, tester, and UI/UX artifacts.
+- Developer must not approve or close its own implementation.
+- Tester and UI tester must not close product acceptance.
+- Runtime maintainer must not make product, architecture, security, or release decisions.
+
+## Completion Rule
+
+A story can move to `closed` only when Product Owner has validated all required receipts: principal product requirement, principal planner PII plan, principal engineer team/scope approval, PIR initiation, product story context, staff LLD, Ram implementation, staff implementation review, code review, functional test, UI/UX test, and final product closure.
+
+## Orchestrator Requirement
+
+Agents must use `cf_orchestrator_*` tools for handoff, retry, escalation, review requests, reinitiation, scope-change routing, and closure. Direct dashboard edits are only mirrors and must not bypass orchestration validation.

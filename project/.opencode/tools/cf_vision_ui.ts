@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { requireHarnessPath } from "./cf_path"
+import { requireHarnessPath } from "./lib/cf_path"
 
 export const build_vision_checklist = tool({
   description: "Create a vision-model UI review checklist from design spec and screenshots. Does not call a model.",

@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { requireHarnessPath } from "./cf_path"
+import { requireHarnessPath } from "./lib/cf_path"
 
 async function run(command: string) {
   const proc = Bun.spawn(["bash", "-lc", command], { stdout: "pipe", stderr: "pipe" })

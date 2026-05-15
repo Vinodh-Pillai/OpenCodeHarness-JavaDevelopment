@@ -2,61 +2,85 @@
 
 ## Purpose
 
-The harness must not rely on informal agent cooperation. Role hierarchy, handoffs, reviews, retries, escalations, and closure must be validated by an executable orchestration state machine.
+The harness must enforce strict delegation with an executable role graph, workflow-stage state machine, required handoff contract, and closure gates. Agent prompts are advisory only; `cf_orchestrator_*`, `cf_run_matrix_*`, schemas, and validation are the enforcement boundary.
+
+## Model Responsibility
+
+- GPT-5.5 owns planning, requirement analysis, team design validation, architecture/staff review, testing review, product closure, and final verification.
+- Ram/local implementation model `local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10` owns concrete implementation only through developer agents.
+- Developer implementation packets must include `implementation_model: local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10` and return to GPT-5.5-owned review before acceptance.
 
 ## Role Hierarchy
 
-- `visioner` starts each run and remains the only long-running coordinator.
-- `product-owner` owns requirements clarification and product acceptance.
-- `planner` and `principal-planner` own slicing, DAG creation, dependency ordering, and task packet completeness.
-- `architect` owns architecture acceptance before implementation and technical escalation before Principal Engineer.
-- `developer` and implementation agents own bounded implementation only.
-- `tester`, `ui-tester`, `e2e-runner`, and `test-lead` own validation evidence.
-- `code-reviewer`, language reviewers, `security-reviewer`, `database-reviewer`, and `integration-agent` own independent review within their domain.
-- `release-agent` owns deployment readiness and release gates only after review acceptance.
-- `principal-engineer` owns technical override decisions.
+- `visioner` is the top-most parent and long-running coordinator. It only captures user prompt, maintains overall context, delegates to `primary-planner`, monitors chain health, and blocks invalid shortcuts.
+- `primary-planner` owns the former `cf-vision` orchestration responsibility after Visioner delegation. It starts the strict chain and routes requirement enrichment to `principal-product-owner`.
+- `principal-product-owner` enhances requirements and owns scope-change business clarification.
+- `principal-planner` is the PIR planner. It defines PIIs, vertical slices, increments, dependency order, and implementation DAG candidates.
+- `principal-engineer` owns broad technical scope, team topology, cross-team responsibility, platform boundaries, and high-level technical approval.
+- `pir-initiator` starts and tracks the PIR only after principal planning and principal engineering receipts exist.
+- `product-owner` owns team story enrichment and final product closure for a team-owned scope.
+- `staff-engineer` owns team-level technical design, LLD, developer-ready context, and implementation alignment review.
+- `developer` implements only from complete staff-engineer/product-owner story packets using Ram/local implementation model.
+- `code-reviewer`, `tester`, `ui-tester`, `test-lead`, `security-reviewer`, `database-reviewer`, and `integration-agent` provide independent evidence only; they do not close product acceptance.
 - `runtime-maintainer` routes runtime state and messages but does not make product or technical decisions.
-- `interactive-agent` handles mid-run user intervention and rule changes without stopping unrelated task branches.
+- `interactive-agent` records user interventions and routes affected tasks back to the current valid owner.
 
 ## Required Loop
 
-The default autonomous loop is:
-
 ```text
-visioner -> product-owner -> planner -> architect -> developer -> tester -> code-reviewer -> product-owner -> done
+visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> closed
 ```
 
-Specialized branches may insert security, database, integration, UI, e2e, or release review gates when the task packet risk or touched surface requires them.
+Developer(Ram local implementation) is the only concrete implementation stage; all planning and validation stages remain GPT-5.5-owned.
+
+Allowed feedback loops are limited to:
+
+- `principal-planner <-> principal-engineer` for PII, team, scope, dependency, and DAG design.
+- `product-owner <-> staff-engineer` for complete developer-ready story context.
+- `staff-engineer <-> principal-engineer` for broader technical concerns.
+- `developer <-> staff-engineer` for implementation alignment.
+- `developer <-> code-reviewer` for code review fixes.
+- `developer <-> tester` for functional defects.
+- `developer <-> ui-tester` for UI/UX defects.
+- `product-owner -> principal-product-owner` and `product-owner -> principal-engineer` when scope changes.
 
 ## Allowed Handoffs
 
-- `visioner` may hand off to `product-owner`, `planner`, `principal-planner`, `runtime-maintainer`, or `interactive-agent`.
-- `product-owner` may hand off to `planner`, `architect`, `tester`, `ui-tester`, or `visioner`.
-- `planner` may hand off to `architect`, `developer`, `tester`, `runtime-maintainer`, or `principal-planner`.
-- `principal-planner` may hand off to `planner`, `architect`, `developer`, `tester`, `runtime-maintainer`, or `visioner`.
-- `architect` may hand off to `developer`, `integration-agent`, `security-reviewer`, `database-reviewer`, `principal-engineer`, or `planner`.
-- `developer` may hand off to `tester`, `code-reviewer`, `architect`, or its immediate parent for blocker handling.
-- `tester` may hand off to `test-lead`, `code-reviewer`, `developer`, or `product-owner`.
-- `ui-tester` may hand off to `product-owner`, `architect`, `developer`, or `test-lead`.
-- `test-lead` may hand off to `product-owner`, `developer`, `architect`, or `code-reviewer`.
-- `code-reviewer` may hand off to `developer`, `architect`, `security-reviewer`, `database-reviewer`, `integration-agent`, or `product-owner`.
-- `security-reviewer`, `database-reviewer`, and `integration-agent` may hand off to `architect`, `developer`, `principal-engineer`, or `code-reviewer`.
-- `release-agent` may hand off to `product-owner`, `principal-engineer`, or `runtime-maintainer`.
-- `principal-engineer` may hand off to any role with a decision artifact.
-- `runtime-maintainer` may route to the next valid owner but may not approve implementation, product, security, or release outcomes.
-- `interactive-agent` may update enforcement and route affected tasks back to their current valid owner.
+- `visioner` may hand off only to `primary-planner`.
+- `primary-planner` may hand off only to `principal-product-owner`.
+- `principal-product-owner` may hand off to `principal-planner` or back to `visioner` for blocking user clarification.
+- `principal-planner` may hand off only to `principal-engineer`.
+- `principal-engineer` may hand off to `principal-planner`, `pir-initiator`, `staff-engineer`, or specialist reviewers.
+- `pir-initiator` may hand off to `product-owner` or `runtime-maintainer`.
+- `product-owner` may hand off to `staff-engineer`, `principal-product-owner`, or `principal-engineer`.
+- `staff-engineer` may hand off to `product-owner`, `principal-engineer`, `developer`, or `code-reviewer`.
+- `developer` may hand off to `staff-engineer`, `code-reviewer`, `tester`, or `ui-tester`.
+- `code-reviewer` may hand off to `developer` or `staff-engineer`.
+- `tester` may hand off to `developer`, `ui-tester`, `product-owner`, or `test-lead`.
+- `ui-tester` may hand off to `developer`, `product-owner`, or `test-lead`.
+- `security-reviewer`, `database-reviewer`, and `integration-agent` may hand off to `principal-engineer`, `staff-engineer`, or `developer`.
 
-## Forbidden Handoffs
+## Workflow Stage Machine
 
-- An implementation agent must not approve its own implementation.
-- A tester must not close product acceptance.
-- A developer must not hand off directly to release unless the task packet explicitly includes release scope and review receipts.
-- Runtime maintainer must not make product, architecture, security, or release decisions.
-- A child task must not choose its own retry strategy after failure; retry ownership belongs to the immediate parent.
+```text
+intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> closed
+```
 
-## State Machine
+Permitted loops:
 
-Allowed statuses:
+- `team_and_scope_design -> pii_planning`
+- `team_lld -> story_enrichment`
+- `principal_technical_review -> team_lld`
+- `staff_implementation_review -> implementation`
+- `code_review -> implementation`
+- `functional_test -> implementation`
+- `ui_ux_test -> implementation`
+- `product_owner_closure -> team_lld`
+- `product_owner_closure -> scope_change_review -> requirement_enrichment | pii_planning`
+
+## Runtime State Machine
+
+Allowed statuses remain:
 
 ```text
 planned -> ready -> claimed -> running -> handoff -> review -> done
@@ -66,17 +90,51 @@ failed -> retrying
 retrying -> ready
 review -> rejected
 rejected -> retrying
-review -> done
 blocked -> ready
 blocked -> cancelled
 ```
 
-Any transition outside this state machine must be rejected unless `principal-engineer` supplies an override decision artifact.
+Workflow stage is the strict business-process gate; runtime status is only execution progress.
+
+## Handoff Contract
+
+Every handoff must use `cf_orchestrator_evaluate_transition` and `cf_run_matrix_record_handoff`. Required handoff fields are:
+
+- `selected_folder`
+- `task_id`
+- `from_agent`
+- `to_agent`
+- `summary`
+- `required_action`
+- `workflow_stage`
+- `next_workflow_stage`
+- `team_id`
+- `scope`
+- `expectations`
+- `artifact_paths`
+- `acceptance_criteria`
+- `contracts`
+- `happy_paths`
+- `edge_cases`
+- `reinitiation_reason`
+
+No agent may exit without one of: valid handoff, blocker, escalation, reinitiation, or closure request. Reinitiated work must state why it was reinitiated, what changed, and which artifacts are superseded.
+
+## Forbidden Handoffs
+
+- Visioner must not hand off directly to product, planning, engineering, development, test, review, or release roles other than `primary-planner`.
+- Primary planner must not skip `principal-product-owner`.
+- Principal planner must not skip `principal-engineer` team/scope design.
+- PIR initiator must not plan, design, or change scope.
+- Product owner must not close without all required developer, staff-engineer, code-reviewer, tester, and UI/UX artifacts.
+- Developer must not approve or close its own implementation.
+- Tester and UI tester must not close product acceptance.
+- Runtime maintainer must not make product, architecture, security, or release decisions.
 
 ## Completion Rule
 
-A task may move to `done` only when all required acceptance criteria have machine-readable evidence receipts, required reviews are approved, blockers are resolved, and the task packet stop condition is satisfied.
+A story can move to `closed` only when Product Owner has validated all required receipts: principal product requirement, principal planner PII plan, principal engineer team/scope approval, PIR initiation, product story context, staff LLD, Ram implementation, staff implementation review, code review, functional test, UI/UX test, and final product closure.
 
 ## Orchestrator Requirement
 
-Agents must use `cf_orchestrator_*` tools for handoff, retry, escalation, review requests, and closure. Direct dashboard edits are only mirrors and must not bypass orchestration validation.
+Agents must use `cf_orchestrator_*` tools for handoff, retry, escalation, review requests, reinitiation, scope-change routing, and closure. Direct dashboard edits are only mirrors and must not bypass orchestration validation.

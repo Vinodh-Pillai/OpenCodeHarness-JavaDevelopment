@@ -32,17 +32,19 @@ function collectValues(value, out = []) {
 
 function validateConfig(relativePath) {
   const config = readJson(relativePath)
-  assert(config.permission?.["cf_run_matrix_*"] === "allow", `${relativePath}: missing cf_run_matrix_* allow`)
-  assert(config.permission?.["cf_runtime_push_*"] === "allow", `${relativePath}: missing cf_runtime_push_* allow`)
-  assert(config.permission?.["cf_gradle_*"] === "allow", `${relativePath}: missing cf_gradle_* allow`)
-  assert(config.permission?.["cf_orchestrator_*"] === "allow", `${relativePath}: missing cf_orchestrator_* allow`)
-  assert(config.permission?.["cf_policy_*"] === "allow", `${relativePath}: missing cf_policy_* allow`)
+  for (const key of Object.keys(config.permission || {})) {
+    assert(!/^cf_|^filesystem_|^git_|^github_|^playwright_|^context7_/.test(key), `${relativePath}: custom tool permission ${key} must not be a top-level permission key`)
+  }
+  assert(config.permission?.task === "allow", `${relativePath}: task permission must allow custom harness tool execution`)
   assert(config.model === "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: default model must route to reachable local LLM`)
   assert(config.small_model === "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: small_model must route to reachable local LLM`)
   assert(config.provider?.["local-llm"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local-llm endpoint mismatch`)
   assert(config.provider?.["local-llm"]?.options?.timeout === 900000, `${relativePath}: local-llm timeout missing`)
   assert(config.provider?.["local-llm"]?.options?.chunkTimeout === 120000, `${relativePath}: local-llm chunkTimeout missing`)
-  assert(config.provider?.["local-llm"]?.models?.["saricles/Qwen3-Coder-Next-NVFP4-GB10"]?.name === "saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: local-llm model missing`)
+  const localLlmModel = config.provider?.["local-llm"]?.models?.["saricles/Qwen3-Coder-Next-NVFP4-GB10"]
+  assert(localLlmModel?.name === "saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: local-llm model missing`)
+  assert(localLlmModel.tool_call === true, `${relativePath}: local-llm model must advertise tool calls`)
+  assert(localLlmModel.reasoning === true, `${relativePath}: local-llm model must advertise reasoning support`)
   assert(config.provider?.["local-implementation"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local implementation model endpoint mismatch`)
   assert(config.provider?.["local-implementation"]?.options?.timeout === 900000, `${relativePath}: local implementation timeout missing`)
   assert(config.provider?.["local-implementation"]?.options?.chunkTimeout === 120000, `${relativePath}: local implementation chunkTimeout missing`)
@@ -50,6 +52,8 @@ function validateConfig(relativePath) {
   const localModel = config.provider?.["local-implementation"]?.models?.["saricles/Qwen3-Coder-Next-NVFP4-GB10"]
   assert(localModel, `${relativePath}: local implementation model missing`)
   assert(localModel.name === "saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: local implementation model display name missing`)
+  assert(localModel.tool_call === true, `${relativePath}: local implementation model must advertise tool calls`)
+  assert(localModel.reasoning === true, `${relativePath}: local implementation model must advertise reasoning support`)
   // assert(config.modelRouting?.intelligence === "openai/gpt-5.5", `${relativePath}: intelligence routing must use GPT-5.5`)
   // assert(config.modelRouting?.implementation === "local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: implementation routing must use local model`)
   // assert(config.modelRouting?.verification === "openai/gpt-5.5", `${relativePath}: verification routing must use GPT-5.5`)
@@ -70,11 +74,17 @@ function validateConfig(relativePath) {
     assert(config.command[command].agent, `${relativePath}: ${command} missing agent`)
   }
   assert(config.command["cf-vision"].agent === "visioner", `${relativePath}: cf-vision must route to visioner`)
+  assert(config.command["cf-vision"].template.includes("intake artifact only"), `${relativePath}: cf-vision must keep Visioner intake-only`)
+  assert(config.command["cf-vision"].template.includes("delegate to primary-planner"), `${relativePath}: cf-vision must delegate to primary-planner`)
+  assert(!config.command["cf-vision"].template.includes("Create or update vision, PRD"), `${relativePath}: cf-vision must not let Visioner create PRD/slices/DAGs`)
   assert(config.command["cf-slices"].agent === "interactive-agent", `${relativePath}: cf-slices must route to interactive-agent`)
   assert(config.command["cf-intervene"].agent === "interactive-agent", `${relativePath}: cf-intervene must route to interactive-agent`)
   assert(config.command["cf-explain-task"].agent === "interactive-agent", `${relativePath}: cf-explain-task must route to interactive-agent`)
   assert(config.command["cf-sync-dashboard"].agent === "runtime-maintainer", `${relativePath}: cf-sync-dashboard must route to runtime-maintainer`)
   assert(config.command["cf-runtime-push"].agent === "runtime-maintainer", `${relativePath}: cf-runtime-push must route to runtime-maintainer`)
+  assert(config.command["cf-factory"].agent === "primary-planner", `${relativePath}: cf-factory must route to primary-planner`)
+  assert(config.command["cf-review"].agent === "staff-engineer", `${relativePath}: cf-review must route to staff-engineer`)
+  assert(config.command["cf-design-review"].agent === "staff-engineer", `${relativePath}: cf-design-review must route to staff-engineer`)
 
   const values = collectValues(config)
   assert(!values.some((item) => /cf_maven|maven/i.test(item)), `${relativePath}: active config still references Maven`)
@@ -124,7 +134,10 @@ function validateOrchestratorTool(relativePath) {
   for (const required of [
     "allowedHandoffs",
     "stateTransitions",
+    "stageTransitions",
     "evaluate_transition",
+    "visioner may only delegate to primary-planner",
+    "developer implementation must use Ram local implementation model",
     "retry decision must be made by immediate parent role",
     "developer cannot close its own implementation",
     "runtime-maintainer cannot make review or closure decisions",
@@ -139,8 +152,14 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
   for (const required of [
     "cf_orchestrator denied transition",
     "cf_orchestrator denied handoff",
+    "cf_orchestrator denied workflow stage",
     "requireTransition",
     "requireHandoff",
+    "requireStageTransition",
+    "workflow_stage",
+    "next_workflow_stage",
+    "team_id",
+    "artifact_paths",
     "retry decision must be made by immediate parent role",
     "retry count exceeds or equals max retries",
     "previous_status",
@@ -173,11 +192,26 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Allowed Handoffs", "Forbidden Handoffs", "State Machine", "Completion Rule", "cf_orchestrator_*"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
-  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "state_transitions", "forbidden_actions", "completion_requirements"])
+  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "forbidden_actions", "completion_requirements", "model_responsibilities"])
+  for (const role of ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer", "developer", "code-reviewer", "tester", "ui-tester"]) {
+    assert(config.roles.includes(role), `chain-of-command.json: missing role ${role}`)
+  }
+  assert(!config.roles.includes("architect"), "chain-of-command.json: architect must not be in strict role graph")
+  assert(config.allowed_handoffs.visioner.length === 1 && config.allowed_handoffs.visioner[0] === "primary-planner", "chain-of-command.json: visioner must only hand off to primary-planner")
+  assert(config.allowed_handoffs["primary-planner"].length === 1 && config.allowed_handoffs["primary-planner"][0] === "principal-product-owner", "chain-of-command.json: primary-planner must only hand off to principal-product-owner")
+  assert(config.allowed_handoffs["principal-planner"].includes("principal-engineer"), "chain-of-command.json: principal-planner must hand off to principal-engineer")
+  assert(config.allowed_handoffs["staff-engineer"].includes("developer"), "chain-of-command.json: staff-engineer must hand off to developer")
+  assert(config.stage_transitions.intake.includes("delegated_to_primary_planner"), "chain-of-command.json: intake must delegate to primary planner")
+  assert(config.stage_transitions.implementation.includes("staff_implementation_review"), "chain-of-command.json: implementation must return to staff review")
+  assert(config.model_responsibilities.planning_and_validation === "gpt-5.5", "chain-of-command.json: planning/validation must be GPT-5.5")
+  assert(config.model_responsibilities.implementation.includes("local-implementation"), "chain-of-command.json: implementation must use local Ram model")
+  for (const field of ["workflow_stage", "next_workflow_stage", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"]) {
+    assert(config.required_handoff_fields.includes(field), `chain-of-command.json: missing required handoff field ${field}`)
+  }
   assert(config.allowed_handoffs.developer.includes("tester"), "chain-of-command.json: developer must hand off to tester")
   assert(!config.allowed_handoffs.developer.includes("release-agent"), "chain-of-command.json: developer must not hand off directly to release-agent")
   assert(config.state_transitions.running.includes("review"), "chain-of-command.json: running must transition to review")
@@ -237,12 +271,12 @@ function validateRuntimePushTool(relativePath) {
 
 function validateSchemaCatalog() {
   const schemas = {
-    "project/.opencode/schemas/task-packet.schema.json": ["run_id", "task_id", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "validation", "artifacts", "review_owner", "risk_level", "consensus_needs", "stop_condition"],
+    "project/.opencode/schemas/task-packet.schema.json": ["run_id", "task_id", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "validation", "artifacts", "review_owner", "risk_level", "consensus_needs", "stop_condition", "stuck_detection", "restart_policy"],
     "project/.opencode/schemas/dashboard-task-matrix.schema.json": ["run_id", "source_of_truth", "sync_status", "updated_at", "tasks"],
     "project/.opencode/schemas/intervention.schema.json": ["intervention_id", "project_name", "run_id", "affected_tasks", "instruction", "enforcement", "created_by", "created_at", "status"],
     "project/.opencode/schemas/evidence-receipt.schema.json": ["receipt_id", "run_id", "task_id", "receipt_type", "status", "summary", "evidence", "created_at"],
     "project/.opencode/schemas/policy-event.schema.json": ["event_id", "run_id", "task_id", "operation", "decision", "reason", "created_at"],
-    "project/.opencode/schemas/recovery-receipt.schema.json": ["receipt_id", "run_id", "task_id", "failure_class", "retry_count", "max_retries", "escalation_owner", "summary", "created_at"],
+    "project/.opencode/schemas/recovery-receipt.schema.json": ["receipt_id", "run_id", "task_id", "failure_class", "retry_count", "max_retries", "immediate_parent_owner", "escalation_owner", "restart_required", "restart_reason", "summary", "created_at"],
     "project/.opencode/schemas/lock-record.schema.json": ["lock_id", "run_id", "task_id", "agent_role", "session_id", "selected_folder", "canonical_scope", "lease_expires_at", "heartbeat_at", "recovery_owner", "status"],
     "project/.opencode/schemas/edge-case-test-matrix.schema.json": ["matrix_id", "updated_at", "cases"],
     "project/.opencode/schemas/chain-of-command.schema.json": ["roles", "allowed_handoffs", "state_transitions", "forbidden_actions", "completion_requirements"],
@@ -293,14 +327,14 @@ function validateOperationalAndBoundaryRules() {
   }
 
   const roles = readText("project/.opencode/rules/role-owned-folders-and-sessions.md")
-  for (const required of ["sync_pending", "sync_failed", "Task claims and edit locks must be atomic in PostgreSQL", "Failures must be classified before retry or handoff"]) {
+  for (const required of ["sync_pending", "sync_failed", "Task claims and edit locks must be atomic in PostgreSQL", "Failures must be classified before retry or handoff", "Stuck Subagent Restart Contract", "stuck_subagent", "missing_handoff", "immediate parent agent owns the restart decision"]) {
     assert(roles.includes(required), `role-owned-folders-and-sessions.md: missing dashboard/lock/failure contract ${required}`)
   }
 }
 
 function validateAgent(relativePath) {
   const text = readText(relativePath)
-  assert(text.includes('"cf_run_matrix_*": "allow"'), `${relativePath}: missing cf_run_matrix_* permission`)
+  assert(text.includes("permission:\n  read: allow"), `${relativePath}: agent permission frontmatter must be an object`)
   assert(!/"ask"|"deny"/.test(text), `${relativePath}: contains ask/deny permission strings`)
 }
 
@@ -314,6 +348,12 @@ for (const required of [
   "project/.opencode/rules/role-owned-folders-and-sessions.md",
   "global/.config/opencode/rules/role-owned-folders-and-sessions.md",
   "project/.opencode/agents/interactive-agent.md",
+  "project/.opencode/agents/primary-planner.md",
+  "global/.config/opencode/agents/primary-planner.md",
+  "project/.opencode/agents/principal-product-owner.md",
+  "global/.config/opencode/agents/principal-product-owner.md",
+  "project/.opencode/agents/staff-engineer.md",
+  "global/.config/opencode/agents/staff-engineer.md",
   "global/.config/opencode/agents/interactive-agent.md",
   "project/.opencode/rules/edge-case-ready-harness.md",
   "project/.agent-runtime/current/dashboard/task-matrix.json",
@@ -331,6 +371,7 @@ for (const required of [
   "project/.opencode/tools/cf_orchestrator.ts",
   "project/.opencode/rules/chain-of-command.md",
   "project/.opencode/config/chain-of-command.json",
+  "global/.config/opencode/config/chain-of-command.json",
   "project/.agent-runtime/current/tests/edge-case-test-matrix.json",
   "codefactory-platform/backend/app.py",
   "codefactory-platform/backend/schema.sql",
@@ -356,9 +397,20 @@ validateEdgeCaseMatrix("project/.agent-runtime/current/tests/edge-case-test-matr
 validateAgentMetadataCompleteness()
 validateOperationalAndBoundaryRules()
 
-for (const agent of ["visioner", "developer", "architect"]) {
+for (const agent of ["visioner", "developer", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer"]) {
   validateAgent(`project/.opencode/agents/${agent}.md`)
   validateAgent(`global/.config/opencode/agents/${agent}.md`)
+}
+
+for (const agentPath of ["project/.opencode/agents/visioner.md", "global/.config/opencode/agents/visioner.md"]) {
+  const text = readText(agentPath)
+  assert(text.includes("Delegate only to `primary-planner`"), `${agentPath}: visioner must delegate only to primary-planner`)
+  assert(text.includes("Do not enhance requirements"), `${agentPath}: visioner must not enhance requirements`)
+}
+
+for (const agentPath of ["project/.opencode/agents/architect.md", "global/.config/opencode/agents/architect.md"]) {
+  const text = readText(agentPath)
+  assert(text.includes("disable: true"), `${agentPath}: architect must be disabled in strict chain`)
 }
 
 const runtimeRule = readText("project/.opencode/rules/role-owned-folders-and-sessions.md")

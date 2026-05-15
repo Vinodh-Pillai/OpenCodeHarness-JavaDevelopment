@@ -1,6 +1,6 @@
 import { tool } from "@opencode-ai/plugin"
 import path from "path"
-import { requireHarnessPath } from "./cf_path"
+import { requireHarnessPath } from "./lib/cf_path"
 
 const MAX_BYTES = 500 * 1024
 const PROSE_EXTENSIONS = new Set([".md", ".txt", ".typ", ".typst", ".tex", ""])

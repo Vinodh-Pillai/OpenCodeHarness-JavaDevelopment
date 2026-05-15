@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CodeFactory Chain Of Command",
   "type": "object",
-  "required": ["roles", "allowed_handoffs", "state_transitions", "forbidden_actions", "completion_requirements"],
+  "required": ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "forbidden_actions", "completion_requirements", "model_responsibilities"],
   "properties": {
     "roles": {
       "type": "array",
@@ -16,12 +16,29 @@
         "items": {"type": "string"}
       }
     },
+    "workflow_stages": {
+      "type": "array",
+      "items": {"type": "string"},
+      "minItems": 1
+    },
+    "stage_transitions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {"type": "string"}
+      }
+    },
     "state_transitions": {
       "type": "object",
       "additionalProperties": {
         "type": "array",
         "items": {"type": "string"}
       }
+    },
+    "required_handoff_fields": {
+      "type": "array",
+      "items": {"type": "string"},
+      "minItems": 1
     },
     "forbidden_actions": {
       "type": "array",
@@ -31,6 +48,15 @@
       "type": "array",
       "items": {"type": "string"},
       "minItems": 1
+    },
+    "model_responsibilities": {
+      "type": "object",
+      "required": ["planning_and_validation", "implementation"],
+      "properties": {
+        "planning_and_validation": {"type": "string"},
+        "implementation": {"type": "string"}
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

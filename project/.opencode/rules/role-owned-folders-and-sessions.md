@@ -60,8 +60,16 @@ Required lock behavior:
 
 ## Failure Recovery Contract
 
-Failures must be classified before retry or handoff. Valid failure classes are `invalid_tool`, `permission_denied`, `path_denied`, `missing_context`, `validation_failed`, `flaky_test`, `timeout`, `dependency_unavailable`, `model_failure`, `conflicting_edit`, `stale_lock`, `policy_conflict`, and `unknown`.
+Failures must be classified before retry or handoff. Valid failure classes are `invalid_tool`, `permission_denied`, `path_denied`, `missing_context`, `validation_failed`, `flaky_test`, `timeout`, `dependency_unavailable`, `model_failure`, `conflicting_edit`, `stale_lock`, `policy_conflict`, `stuck_subagent`, `missing_handoff`, and `unknown`.
 
 Every failure record must include task id, failure class, retry count, max retries, immediate parent owner, escalation owner, recovery artifact, and whether sibling branches may continue.
 
 Retries must be bounded. When retries are exhausted, the task must move to blocked or rejected with a machine-readable recovery receipt.
+
+## Stuck Subagent Restart Contract
+
+A subagent is stuck when it exceeds the task packet idle limit, produces no required handoff/blocker/escalation artifact before exit, loses required context, loops on the same failing tool, or violates the strict chain without a valid recovery artifact.
+
+The immediate parent agent owns the restart decision. It must stop the stuck branch, record a `stuck_subagent` or `missing_handoff` recovery receipt with `restart_required`, `restart_reason`, `previous_session_id`, evidence, and sibling-continuation decision, then start a replacement subsession with a handoff that explains why the task was reinitiated and which artifacts are superseded.
+
+Agents must not silently continue after detecting a stuck child. If restart cannot be performed safely, the immediate parent records a blocker and escalates to the next valid owner in the chain.

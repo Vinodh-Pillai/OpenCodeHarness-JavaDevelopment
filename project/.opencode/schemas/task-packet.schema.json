@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CodeFactory Task Packet",
   "type": "object",
-  "required": ["run_id", "task_id", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "validation", "artifacts", "review_owner", "risk_level", "consensus_needs", "stop_condition"],
+  "required": ["run_id", "task_id", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "validation", "artifacts", "review_owner", "risk_level", "consensus_needs", "stop_condition", "stuck_detection", "restart_policy"],
   "properties": {
     "run_id": {"type": "string", "minLength": 1},
     "task_id": {"type": "string", "minLength": 1},
@@ -20,7 +20,27 @@
     "consensus_needs": {"type": "array", "items": {"type": "string"}},
     "stop_condition": {"type": "string", "minLength": 1},
     "configuration_sources": {"type": "array", "items": {"type": "string"}},
-    "forbidden_assumptions": {"type": "array", "items": {"type": "string"}}
+    "forbidden_assumptions": {"type": "array", "items": {"type": "string"}},
+    "stuck_detection": {
+      "type": "object",
+      "required": ["max_idle_minutes", "missing_handoff_is_stuck", "requires_parent_restart_decision"],
+      "properties": {
+        "max_idle_minutes": {"type": "integer", "minimum": 1},
+        "missing_handoff_is_stuck": {"type": "boolean"},
+        "requires_parent_restart_decision": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "restart_policy": {
+      "type": "object",
+      "required": ["immediate_parent_restarts_stuck_subagent", "record_reinitiation_reason", "supersede_previous_session"],
+      "properties": {
+        "immediate_parent_restarts_stuck_subagent": {"type": "boolean"},
+        "record_reinitiation_reason": {"type": "boolean"},
+        "supersede_previous_session": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }
   },
   "additionalProperties": false
 }
