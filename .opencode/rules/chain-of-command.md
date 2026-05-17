@@ -12,7 +12,7 @@ The harness must enforce strict delegation with an executable role graph, workfl
 
 ## Role Hierarchy
 
-- `visioner` is the top-most parent and long-running coordinator. It captures user prompt, logs autonomous assumptions for missing context, maintains overall context, delegates to `primary-planner`, monitors chain health, and blocks invalid shortcuts.
+- `visioner` is intake-only. It captures user prompt, logs initial autonomous assumptions for missing context, delegates once to `primary-planner`, monitors chain health, and blocks invalid shortcuts. Work must not return to Visioner after intake; downstream roles own assumption refinement and execution routing.
 - `primary-planner` owns the former `cf-vision` orchestration responsibility after Visioner delegation. It starts the strict chain and routes requirement enrichment to `principal-product-owner`.
 - `principal-product-owner` enhances requirements and owns scope-change business clarification.
 - `principal-planner` is the PIR planner. It defines PIIs, vertical slices, increments, dependency order, and implementation DAG candidates.
@@ -43,13 +43,12 @@ Allowed feedback loops are limited to:
 - `developer <-> tester` for functional defects.
 - `developer <-> ui-tester` for UI/UX defects.
 - `product-owner -> principal-product-owner` and `product-owner -> principal-engineer` when scope changes.
-- `primary-planner -> visioner -> primary-planner` only for autonomous assumption capture when intake context is incomplete and safe reversible defaults can keep work moving.
 
 ## Allowed Handoffs
 
 - `visioner` may hand off only to `primary-planner`.
-- `primary-planner` may hand off to `principal-product-owner` or return to `visioner` only for autonomous assumption capture.
-- `principal-product-owner` may hand off to `principal-planner` or back to `visioner` only for autonomous assumption capture. It must not create HITL questions for normal ambiguity.
+- `primary-planner` may hand off only to `principal-product-owner`.
+- `principal-product-owner` may hand off only to `principal-planner`. It must not create HITL questions for normal ambiguity.
 - `principal-planner` may hand off only to `principal-engineer`.
 - `principal-engineer` may hand off to `principal-planner`, `pir-initiator`, `staff-engineer`, or specialist reviewers.
 - `pir-initiator` may hand off to `product-owner` or `runtime-maintainer`.
@@ -60,6 +59,7 @@ Allowed feedback loops are limited to:
 - `tester` may hand off to `developer`, `ui-tester`, `product-owner`, or `test-lead`.
 - `ui-tester` may hand off to `developer`, `product-owner`, or `test-lead`.
 - `security-reviewer`, `database-reviewer`, and `integration-agent` may hand off to `principal-engineer`, `staff-engineer`, or `developer`.
+- `developer` and `tester` may launch bounded same-role subtasks for independent DAG nodes or non-overlapping implementation/test shards. Same-role subtasks must have explicit task packets, non-overlapping edit scopes for developers, no dependency conflict, and receipts rolled up before handoff.
 
 ## Workflow Stage Machine
 
@@ -137,9 +137,14 @@ Stopping/blocking is allowed only when selected folder is unknown, required cont
 
 Previously completed upstream planning does not let agents skip the chain. If PII planning and team/scope artifacts already exist, `pir-initiator` must verify the receipts and continue from `pir_initiation`; it must not re-plan, skip to implementation, or stop because planning already happened.
 
+After Visioner delegates intake, no agent may route work back to Visioner. If downstream context is incomplete, the current owner records a safe reversible assumption, risk, blocker, or scope-change artifact and continues to the next valid downstream role. Only irreconcilable user directives, unknown selected folder, secret access, or production/shared destructive risk may block the branch.
+
+For each PII, the chain must progress to `pir-initiator`, then team-owned story enrichment, team LLD, implementation, review, testing, UI validation when applicable, and product closure. When one PII closes and more PIIs remain, `product-owner` hands remaining scope back through `principal-planner`/`principal-engineer` for the next PII ordering only when dependencies changed; otherwise `pir-initiator` starts the next ready PII.
+
 ## Forbidden Handoffs
 
 - Visioner must not hand off directly to product, planning, engineering, development, test, review, or release roles other than `primary-planner`.
+- No role may hand off back to Visioner after `delegated_to_primary_planner`.
 - Primary planner must not skip `principal-product-owner`.
 - Principal planner must not skip `principal-engineer` team/scope design.
 - PIR initiator must not plan, design, or change scope.

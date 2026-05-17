@@ -1,3 +1,48 @@
+const planningRoles = new Set([
+  "visioner",
+  "primary-planner",
+  "principal-product-owner",
+  "principal-planner",
+  "pir-initiator",
+  "product-owner",
+  "interactive-agent",
+  "runtime-maintainer",
+])
+
+const allowedTaskTargets = {
+  "visioner": ["primary-planner"],
+  "primary-planner": ["principal-product-owner"],
+  "principal-product-owner": ["principal-planner"],
+  "principal-planner": ["principal-engineer"],
+  "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
+  "pir-initiator": ["product-owner", "runtime-maintainer"],
+  "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer"],
+  "staff-engineer": ["product-owner", "principal-engineer", "developer", "code-reviewer"],
+  "developer": ["developer", "staff-engineer", "code-reviewer", "tester", "ui-tester"],
+  "tester": ["tester", "developer", "ui-tester", "product-owner", "test-lead"],
+  "ui-tester": ["developer", "product-owner", "test-lead"],
+  "e2e-runner": ["tester", "developer", "test-lead"],
+  "test-lead": ["product-owner", "tester", "ui-tester", "developer"],
+  "security-reviewer": ["principal-engineer", "staff-engineer", "developer"],
+  "database-reviewer": ["principal-engineer", "staff-engineer", "developer"],
+  "integration-agent": ["principal-engineer", "staff-engineer", "developer"],
+  "release-agent": ["principal-engineer", "runtime-maintainer"],
+  "runtime-maintainer": ["primary-planner", "pir-initiator", "product-owner", "interactive-agent"],
+  "interactive-agent": ["primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"],
+}
+
+const executionPatterns = [
+  /\bgradle(?:\.bat)?\s+(?:test|check|build|bootRun|bootJar)\b/i,
+  /\b(\.|npm|pnpm|yarn|bun)\s+(test|run\s+(?:test|build))\b/i,
+  /\bpnpx\s+(test|build|check|serve)\b/i,
+  /\bdocker\s+(?:build|compose\s+(?:up|build|config)|login|system\s+prune)\b/i,
+  /\bkubectl\s+(?:apply|delete|rollout|diff|exec|port-forward| expose)\b/i,
+  /\b(npx\s+)?playwright\s+(?:test|codegen|show-trace|debug)\b/i,
+  /\bpytest\b/i,
+  /\bsyft\b/i,
+  /\btrivy\b/i,
+]
+
 export const CodeFactorySafetyNet = async () => {
   const dangerous = [
     /rm\s+-rf\s+\//i,
@@ -16,9 +61,25 @@ export const CodeFactorySafetyNet = async () => {
     "tool.execute.before": async (input, output) => {
       const args = output.args || {}
       const command = args.command || JSON.stringify(args)
+      const agentRole = input.session?.agent || input.role || "unknown"
+
+      if (input.tool === "Task") {
+        const target = args.subagent_type || args.agent || "unknown"
+        const allowed = allowedTaskTargets[agentRole] || []
+        if (!allowed.includes(target)) {
+          throw new Error(`CodeFactorySafetyNet blocked invalid Task delegation: ${agentRole} may launch only [${allowed.join(", ")}], requested ${target}`)
+        }
+      }
+
       if (input.tool === "bash" || input.tool.startsWith("cf_kubernetes")) {
         if (dangerous.some((r) => r.test(command))) {
           throw new Error(`CodeFactorySafetyNet blocked dangerous command/tool call: ${command}`)
+        }
+      }
+
+      if (planningRoles.has(agentRole)) {
+        if (executionPatterns.some((r) => r.test(command))) {
+          throw new Error(`${agentRole} must delegate execution to developer/tester/release-agent: ${command}`)
         }
       }
     },

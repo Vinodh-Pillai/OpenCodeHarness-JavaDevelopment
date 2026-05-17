@@ -11,8 +11,8 @@ const planningRoles = new Set([
 
 const allowedTaskTargets = {
   "visioner": ["primary-planner"],
-  "primary-planner": ["principal-product-owner", "visioner"],
-  "principal-product-owner": ["principal-planner", "visioner"],
+  "primary-planner": ["principal-product-owner"],
+  "principal-product-owner": ["principal-planner"],
   "principal-planner": ["principal-engineer"],
   "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
   "pir-initiator": ["product-owner", "runtime-maintainer"],
@@ -27,8 +27,8 @@ const allowedTaskTargets = {
   "database-reviewer": ["principal-engineer", "staff-engineer", "developer"],
   "integration-agent": ["principal-engineer", "staff-engineer", "developer"],
   "release-agent": ["principal-engineer", "runtime-maintainer"],
-  "runtime-maintainer": ["visioner", "primary-planner", "pir-initiator", "product-owner", "interactive-agent"],
-  "interactive-agent": ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"],
+  "runtime-maintainer": ["primary-planner", "pir-initiator", "product-owner", "interactive-agent"],
+  "interactive-agent": ["primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"],
 }
 
 const executionPatterns = [

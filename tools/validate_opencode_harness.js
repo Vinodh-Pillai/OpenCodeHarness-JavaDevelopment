@@ -175,6 +175,23 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
   }
 }
 
+function validateMessageTool(relativePath) {
+  const text = readText(relativePath)
+  for (const required of [
+    "CODEFACTORY_RUNTIME_MODE",
+    "CODEFACTORY_MESSAGE_MODE",
+    "runtime_mode: \"file\"",
+    "queued_file",
+    "backend unavailable",
+    "AbortController",
+    "opencode-file-backed-message-router",
+  ]) {
+    assert(text.includes(required), `${relativePath}: missing file-backed message fallback ${required}`)
+  }
+  assert(!text.includes('|| "http://localhost:8711"'), `${relativePath}: message tool must not default to localhost backend`)
+  assert(!text.includes('|| "dev-token"'), `${relativePath}: message tool must not default to dev token`)
+}
+
 function validateBackendEnforcement() {
   const app = readText("codefactory-platform/backend/app.py")
   for (const required of [
@@ -397,6 +414,8 @@ validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
 validatePolicyTool("project/.opencode/tools/cf_policy.ts")
 validateOrchestratorTool("project/.opencode/tools/cf_orchestrator.ts")
 validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")
+validateMessageTool("project/.opencode/tools/cf_message.ts")
+validateMessageTool("global/.config/opencode/tools/cf_message.ts")
 validateBackendEnforcement()
 validateChainOfCommand()
 validateEdgeCaseContract("project/.opencode/rules/edge-case-ready-harness.md")

@@ -42,7 +42,7 @@ const stateTransitions: Record<Status, Status[]> = {
 const allowedHandoffs: Record<string, string[]> = {
   visioner: ["primary-planner"],
   "primary-planner": ["principal-product-owner"],
-  "principal-product-owner": ["principal-planner", "visioner"],
+  "principal-product-owner": ["principal-planner"],
   "principal-planner": ["principal-engineer"],
   "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
   "pir-initiator": ["product-owner", "runtime-maintainer"],
@@ -58,8 +58,8 @@ const allowedHandoffs: Record<string, string[]> = {
   "database-reviewer": ["principal-engineer", "staff-engineer", "developer"],
   "integration-agent": ["principal-engineer", "staff-engineer", "developer"],
   "release-agent": ["principal-engineer", "runtime-maintainer"],
-  "runtime-maintainer": ["visioner", "primary-planner", "pir-initiator", "product-owner", "interactive-agent"],
-  "interactive-agent": ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"],
+  "runtime-maintainer": ["primary-planner", "pir-initiator", "product-owner", "interactive-agent"],
+  "interactive-agent": ["primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"],
 }
 
 const stageTransitions: Record<WorkflowStage, WorkflowStage[]> = {
@@ -120,6 +120,7 @@ function requireStageTransition(fromStage: WorkflowStage, toStage: WorkflowStage
 function requireNonEmpty(value: unknown, label: string) {
   if (Array.isArray(value) && value.length > 0) return
   if (typeof value === "string" && value.trim()) return
+  if (label === "reinitiation_reason" && value === "") return
   throw new Error(`cf_orchestrator denied handoff: missing ${label}`)
 }
 
@@ -215,7 +216,7 @@ export const record_handoff = tool({
     contracts: tool.schema.array(tool.schema.string()),
     happy_paths: tool.schema.array(tool.schema.string()),
     edge_cases: tool.schema.array(tool.schema.string()),
-    reinitiation_reason: tool.schema.string(),
+    reinitiation_reason: tool.schema.string().default(""),
     from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running"),
     to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff"),
     override_artifact: tool.schema.string().optional(),
