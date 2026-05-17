@@ -226,7 +226,7 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role subtasks", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role subtasks", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
@@ -474,6 +474,18 @@ for (const agentPath of ["project/.opencode/agents/primary-planner.md", "global/
   assert(text.includes("compact index of requirement sources"), `${agentPath}: primary-planner must index large intake`)
   assert(text.includes("do not load everything into chat"), `${agentPath}: primary-planner must protect context budget`)
   assert(text.includes("continue to `principal-product-owner`"), `${agentPath}: primary-planner must continue forward instead of returning to Visioner`)
+  assert(text.includes("Do not ask a clarifying question"), `${agentPath}: primary-planner must not ask user clarifying questions`)
+  assert(text.includes("durable assumption/routing artifact"), `${agentPath}: primary-planner must write assumption/routing artifact`)
+  assert(!text.includes("Question for user"), `${agentPath}: must not contain user-question pattern`)
+  assert(!text.includes("Please clarify"), `${agentPath}: must not contain clarification prompt pattern`)
+}
+
+for (const agentPath of ["project/.opencode/agents/principal-product-owner.md", "global/.config/opencode/agents/principal-product-owner.md"]) {
+  const text = readText(agentPath)
+  assert(text.includes("Do not hand back to Visioner"), `${agentPath}: principal-product-owner must not route clarification back to Visioner`)
+  assert(text.includes("do not ask the user for normal ambiguity"), `${agentPath}: principal-product-owner must not ask user for normal ambiguity`)
+  assert(text.includes(".agent-runtime/current/assumptions/"), `${agentPath}: principal-product-owner must record assumptions`) 
+  assert(!text.includes("blocking user clarification"), `${agentPath}: must not contain blocking user clarification route`)
 }
 
 for (const agentPath of ["project/.opencode/agents/principal-planner.md", "global/.config/opencode/agents/principal-planner.md"]) {

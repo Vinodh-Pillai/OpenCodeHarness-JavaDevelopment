@@ -71,6 +71,8 @@ Allowed feedback loops are limited to:
 
 After Visioner delegates intake, no agent may route work back to Visioner. If downstream context is incomplete, the current owner records a safe reversible assumption, risk, blocker, or scope-change artifact and continues to the next valid downstream role. Only irreconcilable user directives, unknown selected folder, secret access, or production/shared destructive risk may block the branch.
 
+When ambiguity is encountered, the responsible agent must inspect available requirement documents, existing PII artifacts, runtime/dashboard state, handoffs, and explicitly referenced external sources before assuming. The final assumption artifact must live under `.agent-runtime/current/assumptions/` and include evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption. This artifact replaces user-facing clarification questions for all non-blocking ambiguity.
+
 For each PII, the chain must progress to `pir-initiator`, then team-owned story enrichment, team LLD, implementation, review, testing, UI validation when applicable, and product closure. When one PII closes and more PIIs remain, `product-owner` hands remaining scope back through `principal-planner`/`principal-engineer` for the next PII ordering only when dependencies changed; otherwise `pir-initiator` starts the next ready PII.
 
 ## Workflow Stage Machine

@@ -17,7 +17,7 @@ Enhances the user requirement into business-ready scope for PII planning. Owns r
 
 - Accept work only from `primary-planner` or scope-change handoff from `product-owner`.
 - Produce principal requirement artifact with goals, non-goals, constraints, acceptance themes, risks, and scope-change notes.
-- Hand off only to `principal-planner` after requirement enrichment, or back to `visioner` for blocking user clarification.
+- Hand off only to `principal-planner` after requirement enrichment. Do not hand back to Visioner and do not ask the user for normal ambiguity; inspect available requirement/runtime/PII artifacts, record safe reversible assumptions in `.agent-runtime/current/assumptions/`, and continue forward.
 - Use orchestration and strict handoff tools for every exit.
 
 ## Cannot Do

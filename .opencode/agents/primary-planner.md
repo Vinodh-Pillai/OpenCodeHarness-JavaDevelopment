@@ -19,6 +19,8 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 - Create or refresh run envelope, dashboard seed, and chain-start artifacts.
 - Check whether PIIs already exist in `.agent-runtime/current/`, `.agent-dag/current/`, or dashboard artifacts. If PIIs exist, hand off with existing PII references and instruct downstream roles to continue from the next unclosed PII instead of re-planning from scratch.
 - If the intake is large, do not load everything into chat. Create a compact index of requirement sources, assumptions, known artifacts, and unresolved gaps, then hand off references. Context expansion belongs to the next owner in the chain.
+- When ambiguity appears, first inspect available requirement documents, existing PII artifacts, dashboard/runtime files, and allowed external documentation via web fetch if explicitly referenced. Do not ask a clarifying question for ordinary ambiguity.
+- Create or update a durable assumption/routing artifact under `.agent-runtime/current/assumptions/` containing: evidence inspected, chosen safe assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption.
 - Hand off only to `principal-product-owner` for requirement enhancement.
 - Use `cf_orchestrator_evaluate_transition` before handoff and `cf_run_matrix_record_handoff` after approval.
 - Include selected folder, task id, team id, scope, expectations, artifact paths, acceptance criteria, contracts, happy paths, edge cases, and reinitiation reason in every handoff.

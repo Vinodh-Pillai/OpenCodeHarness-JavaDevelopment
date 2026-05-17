@@ -171,6 +171,8 @@ CodeFactory is autonomous by default. Do not convert missing permissions into hu
 
 Agents must not use human questions for ordinary ambiguity. They must choose the safest reversible assumption, record it as an assumption artifact, and continue through the valid role chain. Escalation/blocking is reserved for secrets, production/shared destructive risk, unknown selected folder, irreconcilable user directives, or actions with no safe rollback.
 
+When ambiguity is encountered, the responsible agent must inspect available requirement documents, existing PII artifacts, runtime/dashboard state, handoffs, and explicitly referenced external sources before assuming. The final assumption artifact must live under `.agent-runtime/current/assumptions/` and include evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption. This artifact replaces user-facing clarification questions for all non-blocking ambiguity.
+
 Planning roles (visioner, primary-planner, principal-product-owner, principal-planner, pir-initiator, product-owner, interactive-agent, runtime-maintainer) may use `bash` only for read-only exploration and orchestration context.
 
 They must not directly run build, test, Docker, Kubernetes, security scan, smoke validation, or acceptance-validation commands.
