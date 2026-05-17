@@ -71,6 +71,15 @@ export const CodeFactorySafetyNet = async () => {
         }
       }
 
+      if (input.tool === "cf_orchestrator_evaluate_transition" || input.tool === "cf_run_matrix_record_handoff") {
+        const from = args.from_role || args.from_agent || args.actor_role || agentRole
+        const to = args.to_role || args.to_agent
+        const allowed = allowedTaskTargets[from] || []
+        if (to && !allowed.includes(to)) {
+          throw new Error(`CodeFactorySafetyNet blocked invalid handoff route: ${from} may hand off only to [${allowed.join(", ")}], requested ${to}`)
+        }
+      }
+
       if (input.tool === "bash" || input.tool.startsWith("cf_kubernetes")) {
         if (dangerous.some((r) => r.test(command))) {
           throw new Error(`CodeFactorySafetyNet blocked dangerous command/tool call: ${command}`)

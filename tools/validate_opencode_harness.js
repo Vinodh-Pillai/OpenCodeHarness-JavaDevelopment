@@ -203,6 +203,18 @@ function validateMessageTool(relativePath) {
   assert(!text.includes('|| "dev-token"'), `${relativePath}: message tool must not default to dev token`)
 }
 
+function validateSafetyNet(relativePath) {
+  const text = readText(relativePath)
+  for (const required of [
+    "cf_orchestrator_evaluate_transition",
+    "cf_run_matrix_record_handoff",
+    "blocked invalid handoff route",
+    "may hand off only to",
+  ]) {
+    assert(text.includes(required), `${relativePath}: missing handoff route safety-net check ${required}`)
+  }
+}
+
 function validateBackendEnforcement() {
   const app = readText("codefactory-platform/backend/app.py")
   for (const required of [
@@ -477,6 +489,8 @@ validateOrchestratorTool("project/.opencode/tools/cf_orchestrator.ts")
 validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")
 validateMessageTool("project/.opencode/tools/cf_message.ts")
 validateMessageTool("global/.config/opencode/tools/cf_message.ts")
+validateSafetyNet("project/.opencode/plugins/codefactory-safety-net.js")
+validateSafetyNet("global/.config/opencode/plugins/codefactory-safety-net.js")
 validateBackendEnforcement()
 validateChainOfCommand()
 validateEdgeCaseContract("project/.opencode/rules/edge-case-ready-harness.md")
@@ -503,6 +517,8 @@ for (const agentPath of ["project/.opencode/agents/visioner.md", "global/.config
 
 for (const agentPath of ["project/.opencode/agents/primary-planner.md", "global/.config/opencode/agents/primary-planner.md"]) {
   const text = readText(agentPath)
+  assert(text.includes("Route card: `primary-planner` may hand off only to `principal-product-owner`"), `${agentPath}: primary-planner route card must name principal-product-owner`)
+  assert(text.includes("never directly to `principal-engineer`"), `${agentPath}: primary-planner route card must forbid principal-engineer shortcut`)
   assert(text.includes("detects existing PII state"), `${agentPath}: primary-planner must detect existing PIIs`)
   assert(text.includes("compact index of requirement sources"), `${agentPath}: primary-planner must index large intake`)
   assert(text.includes("do not load everything into chat"), `${agentPath}: primary-planner must protect context budget`)
@@ -515,6 +531,7 @@ for (const agentPath of ["project/.opencode/agents/primary-planner.md", "global/
 
 for (const agentPath of ["project/.opencode/agents/principal-product-owner.md", "global/.config/opencode/agents/principal-product-owner.md"]) {
   const text = readText(agentPath)
+  assert(text.includes("Route card: `principal-product-owner` may hand off only to `principal-planner`"), `${agentPath}: PPO route card must name principal-planner`)
   assert(text.includes("Do not hand back to Visioner"), `${agentPath}: principal-product-owner must not route clarification back to Visioner`)
   assert(text.includes("do not ask the user for normal ambiguity"), `${agentPath}: principal-product-owner must not ask user for normal ambiguity`)
   assert(text.includes(".agent-runtime/current/assumptions/"), `${agentPath}: principal-product-owner must record assumptions`) 
@@ -523,6 +540,7 @@ for (const agentPath of ["project/.opencode/agents/principal-product-owner.md", 
 
 for (const agentPath of ["project/.opencode/agents/principal-planner.md", "global/.config/opencode/agents/principal-planner.md"]) {
   const text = readText(agentPath)
+  assert(text.includes("Route card: `principal-planner` may hand off only to `principal-engineer`"), `${agentPath}: principal-planner route card must name principal-engineer`)
   assert(text.includes("Detect existing PIIs before creating new ones"), `${agentPath}: principal-planner must detect existing PIIs`)
   assert(text.includes("Oversized PIIs must be split"), `${agentPath}: principal-planner must split oversized PIIs`)
   assert(text.includes("parallelizable"), `${agentPath}: principal-planner must mark parallel DAG candidates`)
