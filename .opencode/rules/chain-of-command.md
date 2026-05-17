@@ -13,7 +13,7 @@ The harness must enforce strict delegation with an executable role graph, workfl
 ## Role Hierarchy
 
 - `visioner` is intake-only. It captures user prompt, logs initial autonomous assumptions for missing context, delegates once to `primary-planner`, monitors chain health, and blocks invalid shortcuts. Work must not return to Visioner after intake; downstream roles own assumption refinement and execution routing.
-- `primary-planner` owns the former `cf-vision` orchestration responsibility after Visioner delegation. It starts the strict chain and routes requirement enrichment to `principal-product-owner`.
+- `primary-planner` owns chain startup after Visioner delegation. It creates the run envelope, indexes large intake sources, detects existing PIIs, and routes requirement enrichment to `principal-product-owner`; it must not create PIIs or detailed plans itself.
 - `principal-product-owner` enhances requirements and owns scope-change business clarification.
 - `principal-planner` is the PIR planner. It defines PIIs, vertical slices, increments, dependency order, and implementation DAG candidates.
 - `principal-engineer` owns broad technical scope, team topology, cross-team responsibility, platform boundaries, and high-level technical approval.
@@ -32,6 +32,14 @@ visioner -> primary-planner -> principal-product-owner -> principal-planner -> p
 ```
 
 Developer(Ram local implementation) is the only concrete implementation stage; all planning and validation stages remain GPT-5.5-owned.
+
+## Context Budget And Parallelization
+
+Every role must keep its own task small enough to complete with durable artifacts. If context grows too large, the agent writes a compact index/summary artifact and delegates bounded downstream work instead of holding all details in chat.
+
+Existing PII artifacts take precedence over re-planning. Planners must inspect current PII status and continue from the next unclosed PII unless dependencies, scope, or acceptance criteria changed.
+
+Principal Planner owns PII slicing and candidate parallel DAG design. Developer and Tester may launch bounded same-role subtasks only for independent DAG nodes with no dependency conflict, no overlapping edit scopes for developers, isolated test state for testers, and separate evidence receipts. Parent agents roll up child receipts before handoff.
 
 Allowed feedback loops are limited to:
 

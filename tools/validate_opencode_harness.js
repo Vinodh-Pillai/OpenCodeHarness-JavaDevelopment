@@ -76,6 +76,9 @@ function validateConfig(relativePath) {
   assert(config.command["cf-vision"].agent === "visioner", `${relativePath}: cf-vision must route to visioner`)
   assert(config.command["cf-vision"].template.includes("intake artifact only"), `${relativePath}: cf-vision must keep Visioner intake-only`)
   assert(config.command["cf-vision"].template.includes("delegate to primary-planner"), `${relativePath}: cf-vision must delegate to primary-planner`)
+  assert(config.command["cf-vision"].template.includes("Visioner must not create a plan"), `${relativePath}: cf-vision must forbid Visioner planning`)
+  assert(config.command["cf-vision"].template.includes("hand off once, then stop"), `${relativePath}: cf-vision must force one-shot Visioner behavior`)
+  assert(config.command["cf-vision"].template.includes("existing-PII detection"), `${relativePath}: cf-vision must push existing PII detection downstream`)
   assert(!config.command["cf-vision"].template.includes("Create or update vision, PRD"), `${relativePath}: cf-vision must not let Visioner create PRD/slices/DAGs`)
   assert(config.command["cf-slices"].agent === "interactive-agent", `${relativePath}: cf-slices must route to interactive-agent`)
   assert(config.command["cf-intervene"].agent === "interactive-agent", `${relativePath}: cf-intervene must route to interactive-agent`)
@@ -223,7 +226,7 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role subtasks", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
@@ -442,7 +445,24 @@ for (const agent of ["visioner", "developer", "primary-planner", "principal-prod
 for (const agentPath of ["project/.opencode/agents/visioner.md", "global/.config/opencode/agents/visioner.md"]) {
   const text = readText(agentPath)
   assert(text.includes("Delegate only to `primary-planner`"), `${agentPath}: visioner must delegate only to primary-planner`)
+  assert(text.includes("one valid handoff to `primary-planner`"), `${agentPath}: visioner must perform one-shot handoff`)
+  assert(text.includes("After successful handoff, stop"), `${agentPath}: visioner must stop after handoff`)
   assert(text.includes("Do not enhance requirements"), `${agentPath}: visioner must not enhance requirements`)
+}
+
+for (const agentPath of ["project/.opencode/agents/primary-planner.md", "global/.config/opencode/agents/primary-planner.md"]) {
+  const text = readText(agentPath)
+  assert(text.includes("detects existing PII state"), `${agentPath}: primary-planner must detect existing PIIs`)
+  assert(text.includes("compact index of requirement sources"), `${agentPath}: primary-planner must index large intake`)
+  assert(text.includes("do not load everything into chat"), `${agentPath}: primary-planner must protect context budget`)
+  assert(text.includes("continue to `principal-product-owner`"), `${agentPath}: primary-planner must continue forward instead of returning to Visioner`)
+}
+
+for (const agentPath of ["project/.opencode/agents/principal-planner.md", "global/.config/opencode/agents/principal-planner.md"]) {
+  const text = readText(agentPath)
+  assert(text.includes("Detect existing PIIs before creating new ones"), `${agentPath}: principal-planner must detect existing PIIs`)
+  assert(text.includes("Oversized PIIs must be split"), `${agentPath}: principal-planner must split oversized PIIs`)
+  assert(text.includes("parallelizable"), `${agentPath}: principal-planner must mark parallel DAG candidates`)
 }
 
 for (const agentPath of ["project/.opencode/agents/architect.md", "global/.config/opencode/agents/architect.md"]) {

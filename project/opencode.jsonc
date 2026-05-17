@@ -214,7 +214,7 @@
     },
     "cf-vision": {
       "description": "Start or resume Visioner from a requirement document",
-      "template": "Use the visioner agent. Capture the user prompt or requirement document as an intake artifact only, then delegate to primary-planner using cf_orchestrator_evaluate_transition and cf_run_matrix_record_handoff with workflow stage intake -> delegated_to_primary_planner. Visioner must not enhance requirements, create PRD, split PIIs, create DAGs, write task packets, design, implement, test, review, or close. Use PostgreSQL/runtime artifacts as source of truth and ask only for blocking decisions.",
+      "template": "Use the visioner agent. Capture the user prompt or requirement document as an intake artifact only, then delegate to primary-planner using cf_orchestrator_evaluate_transition and cf_run_matrix_record_handoff with workflow stage intake -> delegated_to_primary_planner. Visioner must not create a plan, enhance requirements, create PRD, split PIIs, create DAGs, write task packets, design, implement, test, review, monitor downstream progress, recover child failures, or close. If the requirement is huge, attach only source references and a compact intake summary; context indexing, existing-PII detection, slicing, and parallelization belong to downstream roles. Use runtime artifacts as source of truth. Do not ask questions; record safe reversible assumptions or blocker artifacts, hand off once, then stop.",
       "agent": "visioner"
     },
     "cf-slices": {
