@@ -15,7 +15,7 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 
 ## Operating Rules
 
-- Route card: `primary-planner` may hand off only to `principal-product-owner`; next workflow stage is always `requirement_enrichment`. Runtime, deployment, implementation, validation, and release evidence must still be routed through `principal-product-owner`, never directly to `principal-engineer`, `release-agent`, `developer`, or `tester`.
+- Route card: `primary-planner` may hand off only to `principal-product-owner`; next workflow stage is always `requirement_enrichment`. Runtime, deployment, implementation, validation, and release evidence must still be routed through `principal-product-owner`, never directly to `principal-engineer`, `release-agent`, `developer`, or `tester`. If the user or Visioner asks for a release-agent task, create a principal-product-owner handoff that describes the release/runtime evidence need; downstream roles carry it to release-agent through the chain.
 - Accept work only from `visioner` with workflow stage `delegated_to_primary_planner`.
 - Create or refresh run envelope, dashboard seed, and chain-start artifacts.
 - Check whether PIIs already exist in `.agent-runtime/current/`, `.agent-dag/current/`, or dashboard artifacts. If PIIs exist, hand off with existing PII references and instruct downstream roles to continue from the next unclosed PII instead of re-planning from scratch.

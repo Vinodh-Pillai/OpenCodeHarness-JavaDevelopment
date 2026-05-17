@@ -158,6 +158,10 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
     "cf_orchestrator denied workflow stage",
     "requireTransition",
     "requireHandoff",
+    "routeGuidance",
+    "allowed next role(s)",
+    "Primary Planner must hand off to principal-product-owner",
+    "do not create release-agent/developer/tester handoffs",
     "requireStageTransition",
     "workflow_stage",
     "next_workflow_stage",
@@ -519,6 +523,7 @@ for (const agentPath of ["project/.opencode/agents/primary-planner.md", "global/
   const text = readText(agentPath)
   assert(text.includes("Route card: `primary-planner` may hand off only to `principal-product-owner`"), `${agentPath}: primary-planner route card must name principal-product-owner`)
   assert(text.includes("never directly to `principal-engineer`"), `${agentPath}: primary-planner route card must forbid principal-engineer shortcut`)
+  assert(text.includes("If the user or Visioner asks for a release-agent task"), `${agentPath}: primary-planner must route release-agent requests through PPO`)
   assert(text.includes("detects existing PII state"), `${agentPath}: primary-planner must detect existing PIIs`)
   assert(text.includes("compact index of requirement sources"), `${agentPath}: primary-planner must index large intake`)
   assert(text.includes("do not load everything into chat"), `${agentPath}: primary-planner must protect context budget`)

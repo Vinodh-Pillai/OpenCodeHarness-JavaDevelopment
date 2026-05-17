@@ -63,6 +63,13 @@ const allowedHandoffs: Record<string, string[]> = {
   "interactive-agent": ["primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"],
 }
 
+const routeGuidance: Record<string, string> = {
+  "primary-planner": "Primary Planner must hand off to principal-product-owner with next_workflow_stage=requirement_enrichment. Put runtime/deployment/release needs in required_action and scope; do not create release-agent/developer/tester handoffs.",
+  "principal-product-owner": "Principal Product Owner must hand off to principal-planner with next_workflow_stage=pii_planning.",
+  "principal-planner": "Principal Planner must hand off to principal-engineer with next_workflow_stage=team_and_scope_design.",
+  "principal-engineer": "Principal Engineer chooses the next valid technical owner: pir-initiator, principal-planner, staff-engineer, or specialist reviewer/release-agent when approved by stage and scope.",
+}
+
 const stageTransitions: Record<WorkflowStage, WorkflowStage[]> = {
   intake: ["delegated_to_primary_planner"],
   delegated_to_primary_planner: ["requirement_enrichment"],
@@ -138,8 +145,10 @@ function requireTransition(fromStatus: Status, toStatus: Status, actorRole: stri
 
 function requireHandoff(fromRole: string, toRole: string, overrideArtifact?: string) {
   if (overrideArtifact && fromRole === "principal-engineer") return
-  if (!(allowedHandoffs[fromRole] || []).includes(toRole)) {
-    throw new Error(`cf_orchestrator denied handoff ${fromRole} -> ${toRole}`)
+  const allowed = allowedHandoffs[fromRole] || []
+  if (!allowed.includes(toRole)) {
+    const guidance = routeGuidance[fromRole] ? ` ${routeGuidance[fromRole]}` : ""
+    throw new Error(`cf_orchestrator denied handoff ${fromRole} -> ${toRole}; allowed next role(s): [${allowed.join(", ")}].${guidance}`)
   }
 }
 
