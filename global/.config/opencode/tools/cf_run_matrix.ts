@@ -1,6 +1,7 @@
 import { tool } from "@opencode-ai/plugin"
 import { requireHarnessPath } from "./lib/cf_path"
 import { rename } from "node:fs/promises"
+import path from "node:path"
 
 type MatrixTask = {
   task_id: string
@@ -89,6 +90,20 @@ async function ensureDir(path: string) {
   await Bun.spawn(["mkdir", "-p", path]).exited
 }
 
+function resolveProjectRoot(selectedFolder: string) {
+  return path.resolve(requireHarnessPath(selectedFolder))
+}
+
+function toRuntimePath(projectRoot: string, relativePath: string) {
+  return path.resolve(projectRoot, relativePath)
+}
+
+function normalizeRuntimeArtifactPath(projectRoot: string, artifactPath: string) {
+  const normalized = requireHarnessPath(artifactPath, projectRoot)
+  if (!normalized.startsWith(".agent-runtime/current/")) throw new Error("cf_orchestrator denied path: runtime artifact must be project-relative under .agent-runtime/current")
+  return normalized
+}
+
 async function readJson(path: string, fallback: unknown) {
   try { return JSON.parse(await Bun.file(path).text()) } catch { return fallback }
 }
@@ -129,7 +144,7 @@ function findTask(matrix: { tasks: MatrixTask[] }, taskId: string) {
 }
 
 async function readMatrix(root: string) {
-  const dir = `${root}/.agent-runtime/current/dashboard`
+  const dir = toRuntimePath(root, ".agent-runtime/current/dashboard")
   await ensureDir(dir)
   const matrixPath = `${dir}/task-matrix.json`
   const matrix = await readJson(matrixPath, { tasks: [] }) as { tasks: MatrixTask[] }
@@ -182,8 +197,8 @@ export const upsert_task = tool({
     }),
   },
   async execute(args) {
-    const root = requireHarnessPath(args.selected_folder)
-    const { matrixPath, matrix } = await readMatrix(root)
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const { matrixPath, matrix } = await readMatrix(projectRoot)
     const task = { ...args.task, updated_at: new Date().toISOString() } as MatrixTask
     const previous = args.task.previous_status || matrix.tasks.find((row) => row.task_id === task.task_id)?.status
     if (previous) requireTransition(previous as Status, task.status, args.task.actor_role || task.agent, args.task.override_artifact)
@@ -223,14 +238,14 @@ export const record_handoff = tool({
   },
   async execute(args) {
     requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
-    const root = requireHarnessPath(args.selected_folder)
-    const { matrixPath, matrix } = await readMatrix(root)
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const { matrixPath, matrix } = await readMatrix(projectRoot)
     const actualFromStatus = requireRunningForHandoff(matrix, args.task_id, args.from_agent, args.from_status as Status | undefined)
     requireTransition(actualFromStatus, args.to_status, args.from_agent, args.override_artifact)
     requireStageTransition(args.workflow_stage as WorkflowStage, args.next_workflow_stage as WorkflowStage, args.from_agent, args.override_artifact)
     for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"] as const) requireNonEmpty(args[field], field)
     await writeMatrix(matrixPath, matrix)
-    const dir = `${root}/.agent-runtime/current/handoffs/pending/${args.task_id}`
+    const dir = toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/pending/${args.task_id}`)
     await ensureDir(dir)
     const path = `${dir}/${Date.now()}-${args.from_agent}-to-${args.to_agent}.json`
     const body = { ...args, from_status: actualFromStatus, lifecycle_status: "pending", created_at: new Date().toISOString() }
@@ -250,14 +265,15 @@ export const claim_handoff = tool({
     claim_id: tool.schema.string(),
   },
   async execute(args) {
-    const root = requireHarnessPath(args.selected_folder)
-    const handoffPath = requireHarnessPath(args.handoff_path)
-    if (!handoffPath.includes("/.agent-runtime/current/handoffs/pending/")) throw new Error("cf_orchestrator denied handoff claim: handoff must be in pending")
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const handoffRelativePath = normalizeRuntimeArtifactPath(projectRoot, args.handoff_path)
+    if (!handoffRelativePath.startsWith(".agent-runtime/current/handoffs/pending/")) throw new Error("cf_orchestrator denied handoff claim: handoff must be in pending")
+    const handoffPath = toRuntimePath(projectRoot, handoffRelativePath)
     const handoff = await readJson(handoffPath, {}) as Record<string, unknown>
     if (handoff.task_id !== args.task_id) throw new Error("cf_orchestrator denied handoff claim: task_id mismatch")
     if (handoff.to_agent !== args.receiving_agent) throw new Error(`cf_orchestrator denied handoff claim: handoff targets ${handoff.to_agent}, not ${args.receiving_agent}`)
 
-    const { matrixPath, matrix } = await readMatrix(root)
+    const { matrixPath, matrix } = await readMatrix(projectRoot)
     let receiverTask = findTask(matrix, args.task_id)
     if (!receiverTask) {
       receiverTask = {
@@ -289,7 +305,7 @@ export const claim_handoff = tool({
     receiverTask.updated_at = new Date().toISOString()
     await writeMatrix(matrixPath, matrix)
 
-    const processedDir = `${root}/.agent-runtime/current/handoffs/processed/${args.task_id}`
+    const processedDir = toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/processed/${args.task_id}`)
     await ensureDir(processedDir)
     const processedPath = `${processedDir}/${Date.now()}-${handoff.from_agent}-to-${handoff.to_agent}.json`
     const processedBody = { ...handoff, lifecycle_status: "processed", received_by: args.receiving_agent, received_at: new Date().toISOString(), claim_id: args.claim_id, resulting_task_status: "running" }
@@ -317,8 +333,8 @@ export const record_retry = tool({
     if (args.actor_role !== args.immediate_parent_agent) throw new Error("cf_orchestrator denied retry: retry decision must be made by immediate parent role")
     if (args.retry_count >= args.max_retries) throw new Error("cf_orchestrator denied retry: retry count exceeds or equals max retries")
     requireTransition(args.from_status, "retrying", args.actor_role)
-    const root = requireHarnessPath(args.selected_folder)
-    const dir = `${root}/.agent-runtime/current/retries/${args.task_id}`
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const dir = toRuntimePath(projectRoot, `.agent-runtime/current/retries/${args.task_id}`)
     await ensureDir(dir)
     const path = `${dir}/retry-${args.retry_count}.json`
     const body = { ...args, created_at: new Date().toISOString() }
@@ -338,8 +354,8 @@ export const record_intervention = tool({
     created_by: tool.schema.string().default("interactive-agent"),
   },
   async execute(args) {
-    const root = requireHarnessPath(args.selected_folder)
-    const dir = `${root}/.agent-runtime/current/interventions`
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const dir = toRuntimePath(projectRoot, ".agent-runtime/current/interventions")
     await ensureDir(dir)
     const path = `${dir}/${args.intervention_id}.json`
     const body = { ...args, status: "active", created_at: new Date().toISOString() }

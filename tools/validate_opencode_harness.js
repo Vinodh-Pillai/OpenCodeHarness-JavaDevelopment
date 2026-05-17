@@ -170,6 +170,10 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
     "lifecycle_status",
     "received_by",
     "planned -> ready -> claimed -> running before recording handoff",
+    "resolveProjectRoot",
+    "toRuntimePath",
+    "normalizeRuntimeArtifactPath",
+    "runtime artifact must be project-relative under .agent-runtime/current",
   ]) {
     assert(text.includes(required), `${relativePath}: missing orchestrator wiring ${required}`)
   }
