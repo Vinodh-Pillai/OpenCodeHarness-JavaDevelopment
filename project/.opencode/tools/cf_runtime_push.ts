@@ -1,4 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
+import { mkdir } from "node:fs/promises"
 
 const runtimeRoot = "project/.agent-runtime/current"
 const outboxDir = `${runtimeRoot}/outbox`
@@ -22,7 +23,7 @@ async function getConfig() {
 }
 
 async function ensureDir(path: string) {
-  await Bun.spawn(["mkdir", "-p", path]).exited
+  await mkdir(path, { recursive: true })
 }
 
 async function listJsonFiles(path: string) {

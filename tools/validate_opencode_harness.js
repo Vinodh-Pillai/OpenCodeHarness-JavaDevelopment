@@ -304,7 +304,22 @@ function validateRuntimePushTool(relativePath) {
   }
   assert(!text.includes("export * from"), `${relativePath}: must be self-contained; global installs cannot re-export project modules`)
   assert(!text.includes('Bun.spawn(["find"'), `${relativePath}: must not use Unix find for outbox listing`)
+  assert(!text.includes('Bun.spawn(["mkdir"'), `${relativePath}: must not use Unix mkdir for directory creation`)
   assert(!text.includes('Bun.spawn(["rm"'), `${relativePath}: must not use Unix rm for cleanup`)
+}
+
+function validateNoShellMkdirInTools() {
+  for (const base of [".opencode/tools", "project/.opencode/tools", "global/.config/opencode/tools"]) {
+    const dir = path.join(root, base)
+    if (!fs.existsSync(dir)) continue
+    const files = fs.readdirSync(dir).filter((name) => name.endsWith(".ts"))
+    for (const file of files) {
+      const relativePath = `${base}/${file}`
+      const text = readText(relativePath)
+      assert(!text.includes('Bun.spawn(["mkdir"'), `${relativePath}: use node:fs/promises mkdir, not shell mkdir`)
+      assert(!text.includes('"mkdir", "-p"'), `${relativePath}: use node:fs/promises mkdir, not mkdir -p`)
+    }
+  }
 }
 
 function validateSchemaCatalog() {
@@ -368,6 +383,8 @@ function validateOperationalAndBoundaryRules() {
   for (const required of ["sync_pending", "sync_failed", "Task claims and edit locks must be atomic in PostgreSQL", "Failures must be classified before retry or handoff", "Stuck Subagent Restart Contract", "stuck_subagent", "missing_handoff", "immediate parent agent owns the restart decision"]) {
     assert(roles.includes(required), `role-owned-folders-and-sessions.md: missing dashboard/lock/failure contract ${required}`)
   }
+  assert(roles.includes("must not manually edit `.agent-runtime/current/dashboard/task-matrix.json`"), "role-owned-folders-and-sessions.md: must forbid manual dashboard edits")
+  assert(roles.includes("cf_run_matrix_upsert_task"), "role-owned-folders-and-sessions.md: must route dashboard updates through tools")
 }
 
 function validateAgent(relativePath) {
@@ -422,6 +439,7 @@ validateNoRuntimeHardcodedDefaults("project/.opencode/tools/cf_runtime.ts")
 validateNoRuntimeHardcodedDefaults("global/.config/opencode/tools/cf_runtime.ts")
 validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
 validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
+validateNoShellMkdirInTools()
 validatePolicyTool("project/.opencode/tools/cf_policy.ts")
 validateOrchestratorTool("project/.opencode/tools/cf_orchestrator.ts")
 validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")

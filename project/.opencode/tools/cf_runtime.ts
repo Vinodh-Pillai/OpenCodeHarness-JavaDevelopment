@@ -1,4 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
+import { mkdir } from "node:fs/promises"
 
 type RuntimeConfig = {
   api?: string
@@ -32,7 +33,7 @@ async function request(path: string, body?: unknown) {
 }
 
 async function ensureDir(path: string) {
-  await Bun.spawn(["mkdir", "-p", path]).exited
+  await mkdir(path, { recursive: true })
 }
 
 async function readJson(path: string, fallback: unknown) {

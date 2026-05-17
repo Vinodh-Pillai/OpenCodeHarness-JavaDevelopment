@@ -46,6 +46,8 @@ The dashboard reads PostgreSQL-backed runtime state through the CodeFactory back
 
 Agents must enqueue dashboard transitions on planned, ready, claimed, running, handoff, blocked, failed, retrying, review, done, and cancelled states. The backend persists the transition asynchronously and refreshes the dashboard mirror.
 
+Agents must not manually edit `.agent-runtime/current/dashboard/task-matrix.json` with text replacement, oldString matching, or ad hoc file edits. Dashboard updates must go through `cf_run_matrix_upsert_task`, `cf_run_matrix_record_handoff`, `cf_run_matrix_claim_handoff`, or runtime/backend sync tools so concurrent changes and line endings do not corrupt the mirror.
+
 The task matrix must include run id, task id, parent task id, status, owner role, session id, selected folder, read/edit/execute scope summaries, risk level, retry count, blocker id, validation receipt paths, review decision paths, last event id, last updated time, and sync status.
 
 Allowed sync statuses are `synced`, `sync_pending`, and `sync_failed`. `sync_failed` must create a blocker and recovery artifact.

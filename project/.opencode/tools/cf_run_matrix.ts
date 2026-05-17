@@ -1,6 +1,6 @@
 import { tool } from "@opencode-ai/plugin"
 import { requireHarnessPath } from "./lib/cf_path"
-import { rename } from "node:fs/promises"
+import { mkdir, rename } from "node:fs/promises"
 import path from "node:path"
 
 type MatrixTask = {
@@ -87,7 +87,7 @@ const stageTransitions: Record<WorkflowStage, WorkflowStage[]> = {
 const workflowStageValues = ["intake", "delegated_to_primary_planner", "requirement_enrichment", "pii_planning", "team_and_scope_design", "pir_initiation", "story_enrichment", "team_lld", "principal_technical_review", "developer_ready_story", "implementation", "staff_implementation_review", "code_review", "functional_test", "ui_ux_test", "product_owner_closure", "scope_change_review", "closed"] as const
 
 async function ensureDir(path: string) {
-  await Bun.spawn(["mkdir", "-p", path]).exited
+  await mkdir(path, { recursive: true })
 }
 
 function resolveProjectRoot(selectedFolder: string) {
