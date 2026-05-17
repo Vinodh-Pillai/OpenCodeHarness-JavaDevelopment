@@ -1,17 +1,9 @@
 import { tool } from "@opencode-ai/plugin"
+import { runRequired } from "./lib/cf_process"
 
-async function run(command: string) {
-  const proc = Bun.spawn(["bash", "-lc", command], { stdout: "pipe", stderr: "pipe" })
-  const stdout = await new Response(proc.stdout).text()
-  const stderr = await new Response(proc.stderr).text()
-  const code = await proc.exited
-  if (code !== 0) throw new Error(`Command failed (${code})\n${stdout}\n${stderr}`)
-  return `${stdout}\n${stderr}`.trim()
-}
-
-function denyDangerous(cmd: string) {
-  const deny = [/docker\s+system\s+prune/i, /docker\s+rm\s+-f\s+\$\(/i, /--volumes/i]
-  if (deny.some(r => r.test(cmd))) throw new Error(`Denied dangerous Docker command: ${cmd}`)
+function assertDockerPath(input: string) {
+  if (!input || input.includes("..") || /^[a-zA-Z]:[\\/]/.test(input) || input.startsWith("/")) throw new Error("Docker paths must be project-relative")
+  return input
 }
 
 export const build = tool({
@@ -22,9 +14,7 @@ export const build = tool({
     context_path: tool.schema.string().default("."),
   },
   async execute(args) {
-    const cmd = `docker build -f ${args.dockerfile} -t ${args.tag} ${args.context_path}`
-    denyDangerous(cmd)
-    return await run(cmd)
+    return await runRequired(["docker", "build", "-f", assertDockerPath(args.dockerfile), "-t", args.tag, assertDockerPath(args.context_path)], "Docker command")
   },
 })
 
@@ -35,9 +25,9 @@ export const compose_up = tool({
     service: tool.schema.string().optional(),
   },
   async execute(args) {
-    const cmd = `docker compose -f ${args.compose_file} up -d ${args.service || ""}`.trim()
-    denyDangerous(cmd)
-    return await run(cmd)
+    const command = ["docker", "compose", "-f", assertDockerPath(args.compose_file), "up", "-d"]
+    if (args.service) command.push(args.service)
+    return await runRequired(command, "Docker compose command")
   },
 })
 

@@ -1,12 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-
-async function run(command: string) {
-  const proc = Bun.spawn(["bash", "-lc", command], { stdout: "pipe", stderr: "pipe" })
-  const stdout = await new Response(proc.stdout).text()
-  const stderr = await new Response(proc.stderr).text()
-  const code = await proc.exited
-  return { code, stdout: stdout.slice(-12000), stderr: stderr.slice(-12000) }
-}
+import { runProcess, splitCommand } from "./lib/cf_process"
 
 function assertSafeLocalCommand(command: string) {
   const allowed = /^(npm|pnpm|yarn|bun|pytest|python -m pytest|python -m py_compile|python -m compileall|ruff|mypy|pyright|go test|go vet|cargo test|cargo clippy|gradle test|\.\/gradlew (test|check)|dotnet test|dotnet build|npx playwright|docker build|docker compose (config|build|up))\b/
@@ -23,7 +16,7 @@ export const run_command = tool({
   },
   async execute(args) {
     assertSafeLocalCommand(args.command)
-    return JSON.stringify(await run(args.command), null, 2)
+    return JSON.stringify(await runProcess(splitCommand(args.command)), null, 2)
   },
 })
 

@@ -338,6 +338,32 @@ function validateNoShellMkdirInTools() {
   }
 }
 
+function validatePlatformAgnosticTools() {
+  for (const rulePath of ["project/.opencode/rules/platform-agnostic-tools.md", "global/.config/opencode/rules/platform-agnostic-tools.md"]) {
+    const text = readText(rulePath)
+    for (const required of ["direct argument-vector execution", "Bun.spawn([executable, ...args])", "node:fs/promises", "Dashboard updates must use `cf_run_matrix_*`", "bash -lc"]) {
+      assert(text.includes(required), `${rulePath}: missing platform-agnostic tooling rule ${required}`)
+    }
+  }
+  for (const base of ["project/.opencode/tools", "global/.config/opencode/tools"]) {
+    const dir = path.join(root, base)
+    if (!fs.existsSync(dir)) continue
+    const files = fs.readdirSync(dir).filter((name) => name.endsWith(".ts"))
+    for (const file of files) {
+      const relativePath = `${base}/${file}`
+      const text = readText(relativePath)
+      assert(!text.includes('["bash", "-lc"'), `${relativePath}: must not execute through bash -lc`)
+      assert(!text.includes('["sh", "-c"'), `${relativePath}: must not execute through sh -c`)
+      assert(!text.includes('["cmd.exe", "/c"'), `${relativePath}: must not execute through cmd.exe /c`)
+      assert(!text.includes('"powershell.exe", "-NoProfile"'), `${relativePath}: must not execute through powershell command wrapper`)
+    }
+  }
+  for (const toolPath of ["project/.opencode/tools/cf_gradle.ts", "project/.opencode/tools/cf_docker.ts", "project/.opencode/tools/cf_kubernetes.ts", "project/.opencode/tools/cf_openapi.ts", "project/.opencode/tools/cf_test.ts"]) {
+    const text = readText(toolPath)
+    assert(text.includes("./lib/cf_process"), `${toolPath}: must use shared process helper`)
+  }
+}
+
 function validateSchemaCatalog() {
   const schemas = {
     "project/.opencode/schemas/task-packet.schema.json": ["run_id", "task_id", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "validation", "artifacts", "review_owner", "risk_level", "consensus_needs", "stop_condition", "stuck_detection", "restart_policy"],
@@ -450,6 +476,8 @@ for (const required of [
   "global/.config/opencode/tools/cf_run_matrix.ts",
   "project/.opencode/rules/role-owned-folders-and-sessions.md",
   "global/.config/opencode/rules/role-owned-folders-and-sessions.md",
+  "project/.opencode/rules/platform-agnostic-tools.md",
+  "global/.config/opencode/rules/platform-agnostic-tools.md",
   "project/.opencode/agents/interactive-agent.md",
   "project/.opencode/agents/primary-planner.md",
   "global/.config/opencode/agents/primary-planner.md",
@@ -488,6 +516,7 @@ validateNoRuntimeHardcodedDefaults("global/.config/opencode/tools/cf_runtime.ts"
 validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
 validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
 validateNoShellMkdirInTools()
+validatePlatformAgnosticTools()
 validatePolicyTool("project/.opencode/tools/cf_policy.ts")
 validateOrchestratorTool("project/.opencode/tools/cf_orchestrator.ts")
 validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")

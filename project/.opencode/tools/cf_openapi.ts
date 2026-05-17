@@ -1,21 +1,13 @@
 import { tool } from "@opencode-ai/plugin"
 import { requireHarnessPath } from "./lib/cf_path"
-
-async function run(command: string) {
-  const proc = Bun.spawn(["bash", "-lc", command], { stdout: "pipe", stderr: "pipe" })
-  const stdout = await new Response(proc.stdout).text()
-  const stderr = await new Response(proc.stderr).text()
-  const code = await proc.exited
-  if (code !== 0) throw new Error(`OpenAPI command failed (${code})\n${stdout}\n${stderr}`)
-  return `${stdout}\n${stderr}`.trim().slice(-12000)
-}
+import { runRequired } from "./lib/cf_process"
 
 export const validate = tool({
   description: "Validate an OpenAPI contract with npx swagger-cli when available.",
   args: { spec_path: tool.schema.string(), project_root: tool.schema.string().optional() },
   async execute(args) {
     const spec = requireHarnessPath(args.spec_path, args.project_root)
-    return await run(`npx --yes @apidevtools/swagger-cli validate ${spec}`)
+    return await runRequired(["npx", "--yes", "@apidevtools/swagger-cli", "validate", spec], "OpenAPI command")
   },
 })
 
