@@ -32,6 +32,10 @@ Agents must never rely on chat context for continuity. Store state in task matri
 
 Every handoff must use `cf_run_matrix_record_handoff` and include from agent, to agent, task id, summary, required action, evidence, blockers, and exact artifact paths.
 
+Handoffs are lifecycle artifacts, not permanent inbox clutter. `cf_run_matrix_record_handoff` writes only to `.agent-runtime/current/handoffs/pending/<task_id>/` after the sender is verified as `running` and the transition is `running -> handoff`. The receiving agent must call `cf_run_matrix_claim_handoff` before continuing; claiming moves the artifact to `.agent-runtime/current/handoffs/processed/<task_id>/`, records `received_by`, `received_at`, `claim_id`, and advances the receiver through `ready|handoff -> claimed -> running`. Failed or superseded handoffs must move to `.agent-runtime/current/handoffs/failed/<task_id>/` or archive with a recovery receipt. Agents must not delete handoff receipts from pending/processed because they are audit evidence.
+
+Agents must never record a handoff from `planned`. A planned task must first become `ready`, then `claimed`, then `running`; only a running sender may hand off.
+
 ## Retry Rule
 
 When a child task fails, retry decision belongs to its immediate parent agent for that specific task branch. The immediate parent must record failure, new strategy, retry count, and whether siblings continue.

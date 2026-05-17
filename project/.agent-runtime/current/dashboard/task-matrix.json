@@ -14,7 +14,8 @@
   "orchestration": {
     "chain_of_command_config": "project/.opencode/config/chain-of-command.json",
     "orchestrator_tool": "project/.opencode/tools/cf_orchestrator.ts",
-    "loop": ["visioner", "product-owner", "planner", "architect", "developer", "tester", "code-reviewer", "product-owner", "done"]
+    "loop": ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer", "principal-engineer", "staff-engineer", "product-owner", "developer", "staff-engineer", "code-reviewer", "developer", "tester", "developer", "ui-tester", "developer", "product-owner", "closed"],
+    "handoff_lifecycle": ["pending", "processed", "failed", "archived"]
   },
   "tasks": []
 }

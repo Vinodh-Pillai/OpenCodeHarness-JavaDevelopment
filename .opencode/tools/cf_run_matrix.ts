@@ -1,0 +1,352 @@
+import { tool } from "@opencode-ai/plugin"
+import { mkdir, rename } from "node:fs/promises"
+import { requireHarnessPath } from "./lib/cf_path"
+
+type MatrixTask = {
+  task_id: string
+  parent_task_id?: string
+  session_id: string
+  agent: string
+  persona?: string
+  status: "planned" | "ready" | "claimed" | "running" | "handoff" | "blocked" | "failed" | "retrying" | "review" | "done" | "cancelled"
+  selected_folder: string
+  role_folder: string
+  read_scope: string[]
+  edit_scope: string[]
+  required_action: string
+  acceptance_criteria: string[]
+  evidence: string[]
+  retry_count: number
+  immediate_parent_agent?: string
+  updated_at?: string
+}
+
+type Status = MatrixTask["status"] | "rejected"
+type WorkflowStage = "intake" | "delegated_to_primary_planner" | "requirement_enrichment" | "pii_planning" | "team_and_scope_design" | "pir_initiation" | "story_enrichment" | "team_lld" | "principal_technical_review" | "developer_ready_story" | "implementation" | "staff_implementation_review" | "code_review" | "functional_test" | "ui_ux_test" | "product_owner_closure" | "scope_change_review" | "closed"
+
+const stateTransitions: Record<Status, Status[]> = {
+  planned: ["ready", "cancelled"],
+  ready: ["claimed", "blocked", "cancelled"],
+  claimed: ["running", "blocked", "cancelled"],
+  running: ["handoff", "review", "blocked", "failed"],
+  handoff: ["claimed", "running", "review", "blocked"],
+  review: ["done", "rejected", "blocked"],
+  rejected: ["retrying", "blocked", "cancelled"],
+  failed: ["retrying", "blocked", "cancelled"],
+  retrying: ["ready", "blocked", "cancelled"],
+  blocked: ["ready", "cancelled"],
+  done: [],
+  cancelled: [],
+}
+
+const allowedHandoffs: Record<string, string[]> = {
+  visioner: ["primary-planner"],
+  "primary-planner": ["principal-product-owner"],
+  "principal-product-owner": ["principal-planner", "visioner"],
+  "principal-planner": ["principal-engineer"],
+  "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
+  "pir-initiator": ["product-owner", "runtime-maintainer"],
+  "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer"],
+  "staff-engineer": ["product-owner", "principal-engineer", "developer", "code-reviewer"],
+  developer: ["staff-engineer", "code-reviewer", "tester", "ui-tester"],
+  "code-reviewer": ["developer", "staff-engineer"],
+  tester: ["developer", "ui-tester", "product-owner", "test-lead"],
+  "ui-tester": ["developer", "product-owner", "test-lead"],
+  "e2e-runner": ["tester", "developer", "test-lead"],
+  "test-lead": ["product-owner", "tester", "ui-tester", "developer"],
+  "security-reviewer": ["principal-engineer", "staff-engineer", "developer"],
+  "database-reviewer": ["principal-engineer", "staff-engineer", "developer"],
+  "integration-agent": ["principal-engineer", "staff-engineer", "developer"],
+  "release-agent": ["principal-engineer", "runtime-maintainer"],
+  "runtime-maintainer": ["visioner", "primary-planner", "pir-initiator", "product-owner", "interactive-agent"],
+  "interactive-agent": ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"],
+}
+
+const stageTransitions: Record<WorkflowStage, WorkflowStage[]> = {
+  intake: ["delegated_to_primary_planner"],
+  delegated_to_primary_planner: ["requirement_enrichment"],
+  requirement_enrichment: ["pii_planning"],
+  pii_planning: ["team_and_scope_design"],
+  team_and_scope_design: ["pii_planning", "pir_initiation"],
+  pir_initiation: ["story_enrichment"],
+  story_enrichment: ["team_lld", "scope_change_review"],
+  team_lld: ["principal_technical_review", "story_enrichment"],
+  principal_technical_review: ["team_lld", "developer_ready_story"],
+  developer_ready_story: ["implementation"],
+  implementation: ["staff_implementation_review"],
+  staff_implementation_review: ["implementation", "code_review"],
+  code_review: ["implementation", "functional_test"],
+  functional_test: ["implementation", "ui_ux_test"],
+  ui_ux_test: ["implementation", "product_owner_closure"],
+  product_owner_closure: ["closed", "team_lld", "scope_change_review"],
+  scope_change_review: ["requirement_enrichment", "pii_planning"],
+  closed: [],
+}
+
+const workflowStageValues = ["intake", "delegated_to_primary_planner", "requirement_enrichment", "pii_planning", "team_and_scope_design", "pir_initiation", "story_enrichment", "team_lld", "principal_technical_review", "developer_ready_story", "implementation", "staff_implementation_review", "code_review", "functional_test", "ui_ux_test", "product_owner_closure", "scope_change_review", "closed"] as const
+
+async function ensureDir(path: string) {
+  await mkdir(path, { recursive: true })
+}
+
+async function readJson(path: string, fallback: unknown) {
+  try { return JSON.parse(await Bun.file(path).text()) } catch { return fallback }
+}
+
+function requireTransition(fromStatus: Status | undefined, toStatus: Status | undefined, actorRole: string, overrideArtifact?: string) {
+  const from = fromStatus || "running"
+  const to = toStatus || "handoff"
+  if (overrideArtifact && actorRole === "principal-engineer") return
+  if (!(stateTransitions[from] || []).includes(to)) {
+    const recovery = from === "planned" && to === "handoff"
+      ? "; create/advance the task through planned -> ready -> claimed -> running before recording handoff"
+      : ""
+    throw new Error(`cf_orchestrator denied transition ${from} -> ${to}${recovery}`)
+  }
+}
+
+function requireHandoff(fromRole: string, toRole: string, overrideArtifact?: string) {
+  if (overrideArtifact && fromRole === "principal-engineer") return
+  if (!(allowedHandoffs[fromRole] || []).includes(toRole)) {
+    throw new Error(`cf_orchestrator denied handoff ${fromRole} -> ${toRole}`)
+  }
+}
+
+function requireStageTransition(fromStage: WorkflowStage | undefined, toStage: WorkflowStage | undefined, actorRole: string, overrideArtifact?: string) {
+  if (!fromStage || !toStage) return
+  if (overrideArtifact && actorRole === "principal-engineer") return
+  if (!(stageTransitions[fromStage] || []).includes(toStage)) {
+    throw new Error(`cf_orchestrator denied workflow stage ${fromStage} -> ${toStage}`)
+  }
+}
+
+function requireNonEmpty(value: unknown, label: string) {
+  if (Array.isArray(value) && value.length > 0) return
+  if (typeof value === "string" && value.trim()) return
+  if (label === "reinitiation_reason" && value === "") return
+  throw new Error(`cf_orchestrator denied handoff: missing ${label}`)
+}
+
+function findTask(matrix: { tasks: MatrixTask[] }, taskId: string) {
+  return matrix.tasks.find((row) => row.task_id === taskId)
+}
+
+async function readMatrix(root: string) {
+  const dir = `${root}/.agent-runtime/current/dashboard`
+  await ensureDir(dir)
+  const matrixPath = `${dir}/task-matrix.json`
+  const matrix = await readJson(matrixPath, { tasks: [] }) as { tasks: MatrixTask[] }
+  if (!Array.isArray(matrix.tasks)) matrix.tasks = []
+  return { matrixPath, matrix }
+}
+
+async function writeMatrix(matrixPath: string, matrix: { tasks: MatrixTask[] }) {
+  await Bun.write(matrixPath, JSON.stringify(matrix, null, 2))
+}
+
+function requireRunningForHandoff(matrix: { tasks: MatrixTask[] }, taskId: string, fromAgent: string, requestedFromStatus?: Status) {
+  const current = findTask(matrix, taskId)
+  const actual = current?.status as Status | undefined
+  const from = requestedFromStatus || actual || "running"
+  if (actual && requestedFromStatus && actual !== requestedFromStatus) {
+    throw new Error(`cf_orchestrator denied handoff: requested from_status ${requestedFromStatus} does not match dashboard status ${actual}`)
+  }
+  if (actual && current?.agent !== fromAgent) {
+    throw new Error(`cf_orchestrator denied handoff: task ${taskId} is owned by ${current.agent}, not ${fromAgent}`)
+  }
+  requireTransition(from, "handoff", fromAgent)
+  if (current) current.status = "handoff"
+  return from
+}
+
+export const upsert_task = tool({
+  description: "Upsert a dashboard-readable task row under the selected folder.",
+  args: {
+    selected_folder: tool.schema.string(),
+    task: tool.schema.object({
+      task_id: tool.schema.string(),
+      parent_task_id: tool.schema.string().optional(),
+      session_id: tool.schema.string(),
+      agent: tool.schema.string(),
+      persona: tool.schema.string().optional(),
+      status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]),
+      selected_folder: tool.schema.string(),
+      role_folder: tool.schema.string(),
+      read_scope: tool.schema.array(tool.schema.string()),
+      edit_scope: tool.schema.array(tool.schema.string()),
+      required_action: tool.schema.string(),
+      acceptance_criteria: tool.schema.array(tool.schema.string()),
+      evidence: tool.schema.array(tool.schema.string()).default([]),
+      retry_count: tool.schema.number().default(0),
+      immediate_parent_agent: tool.schema.string().optional(),
+      previous_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).optional(),
+      actor_role: tool.schema.string().optional(),
+      override_artifact: tool.schema.string().optional(),
+    }),
+  },
+  async execute(args) {
+    const root = requireHarnessPath(args.selected_folder)
+    const { matrixPath, matrix } = await readMatrix(root)
+    const task = { ...args.task, updated_at: new Date().toISOString() } as MatrixTask
+    const previous = args.task.previous_status || matrix.tasks.find((row) => row.task_id === task.task_id)?.status
+    if (previous) requireTransition(previous as Status, task.status, args.task.actor_role || task.agent, args.task.override_artifact)
+    const idx = matrix.tasks.findIndex((row) => row.task_id === task.task_id)
+    if (idx >= 0) matrix.tasks[idx] = task
+    else matrix.tasks.push(task)
+    await writeMatrix(matrixPath, matrix)
+    return JSON.stringify({ path: matrixPath, task_count: matrix.tasks.length, task }, null, 2)
+  },
+})
+
+export const record_handoff = tool({
+  description: "Record a structured handoff between agents under the selected folder.",
+  args: {
+    selected_folder: tool.schema.string(),
+    task_id: tool.schema.string(),
+    from_agent: tool.schema.string(),
+    to_agent: tool.schema.string(),
+    summary: tool.schema.string(),
+    required_action: tool.schema.string(),
+    evidence: tool.schema.array(tool.schema.string()).default([]),
+    blockers: tool.schema.array(tool.schema.string()).default([]),
+    workflow_stage: tool.schema.enum(workflowStageValues),
+    next_workflow_stage: tool.schema.enum(workflowStageValues),
+    team_id: tool.schema.string(),
+    scope: tool.schema.string(),
+    expectations: tool.schema.string(),
+    artifact_paths: tool.schema.array(tool.schema.string()),
+    acceptance_criteria: tool.schema.array(tool.schema.string()),
+    contracts: tool.schema.array(tool.schema.string()),
+    happy_paths: tool.schema.array(tool.schema.string()),
+    edge_cases: tool.schema.array(tool.schema.string()),
+    reinitiation_reason: tool.schema.string().default(""),
+    from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running"),
+    to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff"),
+    override_artifact: tool.schema.string().optional(),
+  },
+  async execute(args) {
+    requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
+    const root = requireHarnessPath(args.selected_folder)
+    const { matrixPath, matrix } = await readMatrix(root)
+    const actualFromStatus = requireRunningForHandoff(matrix, args.task_id, args.from_agent, args.from_status as Status | undefined)
+    requireTransition(actualFromStatus, args.to_status, args.from_agent, args.override_artifact)
+    requireStageTransition(args.workflow_stage as WorkflowStage, args.next_workflow_stage as WorkflowStage, args.from_agent, args.override_artifact)
+    for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"] as const) requireNonEmpty(args[field], field)
+    await writeMatrix(matrixPath, matrix)
+    const dir = `${root}/.agent-runtime/current/handoffs/pending/${args.task_id}`
+    await ensureDir(dir)
+    const path = `${dir}/${Date.now()}-${args.from_agent}-to-${args.to_agent}.json`
+    const body = { ...args, from_status: actualFromStatus, lifecycle_status: "pending", created_at: new Date().toISOString() }
+    await Bun.write(path, JSON.stringify(body, null, 2))
+    return JSON.stringify({ path, body }, null, 2)
+  },
+})
+
+export const claim_handoff = tool({
+  description: "Claim a pending handoff, move it to processed, and advance the receiver task to running.",
+  args: {
+    selected_folder: tool.schema.string(),
+    handoff_path: tool.schema.string(),
+    task_id: tool.schema.string(),
+    receiving_agent: tool.schema.string(),
+    session_id: tool.schema.string(),
+    claim_id: tool.schema.string(),
+  },
+  async execute(args) {
+    const root = requireHarnessPath(args.selected_folder)
+    const handoffPath = requireHarnessPath(args.handoff_path)
+    if (!handoffPath.includes("/.agent-runtime/current/handoffs/pending/")) throw new Error("cf_orchestrator denied handoff claim: handoff must be in pending")
+    const handoff = await readJson(handoffPath, {}) as Record<string, unknown>
+    if (handoff.task_id !== args.task_id) throw new Error("cf_orchestrator denied handoff claim: task_id mismatch")
+    if (handoff.to_agent !== args.receiving_agent) throw new Error(`cf_orchestrator denied handoff claim: handoff targets ${handoff.to_agent}, not ${args.receiving_agent}`)
+
+    const { matrixPath, matrix } = await readMatrix(root)
+    let receiverTask = findTask(matrix, args.task_id)
+    if (!receiverTask) {
+      receiverTask = {
+        task_id: args.task_id,
+        parent_task_id: String(handoff.task_id || ""),
+        session_id: args.session_id,
+        agent: args.receiving_agent,
+        status: "ready",
+        selected_folder: args.selected_folder,
+        role_folder: args.receiving_agent,
+        read_scope: [],
+        edit_scope: [],
+        required_action: String(handoff.required_action || "claim handoff"),
+        acceptance_criteria: Array.isArray(handoff.acceptance_criteria) ? handoff.acceptance_criteria as string[] : [],
+        evidence: [],
+        retry_count: 0,
+        immediate_parent_agent: String(handoff.from_agent || ""),
+      }
+      matrix.tasks.push(receiverTask)
+    }
+    if (receiverTask.agent !== args.receiving_agent) throw new Error(`cf_orchestrator denied handoff claim: dashboard task owner is ${receiverTask.agent}`)
+
+    if (receiverTask.status === "handoff") requireTransition("handoff", "claimed", args.receiving_agent)
+    else requireTransition(receiverTask.status as Status, "claimed", args.receiving_agent)
+    receiverTask.status = "claimed"
+    requireTransition("claimed", "running", args.receiving_agent)
+    receiverTask.status = "running"
+    receiverTask.session_id = args.session_id
+    receiverTask.updated_at = new Date().toISOString()
+    await writeMatrix(matrixPath, matrix)
+
+    const processedDir = `${root}/.agent-runtime/current/handoffs/processed/${args.task_id}`
+    await ensureDir(processedDir)
+    const processedPath = `${processedDir}/${Date.now()}-${handoff.from_agent}-to-${handoff.to_agent}.json`
+    const processedBody = { ...handoff, lifecycle_status: "processed", received_by: args.receiving_agent, received_at: new Date().toISOString(), claim_id: args.claim_id, resulting_task_status: "running" }
+    await Bun.write(handoffPath, JSON.stringify(processedBody, null, 2))
+    await rename(handoffPath, processedPath)
+    return JSON.stringify({ path: processedPath, task: receiverTask }, null, 2)
+  },
+})
+
+export const record_retry = tool({
+  description: "Record a retry decision from the immediate parent agent for a failed task.",
+  args: {
+    selected_folder: tool.schema.string(),
+    task_id: tool.schema.string(),
+    failed_agent: tool.schema.string(),
+    immediate_parent_agent: tool.schema.string(),
+    failure: tool.schema.string(),
+    new_strategy: tool.schema.string(),
+    retry_count: tool.schema.number(),
+    max_retries: tool.schema.number(),
+    actor_role: tool.schema.string(),
+    from_status: tool.schema.enum(["failed", "rejected"]).default("failed"),
+  },
+  async execute(args) {
+    if (args.actor_role !== args.immediate_parent_agent) throw new Error("cf_orchestrator denied retry: retry decision must be made by immediate parent role")
+    if (args.retry_count >= args.max_retries) throw new Error("cf_orchestrator denied retry: retry count exceeds or equals max retries")
+    requireTransition(args.from_status, "retrying", args.actor_role)
+    const root = requireHarnessPath(args.selected_folder)
+    const dir = `${root}/.agent-runtime/current/retries/${args.task_id}`
+    await ensureDir(dir)
+    const path = `${dir}/retry-${args.retry_count}.json`
+    const body = { ...args, created_at: new Date().toISOString() }
+    await Bun.write(path, JSON.stringify(body, null, 2))
+    return JSON.stringify({ path, body }, null, 2)
+  },
+})
+
+export const record_intervention = tool({
+  description: "Record an interactive mid-run intervention without stopping unrelated tasks.",
+  args: {
+    selected_folder: tool.schema.string(),
+    intervention_id: tool.schema.string(),
+    affected_tasks: tool.schema.array(tool.schema.string()),
+    instruction: tool.schema.string(),
+    enforcement: tool.schema.string(),
+    created_by: tool.schema.string().default("interactive-agent"),
+  },
+  async execute(args) {
+    const root = requireHarnessPath(args.selected_folder)
+    const dir = `${root}/.agent-runtime/current/interventions`
+    await ensureDir(dir)
+    const path = `${dir}/${args.intervention_id}.json`
+    const body = { ...args, status: "active", created_at: new Date().toISOString() }
+    await Bun.write(path, JSON.stringify(body, null, 2))
+    return JSON.stringify({ path, body }, null, 2)
+  },
+})

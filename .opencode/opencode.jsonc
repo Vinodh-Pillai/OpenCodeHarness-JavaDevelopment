@@ -1,0 +1,296 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md",
+    ".opencode/rules/*.md"
+  ],
+  "compaction": {
+    "auto": true,
+    "prune": true
+  },
+  "watcher": {
+    "ignore": [
+      "node_modules/**",
+      "dist/**",
+      "build/**",
+      ".git/**",
+      ".agent-runtime/archive/**",
+      "codefactory-platform/.venv/**"
+    ]
+  },
+  "provider": {
+    "local-llm": {
+      "name": "Local LLM",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://192.168.4.103:8000/v1",
+        "timeout": 900000,
+        "chunkTimeout": 120000
+      },
+      "models": {
+        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
+          "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10",
+          "tool_call": true,
+          "reasoning": true
+        }
+      }
+    },
+    "local-implementation": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local Implementation Model",
+      "options": {
+        "baseURL": "http://192.168.4.103:8000/v1",
+        "timeout": 900000,
+        "chunkTimeout": 120000
+      },
+      "models": {
+        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
+          "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10",
+          "tool_call": true,
+          "reasoning": true
+        }
+      }
+    }
+  },
+  "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10",
+  "small_model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10",
+  "agent": {
+    "build": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "plan": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "general": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "explore": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "compaction": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "summary": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    },
+    "title": {
+      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+    }
+  },
+  "permission": {
+    "doom_loop": "deny",
+    "question": "deny",
+    "read": {
+      "*": "allow",
+      "*.env": "deny",
+      "*.env.*": "deny",
+      "*.env.example": "allow"
+    },
+    "edit": {
+      "AGENTS.md": "allow",
+      "opencode.json": "allow",
+      "opencode.jsonc": "allow",
+      ".opencode/**": "allow",
+      ".agent-runtime/**": "allow",
+      ".agent-dag/**": "allow",
+      "docs/**": "allow",
+      "README.md": "allow",
+      "install-codefactory-opencode.ps1": "allow",
+      "install-codefactory-opencode.sh": "allow",
+      "codefactory-platform/**": "allow",
+      "*": "allow"
+    },
+    "bash": {
+      "*": "allow",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "node -e*": "allow",
+      "npm run lint*": "allow",
+      "npm run typecheck*": "allow",
+      "npm run build*": "allow",
+      "npm test*": "allow",
+      "npm run test*": "allow",
+      "pnpm run lint*": "allow",
+      "pnpm run typecheck*": "allow",
+      "pnpm run build*": "allow",
+      "pnpm test*": "allow",
+      "yarn lint*": "allow",
+      "yarn typecheck*": "allow",
+      "yarn build*": "allow",
+      "yarn test*": "allow",
+      "pytest*": "allow",
+      "python -m pytest*": "allow",
+      "python -m py_compile*": "allow",
+      "python -m compileall*": "allow",
+      "docker ps*": "allow",
+      "docker logs*": "allow",
+      "docker build*": "allow",
+      "docker compose*": "allow",
+      "kubectl get*": "allow",
+      "kubectl describe*": "allow",
+      "kubectl logs*": "allow",
+      "kubectl diff*": "allow",
+      "kubectl apply*": "allow",
+      "kubectl delete -n codefactory-dev *": "allow",
+      "kubectl delete --namespace codefactory-dev *": "allow",
+      "kubectl delete -n wcpe-dev *": "allow",
+      "kubectl delete --namespace wcpe-dev *": "allow",
+      "kubectl delete*": "deny",
+      "Remove-Item -LiteralPath .agent-runtime/current/tmp/**": "allow",
+      "Remove-Item -LiteralPath .agent-runtime/current/archive/**": "allow",
+      "rm -rf .agent-runtime/current/tmp/**": "allow",
+      "rm -rf .agent-runtime/current/archive/**": "allow",
+      "rm -rf*": "deny",
+      "Remove-Item -Recurse -Force C:\\*": "deny",
+      "Remove-Item -Recurse -Force ~\\*": "deny",
+      "git reset --hard*": "deny",
+      "git push --force*": "deny"
+    },
+    "external_directory": "allow",
+    "task": "allow"
+  },
+  "mcp": {
+    "context7": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "@upstash/context7-mcp"
+      ],
+      "enabled": true
+    },
+    "playwright": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "@playwright/mcp"
+      ],
+      "enabled": true
+    },
+    "github-local": {
+      "type": "local",
+      "command": [
+        "github-mcp-server"
+      ],
+      "enabled": true
+    },
+    "filesystem-sandbox": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "."
+      ],
+      "enabled": true
+    },
+    "postgres-ops": {
+      "type": "local",
+      "command": [
+        "uvx",
+        "mcp-postgresql-ops"
+      ],
+      "enabled": true
+    },
+    "kafka-local": {
+      "type": "local",
+      "command": [
+        "uvx",
+        "mcp-kafka"
+      ],
+      "enabled": true
+    },
+    "kubernetes-readonly": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "mcp-kubernetes-ro"
+      ],
+      "enabled": true
+    },
+    "spring-inspector": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "spring-inspector"
+      ],
+      "enabled": true
+    }
+  },
+  "command": {
+    "cf-status": {
+      "description": "Inspect current CodeFactory runtime state",
+      "template": "Use codefactory-runtime skill. Call cf_runtime_get_state and summarize active PIR, ready tasks, blockers, and approvals.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-vision": {
+      "description": "Start or resume Visioner from a requirement document",
+      "template": "Use the visioner agent. Capture the user prompt or requirement document as an intake artifact only, then delegate to primary-planner using cf_orchestrator_evaluate_transition and cf_run_matrix_record_handoff with workflow stage intake -> delegated_to_primary_planner. Visioner must not enhance requirements, create PRD, split PIIs, create DAGs, write task packets, design, implement, test, review, or close. Use PostgreSQL/runtime artifacts as source of truth. Do not ask questions; record safe reversible assumptions or blocker artifacts, then keep routing through the chain of command.",
+      "agent": "visioner"
+    },
+    "cf-slices": {
+      "description": "Show functional slices and active task claims",
+      "template": "Use the interactive-agent. Read PostgreSQL runtime state and project/.agent-runtime/current/dashboard/task-matrix.json. Summarize functional slices, task ids, owners, statuses, selected folders, blockers, validation evidence, review state, and next actions. If the local dashboard mirror is stale or empty, report that clearly and request or perform an allowed runtime sync.",
+      "agent": "interactive-agent"
+    },
+    "cf-intervene": {
+      "description": "Apply a user direction change to the active run",
+      "template": "Use the interactive-agent. Record the user intervention, identify affected tasks or slices, update runtime state and dashboard artifacts, notify affected immediate parent agents, and leave unrelated work running. Stop only affected branches when the change invalidates scope, acceptance criteria, security posture, or architecture decisions.",
+      "agent": "interactive-agent"
+    },
+    "cf-explain-task": {
+      "description": "Explain one functional slice or task id",
+      "template": "Use the interactive-agent. Explain the requested slice or task id from runtime state and local artifacts. Include source requirement, owner role, status, selected folder, acceptance criteria, files changed, tests run, evidence, blockers, review state, approval state, and next action.",
+      "agent": "interactive-agent"
+    },
+    "cf-sync-dashboard": {
+      "description": "Refresh or diagnose the local dashboard mirror",
+      "template": "Use codefactory-runtime skill and runtime-maintainer role. Compare PostgreSQL runtime state with project/.agent-runtime/current/dashboard/task-matrix.json. Refresh allowed dashboard artifacts or report why sync cannot be completed. Preserve PostgreSQL as source of truth and do not invent task rows from chat memory.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-runtime-push": {
+      "description": "Push local file-backed outbox events to PostgreSQL when backend configuration is available",
+      "template": "Use runtime-maintainer role. Call cf_runtime_push_push_outbox. First check project/.agent-runtime/current/runtime-config.json. If backend.enabled is not true or CODEFACTORY_API_URL/CODEFACTORY_API_TOKEN are missing, report pending outbox count and do not attempt backend or PostgreSQL calls. If configured, push local project/.agent-runtime/current/outbox JSON events to /runtime/outbox, archive each successful event under project/.agent-runtime/current/archive/pushed-events with receipt ids, and report pushed, archived, pending, and failed counts.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-next": {
+      "description": "Claim next ready task for the current role",
+      "template": "Use codefactory-runtime skill. List ready tasks, claim the highest-priority task matching your role, then execute only that task packet.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-review": {
+      "description": "Review a completed task",
+      "template": "Use staff-engineer for team-scoped implementation alignment review or principal-engineer for broader cross-team/platform review. Read result artifacts, validate strict handoff receipts, and record approval/rejection through cf_orchestrator_evaluate_transition and runtime receipt tools. Do not route to architect; architect is disabled in the strict chain.",
+      "agent": "staff-engineer"
+    },
+    "cf-factory": {
+      "description": "Run the autonomous harness factory loop for requirements or harness improvements",
+      "template": "Use factory-orchestration, requirement-slicing, path-safety, and local-sandbox-validation skills. Enforce the strict chain Visioner -> Primary Planner -> Principal Product Owner -> Principal Planner -> Principal Engineer -> PIR Initiator -> Product Owner -> Staff Engineer -> Developer(Ram local implementation) -> Staff Engineer -> Code Reviewer -> Tester -> UI Tester -> Product Owner closure. Do not implement application features unless a complete developer task packet explicitly assigns Ram local implementation.",
+      "agent": "primary-planner"
+    },
+    "cf-slice": {
+      "description": "Convert a requirement document into vertical functional slices",
+      "template": "Use requirement-slicing skill as principal-planner. Convert enriched requirements from principal-product-owner into PIIs, smallest vertical increments, dependencies, team/scope candidates, and DAG candidates. Hand off to principal-engineer for broad technical/team responsibility design. Do not implement code.",
+      "agent": "principal-planner"
+    },
+    "cf-assimilate-skills": {
+      "description": "Assimilate external Claude skill repository learnings into this harness",
+      "template": "Use skill-assimilation skill and claude-skill-assimilation rules. Review the requested repositories sorted by stars descending and forks descending, record each repository in docs/CLAUDE_SKILLS_100_REPO_AUDIT.md, and update only OpenCode harness skills, tools, agents, rules, instructions, permissions, and docs. Do not copy external source code or implement application features.",
+      "agent": "principal-planner"
+    },
+    "cf-design-review": {
+      "description": "Review design readiness before UI implementation",
+      "template": "Use design-spec-review skill. Route broad/cross-team design questions to principal-engineer and team-local implementation readiness to staff-engineer. Verify visual language, responsive behavior, accessibility requirements, interaction states, and review evidence before UI implementation proceeds.",
+      "agent": "staff-engineer"
+    },
+    "cf-retro": {
+      "description": "Capture harness mistakes and continuous improvements",
+      "template": "Use continuous-improvement skill. Record mistake, root cause, proposed harness improvement, safety impact, and reviewer requirement without changing application code.",
+      "agent": "runtime-maintainer"
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import { tool } from "@opencode-ai/plugin"
 import { requireHarnessPath } from "./lib/cf_path"
+import { rename } from "node:fs/promises"
 
 type MatrixTask = {
   task_id: string
@@ -95,7 +96,10 @@ async function readJson(path: string, fallback: unknown) {
 function requireTransition(fromStatus: Status, toStatus: Status, actorRole: string, overrideArtifact?: string) {
   if (overrideArtifact && actorRole === "principal-engineer") return
   if (!(stateTransitions[fromStatus] || []).includes(toStatus)) {
-    throw new Error(`cf_orchestrator denied transition ${fromStatus} -> ${toStatus}`)
+    const recovery = fromStatus === "planned" && toStatus === "handoff"
+      ? "; create/advance the task through planned -> ready -> claimed -> running before recording handoff"
+      : ""
+    throw new Error(`cf_orchestrator denied transition ${fromStatus} -> ${toStatus}${recovery}`)
   }
 }
 
@@ -117,6 +121,38 @@ function requireNonEmpty(value: unknown, label: string) {
   if (Array.isArray(value) && value.length > 0) return
   if (typeof value === "string" && value.trim()) return
   throw new Error(`cf_orchestrator denied handoff: missing ${label}`)
+}
+
+function findTask(matrix: { tasks: MatrixTask[] }, taskId: string) {
+  return matrix.tasks.find((row) => row.task_id === taskId)
+}
+
+async function readMatrix(root: string) {
+  const dir = `${root}/.agent-runtime/current/dashboard`
+  await ensureDir(dir)
+  const matrixPath = `${dir}/task-matrix.json`
+  const matrix = await readJson(matrixPath, { tasks: [] }) as { tasks: MatrixTask[] }
+  if (!Array.isArray(matrix.tasks)) matrix.tasks = []
+  return { matrixPath, matrix }
+}
+
+async function writeMatrix(matrixPath: string, matrix: { tasks: MatrixTask[] }) {
+  await Bun.write(matrixPath, JSON.stringify(matrix, null, 2))
+}
+
+function requireRunningForHandoff(matrix: { tasks: MatrixTask[] }, taskId: string, fromAgent: string, requestedFromStatus?: Status) {
+  const current = findTask(matrix, taskId)
+  const actual = current?.status as Status | undefined
+  const from = requestedFromStatus || actual || "running"
+  if (actual && requestedFromStatus && actual !== requestedFromStatus) {
+    throw new Error(`cf_orchestrator denied handoff: requested from_status ${requestedFromStatus} does not match dashboard status ${actual}`)
+  }
+  if (actual && current?.agent !== fromAgent) {
+    throw new Error(`cf_orchestrator denied handoff: task ${taskId} is owned by ${current.agent}, not ${fromAgent}`)
+  }
+  requireTransition(from, "handoff", fromAgent)
+  if (current) current.status = "handoff"
+  return from
 }
 
 export const upsert_task = tool({
@@ -146,17 +182,14 @@ export const upsert_task = tool({
   },
   async execute(args) {
     const root = requireHarnessPath(args.selected_folder)
-    const dir = `${root}/.agent-runtime/current/dashboard`
-    await ensureDir(dir)
-    const matrixPath = `${dir}/task-matrix.json`
-    const matrix = await readJson(matrixPath, { tasks: [] }) as { tasks: MatrixTask[] }
+    const { matrixPath, matrix } = await readMatrix(root)
     const task = { ...args.task, updated_at: new Date().toISOString() } as MatrixTask
     const previous = args.task.previous_status || matrix.tasks.find((row) => row.task_id === task.task_id)?.status
     if (previous) requireTransition(previous as Status, task.status, args.task.actor_role || task.agent, args.task.override_artifact)
     const idx = matrix.tasks.findIndex((row) => row.task_id === task.task_id)
     if (idx >= 0) matrix.tasks[idx] = task
     else matrix.tasks.push(task)
-    await Bun.write(matrixPath, JSON.stringify(matrix, null, 2))
+    await writeMatrix(matrixPath, matrix)
     return JSON.stringify({ path: matrixPath, task_count: matrix.tasks.length, task }, null, 2)
   },
 })
@@ -189,16 +222,79 @@ export const record_handoff = tool({
   },
   async execute(args) {
     requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
-    requireTransition(args.from_status, args.to_status, args.from_agent, args.override_artifact)
+    const root = requireHarnessPath(args.selected_folder)
+    const { matrixPath, matrix } = await readMatrix(root)
+    const actualFromStatus = requireRunningForHandoff(matrix, args.task_id, args.from_agent, args.from_status as Status | undefined)
+    requireTransition(actualFromStatus, args.to_status, args.from_agent, args.override_artifact)
     requireStageTransition(args.workflow_stage as WorkflowStage, args.next_workflow_stage as WorkflowStage, args.from_agent, args.override_artifact)
     for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"] as const) requireNonEmpty(args[field], field)
-    const root = requireHarnessPath(args.selected_folder)
-    const dir = `${root}/.agent-runtime/current/handoffs/${args.task_id}`
+    await writeMatrix(matrixPath, matrix)
+    const dir = `${root}/.agent-runtime/current/handoffs/pending/${args.task_id}`
     await ensureDir(dir)
     const path = `${dir}/${Date.now()}-${args.from_agent}-to-${args.to_agent}.json`
-    const body = { ...args, created_at: new Date().toISOString() }
+    const body = { ...args, from_status: actualFromStatus, lifecycle_status: "pending", created_at: new Date().toISOString() }
     await Bun.write(path, JSON.stringify(body, null, 2))
     return JSON.stringify({ path, body }, null, 2)
+  },
+})
+
+export const claim_handoff = tool({
+  description: "Claim a pending handoff, move it to processed, and advance the receiver task to running.",
+  args: {
+    selected_folder: tool.schema.string(),
+    handoff_path: tool.schema.string(),
+    task_id: tool.schema.string(),
+    receiving_agent: tool.schema.string(),
+    session_id: tool.schema.string(),
+    claim_id: tool.schema.string(),
+  },
+  async execute(args) {
+    const root = requireHarnessPath(args.selected_folder)
+    const handoffPath = requireHarnessPath(args.handoff_path)
+    if (!handoffPath.includes("/.agent-runtime/current/handoffs/pending/")) throw new Error("cf_orchestrator denied handoff claim: handoff must be in pending")
+    const handoff = await readJson(handoffPath, {}) as Record<string, unknown>
+    if (handoff.task_id !== args.task_id) throw new Error("cf_orchestrator denied handoff claim: task_id mismatch")
+    if (handoff.to_agent !== args.receiving_agent) throw new Error(`cf_orchestrator denied handoff claim: handoff targets ${handoff.to_agent}, not ${args.receiving_agent}`)
+
+    const { matrixPath, matrix } = await readMatrix(root)
+    let receiverTask = findTask(matrix, args.task_id)
+    if (!receiverTask) {
+      receiverTask = {
+        task_id: args.task_id,
+        parent_task_id: String(handoff.task_id || ""),
+        session_id: args.session_id,
+        agent: args.receiving_agent,
+        status: "ready",
+        selected_folder: args.selected_folder,
+        role_folder: args.receiving_agent,
+        read_scope: [],
+        edit_scope: [],
+        required_action: String(handoff.required_action || "claim handoff"),
+        acceptance_criteria: Array.isArray(handoff.acceptance_criteria) ? handoff.acceptance_criteria as string[] : [],
+        evidence: [],
+        retry_count: 0,
+        immediate_parent_agent: String(handoff.from_agent || ""),
+      }
+      matrix.tasks.push(receiverTask)
+    }
+    if (receiverTask.agent !== args.receiving_agent) throw new Error(`cf_orchestrator denied handoff claim: dashboard task owner is ${receiverTask.agent}`)
+
+    if (receiverTask.status === "handoff") requireTransition("handoff", "claimed", args.receiving_agent)
+    else requireTransition(receiverTask.status as Status, "claimed", args.receiving_agent)
+    receiverTask.status = "claimed"
+    requireTransition("claimed", "running", args.receiving_agent)
+    receiverTask.status = "running"
+    receiverTask.session_id = args.session_id
+    receiverTask.updated_at = new Date().toISOString()
+    await writeMatrix(matrixPath, matrix)
+
+    const processedDir = `${root}/.agent-runtime/current/handoffs/processed/${args.task_id}`
+    await ensureDir(processedDir)
+    const processedPath = `${processedDir}/${Date.now()}-${handoff.from_agent}-to-${handoff.to_agent}.json`
+    const processedBody = { ...handoff, lifecycle_status: "processed", received_by: args.receiving_agent, received_at: new Date().toISOString(), claim_id: args.claim_id, resulting_task_status: "running" }
+    await Bun.write(handoffPath, JSON.stringify(processedBody, null, 2))
+    await rename(handoffPath, processedPath)
+    return JSON.stringify({ path: processedPath, task: receiverTask }, null, 2)
   },
 })
 

@@ -164,6 +164,12 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
     "retry count exceeds or equals max retries",
     "previous_status",
     "override_artifact",
+    "claim_handoff",
+    "handoffs/pending",
+    "handoffs/processed",
+    "lifecycle_status",
+    "received_by",
+    "planned -> ready -> claimed -> running before recording handoff",
   ]) {
     assert(text.includes(required), `${relativePath}: missing orchestrator wiring ${required}`)
   }
@@ -239,6 +245,10 @@ function validateDashboardMirror(relativePath) {
   assert(typeof dashboard.project_name === "string" && dashboard.project_name.length > 0, `${relativePath}: missing project_name`)
   assert(["synced", "sync_pending", "sync_failed"].includes(dashboard.sync_status), `${relativePath}: invalid sync_status`)
   assert(Array.isArray(dashboard.tasks), `${relativePath}: tasks must be an array`)
+  assert(dashboard.orchestration?.loop?.includes("primary-planner"), `${relativePath}: dashboard loop must include strict primary-planner role`)
+  assert(!dashboard.orchestration?.loop?.includes("planner"), `${relativePath}: dashboard loop must not advertise legacy planner role`)
+  assert(!dashboard.orchestration?.loop?.includes("architect"), `${relativePath}: dashboard loop must not advertise disabled architect role`)
+  assert(dashboard.orchestration?.handoff_lifecycle?.includes("processed"), `${relativePath}: dashboard must describe processed handoff lifecycle`)
 }
 
 function validateDashboardStatus(relativePath) {
