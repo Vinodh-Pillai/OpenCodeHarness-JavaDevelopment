@@ -91,7 +91,14 @@ async function ensureDir(path: string) {
 }
 
 function resolveProjectRoot(selectedFolder: string) {
-  return path.resolve(requireHarnessPath(selectedFolder))
+  const raw = String(selectedFolder || "").trim()
+  const cwd = process.cwd()
+  if (!raw || raw === "/" || raw === "." || raw === "./") return cwd
+  if (raw === "project" && !cwd.endsWith(`${path.sep}project`)) {
+    const nestedProject = path.resolve(cwd, "project")
+    if (Bun.file(path.resolve(nestedProject, ".agent-runtime/current/runtime-config.json")).size !== undefined) return nestedProject
+  }
+  return path.resolve(requireHarnessPath(raw, cwd))
 }
 
 function toRuntimePath(projectRoot: string, relativePath: string) {
@@ -99,9 +106,20 @@ function toRuntimePath(projectRoot: string, relativePath: string) {
 }
 
 function normalizeRuntimeArtifactPath(projectRoot: string, artifactPath: string) {
-  const normalized = requireHarnessPath(artifactPath, projectRoot)
+  let normalized = requireHarnessPath(artifactPath, projectRoot)
+  normalized = normalized.replace(/^project\//, "")
   if (!normalized.startsWith(".agent-runtime/current/")) throw new Error("cf_orchestrator denied path: runtime artifact must be project-relative under .agent-runtime/current")
   return normalized
+}
+
+function isHandoffPath(relativePath: string) {
+  return relativePath.startsWith(".agent-runtime/current/handoffs/pending/") || /^\.agent-runtime\/current\/handoffs\/[^/]+\.json$/.test(relativePath)
+}
+
+function processedPathFor(projectRoot: string, taskId: string, handoff: Record<string, unknown>) {
+  const from = String(handoff.from_agent || "unknown")
+  const to = String(handoff.to_agent || "unknown")
+  return toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/processed/${taskId}/${Date.now()}-${from}-to-${to}.json`)
 }
 
 async function readJson(path: string, fallback: unknown) {
@@ -267,7 +285,7 @@ export const claim_handoff = tool({
   async execute(args) {
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const handoffRelativePath = normalizeRuntimeArtifactPath(projectRoot, args.handoff_path)
-    if (!handoffRelativePath.startsWith(".agent-runtime/current/handoffs/pending/")) throw new Error("cf_orchestrator denied handoff claim: handoff must be in pending")
+    if (!isHandoffPath(handoffRelativePath)) throw new Error("cf_orchestrator denied handoff claim: handoff must be under handoffs/pending or a legacy root handoff json")
     const handoffPath = toRuntimePath(projectRoot, handoffRelativePath)
     const handoff = await readJson(handoffPath, {}) as Record<string, unknown>
     if (handoff.task_id !== args.task_id) throw new Error("cf_orchestrator denied handoff claim: task_id mismatch")
@@ -307,7 +325,7 @@ export const claim_handoff = tool({
 
     const processedDir = toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/processed/${args.task_id}`)
     await ensureDir(processedDir)
-    const processedPath = `${processedDir}/${Date.now()}-${handoff.from_agent}-to-${handoff.to_agent}.json`
+    const processedPath = processedPathFor(projectRoot, args.task_id, handoff)
     const processedBody = { ...handoff, lifecycle_status: "processed", received_by: args.receiving_agent, received_at: new Date().toISOString(), claim_id: args.claim_id, resulting_task_status: "running" }
     await Bun.write(handoffPath, JSON.stringify(processedBody, null, 2))
     await rename(handoffPath, processedPath)
