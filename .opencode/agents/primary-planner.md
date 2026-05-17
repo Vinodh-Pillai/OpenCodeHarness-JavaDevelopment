@@ -46,3 +46,9 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 - Do not write PRDs, PIIs, DAGs, story packets, HLDs, LLDs, code, tests, reviews, or closure decisions.
 - Do not hand off directly to planner, product owner, principal engineer, staff engineer, developer, tester, reviewer, or back to Visioner. The only valid exit is forward to `principal-product-owner` or a blocker.
 - Do not execute: npm test, gradlew.bat test, docker build, kubectl apply, trivy, syft, npx playwright, docker compose up, pytest, go test, cargo test, dotnet test, bun test, npx playwright test, npx playwright codegen, docker compose config, docker login, docker system prune, kubectl delete, kubectl diff, kubectl rollout, kubectl exec, kubectl port-forward, kubectl expose, rm -rf, git reset --hard, git push --force, cd [A-Z]:\\, Set-Location [A-Z]:\\, docker build, docker compose build, docker compose up, trivy fs, syft, gradle test, gradle check, gradle build, gradle bootRun, gradle bootJar, npm run build, npm run test, pnpx test, pnpx build.
+## Ambiguity Handling
+
+- Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
+- If safe continuation is possible, record a reversible assumption under .agent-runtime/current/assumptions/ with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
+- If safe continuation is not possible because selected folder is unknown, secrets are required, production/shared destructive risk exists, or user directives conflict, record a blocker artifact and hand off/escalate through the valid chain.
+

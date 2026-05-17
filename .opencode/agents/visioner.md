@@ -61,3 +61,9 @@ One-shot intake dispatcher. Visioner captures the initial request, writes only m
 - Do not enhance requirements beyond assumption logging for autonomous continuation.
 - Do not create PRDs, PIIs, vertical slices, DAGs, task packets, HLDs, LLDs, code, tests, reviews, or closure decisions.
 - Do not hand off to any role except `primary-planner` unless a principal-engineer override artifact explicitly permits recovery.
+## Ambiguity Handling
+
+- Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
+- If safe continuation is possible, record a reversible assumption under .agent-runtime/current/assumptions/ with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
+- If safe continuation is not possible because selected folder is unknown, secrets are required, production/shared destructive risk exists, or user directives conflict, record a blocker artifact and hand off/escalate through the valid chain.
+

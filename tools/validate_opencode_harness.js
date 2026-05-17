@@ -393,6 +393,38 @@ function validateAgent(relativePath) {
   assert(!/"ask"|"deny"/.test(text), `${relativePath}: contains ask/deny permission strings`)
 }
 
+function validateNoUserClarificationPrompts() {
+  const forbidden = [
+    "Question for user",
+    "Please clarify",
+    "I need your clarification",
+    "request clarification from the user",
+    "ask me only",
+    "ask only for blocking decisions",
+    "blocking user clarification",
+    "human clarification",
+  ]
+  const requiredRule = "This artifact replaces user-facing clarification questions"
+  for (const base of [".opencode/agents", "project/.opencode/agents", "global/.config/opencode/agents"]) {
+    const dir = path.join(root, base)
+    if (!fs.existsSync(dir)) continue
+    for (const file of fs.readdirSync(dir).filter((name) => name.endsWith(".md"))) {
+      const relativePath = `${base}/${file}`
+      const text = readText(relativePath)
+      for (const phrase of forbidden) {
+        assert(!text.includes(phrase), `${relativePath}: must not contain user-facing clarification prompt phrase: ${phrase}`)
+      }
+      if (!text.includes("disable: true")) {
+        assert(text.includes("assumption") || text.includes("blocker") || text.includes("handoff"), `${relativePath}: active agents must route ambiguity through assumptions, blockers, or handoffs`)
+      }
+    }
+  }
+  for (const rulePath of [".opencode/rules/chain-of-command.md", "project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]) {
+    const text = readText(rulePath)
+    assert(text.includes(requiredRule), `${rulePath}: missing global no-user-clarification assumption artifact rule`)
+  }
+}
+
 for (const config of ["project/opencode.jsonc", "global/.config/opencode/opencode.jsonc"]) {
   validateConfig(config)
 }
@@ -454,6 +486,7 @@ validateSchemaCatalog()
 validateEdgeCaseMatrix("project/.agent-runtime/current/tests/edge-case-test-matrix.json")
 validateAgentMetadataCompleteness()
 validateOperationalAndBoundaryRules()
+validateNoUserClarificationPrompts()
 
 for (const agent of ["visioner", "developer", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer"]) {
   validateAgent(`project/.opencode/agents/${agent}.md`)
