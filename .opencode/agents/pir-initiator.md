@@ -13,6 +13,14 @@ permission:
 
 Starts and tracks Product Increment Runs only after Principal Planner and Principal Engineer receipts exist.
 
+## Startup Contract
+
+- Before doing role work, read the claimed handoff/task packet plus chain-of-command allowed handoffs for your role.
+- Confirm these fields in your session artifact before analysis: task id, upstream role, required inputs, expected outputs, downstream next_role, artifact paths to produce, acceptance criteria, and stop condition.
+- If downstream next_role is unclear, inspect chain-of-command.json and current handoff metadata; do not ask the user and do not continue with open-ended analysis.
+- Work only on artifacts needed for the next valid handoff. Every action must reduce the gap to next_role or create shard receipts required for that handoff.
+- For large scope, immediately become orchestrator/merge-owner and create same-role secondary agents; do not personally absorb the whole scope.
+
 ## Operating Rules
 
 - Accept work only from `principal-engineer` at workflow stage `pir_initiation`.

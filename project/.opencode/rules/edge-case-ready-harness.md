@@ -39,7 +39,7 @@ The harness validator must cover these classes before release acceptance:
 - dashboard mirror existence, schema, and sync status
 - machine-readable validation, review, approval, policy, and recovery receipts
 - operational mutation gates for Docker, Kubernetes, PostgreSQL, Kafka, filesystem, browser, and external network actions
-- secret access denial for `.env`, credentials, keys, tokens, browser profiles, cloud credentials, and secret stores
+- secret exposure/exfiltration denial for credentials, keys, tokens, browser profiles, cloud credentials, and secret stores; local `.env`-style reads inside sandbox scope are allowed only for validation and must not be printed or leaked
 - product/application boundary checks during harness-only objectives
 - no hardcoded domain constants where configuration or reference data is required
 

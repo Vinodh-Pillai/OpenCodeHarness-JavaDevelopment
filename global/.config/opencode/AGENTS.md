@@ -75,7 +75,7 @@ Stop and send a message if:
 - Scope is unclear.
 - Required context is missing.
 - Edit path is outside assigned scope.
-- Secret or `.env` access is required.
+- Secret exposure, credential exfiltration, or use outside task/harness policy is required. Reading local `.env`-style files inside sandbox scope is allowed only when needed for autonomous validation and must not be printed or leaked.
 - Deployment target is not local/dev.
 - Kubernetes command modifies shared/prod environments.
 - The task requires a role you do not have.

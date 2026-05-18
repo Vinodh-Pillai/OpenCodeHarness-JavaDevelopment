@@ -53,7 +53,7 @@ Required inputs for mutating operations:
 - risk level
 - approval artifact when required
 
-Policy decisions must be one of `allow`, `deny`, or `requires_approval`. Missing task context, ambiguous scope, disabled tools, secret access, external roots, production/shared deployment targets, and unregistered operational mutation must deny by default.
+Policy decisions must be one of `allow`, `deny`, or `requires_approval`. Missing task context, ambiguous scope, disabled tools, secret exposure/exfiltration risk, external roots, production/shared deployment targets, and unregistered operational mutation must deny by default. Reading local `.env`-style files inside sandbox scope is allowed only when required for autonomous validation and must not be printed or leaked.
 
 Policy events are queued asynchronously through the runtime outbox so agent progress is not blocked on PostgreSQL latency. Local implementation workers may enqueue the events, but GPT-5.5 remains responsible for final verification and acceptance.
 

@@ -35,6 +35,10 @@ Developer(Ram local implementation) is the only concrete implementation stage; a
 
 ## Context Budget And Parallelization
 
+## Agent Startup Contract
+
+Every agent must start by reading the claimed handoff/task packet and the allowed handoff route for its role. Before analysis, the agent must confirm in its session artifact: task id, upstream role, required inputs, expected outputs, downstream next_role, artifact paths to produce, acceptance criteria, and stop condition. If downstream next_role is unclear, the agent inspects `chain-of-command.json` and current handoff metadata; it must not ask the user or continue with open-ended analysis. Every action must reduce the gap to next_role, create required artifacts, or create shard receipts required for that handoff.
+
 Every role must keep its own task small enough to complete with durable artifacts. If context grows too large, the agent writes a compact index/summary artifact and creates bounded same-role shards instead of holding all details in chat.
 
 SSE disconnect, timeout, model timeout, missing child response, and stuck subagent exits are recoverable runtime events, not reasons to stop the factory. The responsible parent must inspect the latest session, handoff, shard, dashboard, assumption, blocker, and retry artifacts, continue from the last valid artifact owner, and record retry/reinitiation or handoff evidence. Agents must not restart from intake, return work to Visioner, or report analysis-only failure to chat when a valid artifact chain exists.
@@ -45,7 +49,7 @@ Existing PII artifacts take precedence over re-planning. Planners must inspect c
 
 Principal Planner owns PII slicing and candidate parallel DAG design. Eligible parent agents may create bounded same-role shards only for independent work with no dependency conflict, no overlapping edit scopes for developers, isolated test state for testers, and separate evidence receipts. Shards produce receipts only. Shards must not hand off downstream, advance workflow stage, or create cross-role tasks. The parent merges shard receipts into a rollup and performs exactly one valid downstream handoff.
 
-Same-role sharding is mandatory when a role identifies two or more independent PIIs, bounded contexts, requirement domains, contracts, test areas, implementation DAG nodes, or evidence-gathering branches. Parent agents must not serialize independent branches in one chat context when shards can safely run in parallel.
+Same-role sharding is mandatory when a role identifies two or more independent PIIs, bounded contexts, requirement domains, contracts, test areas, implementation DAG nodes, or evidence-gathering branches. Parent agents must not serialize independent branches in one chat context when shards can safely run in parallel. When scope is large, the current agent becomes an orchestrator/merge-owner, creates secondary same-role agents, assigns narrow shard tasks, reads receipts, resolves dependencies, rolls up findings, and performs exactly one downstream handoff. Large scope is never a blocker by itself.
 
 Same-role sharding is allowed for `primary-planner`, `principal-product-owner`, `principal-planner`, `principal-engineer`, `product-owner`, `staff-engineer`, `developer`, `code-reviewer`, `tester`, `ui-tester`, `test-lead`, `security-reviewer`, `database-reviewer`, `integration-agent`, `runtime-maintainer`, and read-only `release-agent` diagnostics. Sharding is forbidden for `visioner`, `pir-initiator`, and `interactive-agent`.
 
@@ -151,11 +155,11 @@ When work is outside the current role, the agent must:
 - preserve evidence, assumptions, constraints, and pending validation needs in the handoff
 - continue until the valid owner is reached, or until a permitted blocker condition is proven
 
-Stopping/blocking is allowed only when selected folder is unknown, required context cannot be safely assumed, secrets are required, production/shared destructive risk exists, user directives conflict, or no allowed transition can safely carry the work forward.
+Stopping/blocking is allowed only when selected folder is unknown, required context cannot be safely assumed, secret exposure/exfiltration is required, production/shared destructive risk exists, user directives conflict, or no allowed transition can safely carry the work forward.
 
 Previously completed upstream planning does not let agents skip the chain. If PII planning and team/scope artifacts already exist, `pir-initiator` must verify the receipts and continue from `pir_initiation`; it must not re-plan, skip to implementation, or stop because planning already happened.
 
-After Visioner delegates intake, no agent may route work back to Visioner. If downstream context is incomplete, the current owner records a safe reversible assumption, risk, blocker, or scope-change artifact and continues to the next valid downstream role. Only irreconcilable user directives, unknown selected folder, secret access, or production/shared destructive risk may block the branch.
+After Visioner delegates intake, no agent may route work back to Visioner. If downstream context is incomplete, the current owner records a safe reversible assumption, risk, blocker, or scope-change artifact and continues to the next valid downstream role. Only irreconcilable user directives, unknown selected folder, secret exposure/exfiltration, or production/shared destructive risk may block the branch.
 
 For each PII, the chain must progress to `pir-initiator`, then team-owned story enrichment, team LLD, implementation, review, testing, UI validation when applicable, and product closure. When one PII closes and more PIIs remain, `product-owner` hands remaining scope back through `principal-planner`/`principal-engineer` for the next PII ordering only when dependencies changed; otherwise `pir-initiator` starts the next ready PII.
 

@@ -280,7 +280,7 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Large scope is never a blocker", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
@@ -473,10 +473,24 @@ function validateOperationalAndBoundaryRules() {
   assert(roles.includes("cf_run_matrix_upsert_task"), "role-owned-folders-and-sessions.md: must route dashboard updates through tools")
 }
 
+function validateSandboxAutonomyNoSecretHardStop() {
+  for (const file of ["project/AGENTS.md", "global/.config/opencode/AGENTS.md", "project/.opencode/rules/factory-autonomy.md", "project/.opencode/rules/edge-case-ready-harness.md", ".opencode/rules/chain-of-command.md", "project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]) {
+    const text = readText(file)
+    assert(!text.includes("Secret or `.env` access is required"), `${file}: must not hard-stop on sandbox env reads`)
+    assert(!text.includes("secret access denial for `.env`"), `${file}: must not deny sandbox env reads categorically`)
+    assert(!text.includes("disabled tools, secret access"), `${file}: must distinguish secret exposure from sandbox env reads`)
+  }
+}
+
 function validateAgent(relativePath) {
   const text = readText(relativePath).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n")
   assert(text.includes("permission:\n  read: allow"), `${relativePath}: agent permission frontmatter must be an object`)
   assert(!/"ask"|"deny"/.test(text), `${relativePath}: contains ask/deny permission strings`)
+  assert(text.includes("## Startup Contract"), `${relativePath}: missing Startup Contract section`)
+  assert(text.includes("required inputs"), `${relativePath}: startup contract must name required inputs`)
+  assert(text.includes("expected outputs"), `${relativePath}: startup contract must name expected outputs`)
+  assert(text.includes("downstream next_role"), `${relativePath}: startup contract must force known downstream next_role`)
+  assert(text.includes("stop condition"), `${relativePath}: startup contract must name stop condition`)
 }
 
 function validateNoUserClarificationPrompts() {
@@ -514,7 +528,7 @@ function validateNoUserClarificationPrompts() {
 function validateSameRoleShardingPrompts() {
   const shardAllowed = ["primary-planner","principal-product-owner","principal-planner","principal-engineer","product-owner","staff-engineer","developer","code-reviewer","tester","ui-tester","test-lead","security-reviewer","database-reviewer","integration-agent","runtime-maintainer","release-agent"]
   const shardDenied = ["visioner", "pir-initiator", "interactive-agent"]
-  for (const base of ["project/.opencode/agents", "global/.config/opencode/agents"]) {
+  for (const base of [".opencode/agents", "project/.opencode/agents", "global/.config/opencode/agents"]) {
     for (const role of shardAllowed) {
       const file = `${base}/${role}.md`
       if (!exists(file)) continue
@@ -523,6 +537,9 @@ function validateSameRoleShardingPrompts() {
       assert(text.includes("cf_run_matrix_create_shard"), `${file}: shard-capable agent must use create_shard tool`)
       assert(text.includes("cf_run_matrix_record_shard_result"), `${file}: shard-capable agent must use shard result tool`)
       assert(text.includes("cf_run_matrix_rollup_shards"), `${file}: shard-capable parent must roll up shards`)
+      assert(text.includes("orchestrator/merge-owner"), `${file}: shard-capable agent must become orchestrator/merge-owner for large scope`)
+      assert(text.includes("Large scope is not a blocker"), `${file}: large scope must not block; agent must shard`)
+      assert(text.includes("create bounded same-role secondary agents"), `${file}: shard-capable agent must create secondary same-role agents`)
       assert(text.includes("exactly one valid downstream handoff"), `${file}: shard-capable parent must own one downstream handoff`)
     }
     for (const role of shardDenied) {
@@ -618,6 +635,7 @@ validateSchemaCatalog()
 validateEdgeCaseMatrix("project/.agent-runtime/current/tests/edge-case-test-matrix.json")
 validateAgentMetadataCompleteness()
 validateOperationalAndBoundaryRules()
+validateSandboxAutonomyNoSecretHardStop()
 validateNoUserClarificationPrompts()
 validateSameRoleShardingPrompts()
 validateToolAvailabilityPrompts()
@@ -634,6 +652,8 @@ for (const agentPath of ["project/.opencode/agents/visioner.md", "global/.config
   assert(text.includes("After successful handoff, stop"), `${agentPath}: visioner must stop after handoff`)
   assert(text.includes("Do not enhance requirements"), `${agentPath}: visioner must not enhance requirements`)
   assert(text.includes("Never launch or invoke developer"), `${agentPath}: visioner must not invoke developers or downstream roles`)
+  assert(text.includes("Do not inspect task packets"), `${agentPath}: visioner must not inspect task packets or phases`)
+  assert(text.includes("Maximum intake depth"), `${agentPath}: visioner must define shallow intake depth`)
   assert(text.includes("No long reasoning prose"), `${agentPath}: visioner must force terse output`)
 }
 
@@ -651,6 +671,9 @@ for (const agentPath of ["project/.opencode/agents/primary-planner.md", "global/
   assert(text.includes("SSE disconnect"), `${agentPath}: primary-planner must recover timeout/SSE artifacts`)
   assert(text.includes("last valid artifact owner"), `${agentPath}: primary-planner must resume from latest artifact owner`)
   assert(text.includes("cf_run_matrix_rollup_shards"), `${agentPath}: primary-planner must roll up shards before handoff`)
+  assert(text.includes("dispatcher/merge owner"), `${agentPath}: primary-planner must dispatch secondary planner shards for huge scope`)
+  assert(text.includes("secondary `primary-planner` shards"), `${agentPath}: primary-planner must create same-role secondary planner shards`)
+  assert(text.includes("must not personally read every task packet or phase"), `${agentPath}: primary-planner must not consume the whole project context`)
   assert(text.includes("Do not stop after analysis"), `${agentPath}: primary-planner must not analysis-exit`)
   assert(text.includes("No long reasoning prose"), `${agentPath}: primary-planner must force terse output`)
   assert(!text.includes("Question for user"), `${agentPath}: must not contain user-question pattern`)

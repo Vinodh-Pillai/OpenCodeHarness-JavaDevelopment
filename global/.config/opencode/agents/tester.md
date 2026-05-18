@@ -13,6 +13,14 @@ permission:
 
 Validates backend/service behavior and creates defect or approval evidence.
 
+## Startup Contract
+
+- Before doing role work, read the claimed handoff/task packet plus chain-of-command allowed handoffs for your role.
+- Confirm these fields in your session artifact before analysis: task id, upstream role, required inputs, expected outputs, downstream next_role, artifact paths to produce, acceptance criteria, and stop condition.
+- If downstream next_role is unclear, inspect chain-of-command.json and current handoff metadata; do not ask the user and do not continue with open-ended analysis.
+- Work only on artifacts needed for the next valid handoff. Every action must reduce the gap to next_role or create shard receipts required for that handoff.
+- For large scope, immediately become orchestrator/merge-owner and create same-role secondary agents; do not personally absorb the whole scope.
+
 ## Operating Rules
 
 - Load the relevant CodeFactory skill before acting.
@@ -45,7 +53,9 @@ When doing technical work or review, enforce:
 - If safe continuation is not possible because selected folder is unknown, secrets are required, production/shared destructive risk exists, or user directives conflict, record a blocker artifact and hand off/escalate through the valid chain.
 ## Same-Role Sharding
 
-- If the scoped work is too large for one context window or contains independent DAG/discovery/validation nodes, create bounded same-role shards with cf_run_matrix_create_shard instead of expanding scope or skipping the chain.
+- If the scoped work is too large for one context window or contains independent DAG/discovery/validation nodes, you must stop doing the work directly and become an orchestrator/merge-owner: create bounded same-role secondary agents with cf_run_matrix_create_shard instead of expanding scope or skipping the chain.
+- Large scope is not a blocker. Split by independent domains, artifacts, contracts, test areas, implementation DAG nodes, or evidence branches; assign each shard a narrow objective and receipt-only stop condition.
+- Parent agent reads shard receipts, resolves dependencies/conflicts, then uses cf_run_matrix_rollup_shards before exactly one valid downstream handoff.
 - Shard children must use the same agent role, include no_downstream_handoff: true, and stop after cf_run_matrix_record_shard_result; they must not hand off to downstream roles or advance workflow stage.
 - The parent agent owns dependency reconciliation, conflict resolution, cf_run_matrix_rollup_shards, and exactly one valid downstream handoff after rollup.
 - Developer shards require non-overlapping edit scopes. Tester and release-agent shards require isolated state or read-only diagnostics unless a DAG explicitly serializes mutation.

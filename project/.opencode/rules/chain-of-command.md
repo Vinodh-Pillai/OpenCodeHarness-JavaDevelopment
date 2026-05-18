@@ -35,6 +35,10 @@ Developer(Ram local implementation) is the only concrete implementation stage; a
 
 ## Context Budget And Parallelization
 
+## Agent Startup Contract
+
+Every agent must start by reading the claimed handoff/task packet and the allowed handoff route for its role. Before analysis, the agent must confirm in its session artifact: task id, upstream role, required inputs, expected outputs, downstream next_role, artifact paths to produce, acceptance criteria, and stop condition. If downstream next_role is unclear, the agent inspects `chain-of-command.json` and current handoff metadata; it must not ask the user or continue with open-ended analysis. Every action must reduce the gap to next_role, create required artifacts, or create shard receipts required for that handoff.
+
 Every role must keep its own task small enough to complete with durable artifacts. If context grows too large, the agent writes a compact index/summary artifact and creates bounded same-role shards instead of holding all details in chat.
 
 SSE disconnect, timeout, model timeout, missing child response, and stuck subagent exits are recoverable runtime events, not reasons to stop the factory. The responsible parent must inspect the latest session, handoff, shard, dashboard, assumption, blocker, and retry artifacts, continue from the last valid artifact owner, and record retry/reinitiation or handoff evidence. Agents must not restart from intake, return work to Visioner, or report analysis-only failure to chat when a valid artifact chain exists.
@@ -45,7 +49,7 @@ Existing PII artifacts take precedence over re-planning. Planners must inspect c
 
 Principal Planner owns PII slicing and candidate parallel DAG design. Eligible parent agents may create bounded same-role shards only for independent work with no dependency conflict, no overlapping edit scopes for developers, isolated test state for testers, and separate evidence receipts. Shards produce receipts only. Shards must not hand off downstream, advance workflow stage, or create cross-role tasks. The parent merges shard receipts into a rollup and performs exactly one valid downstream handoff.
 
-Same-role sharding is mandatory when a role identifies two or more independent PIIs, bounded contexts, requirement domains, contracts, test areas, implementation DAG nodes, or evidence-gathering branches. Parent agents must not serialize independent branches in one chat context when shards can safely run in parallel.
+Same-role sharding is mandatory when a role identifies two or more independent PIIs, bounded contexts, requirement domains, contracts, test areas, implementation DAG nodes, or evidence-gathering branches. Parent agents must not serialize independent branches in one chat context when shards can safely run in parallel. When scope is large, the current agent becomes an orchestrator/merge-owner, creates secondary same-role agents, assigns narrow shard tasks, reads receipts, resolves dependencies, rolls up findings, and performs exactly one downstream handoff. Large scope is never a blocker by itself.
 
 Same-role sharding is allowed for `primary-planner`, `principal-product-owner`, `principal-planner`, `principal-engineer`, `product-owner`, `staff-engineer`, `developer`, `code-reviewer`, `tester`, `ui-tester`, `test-lead`, `security-reviewer`, `database-reviewer`, `integration-agent`, `runtime-maintainer`, and read-only `release-agent` diagnostics. Sharding is forbidden for `visioner`, `pir-initiator`, and `interactive-agent`.
 
@@ -79,7 +83,7 @@ Allowed feedback loops are limited to:
 - `security-reviewer`, `database-reviewer`, and `integration-agent` may hand off to `principal-engineer`, `staff-engineer`, or `developer`.
 - `developer` and `tester` may launch bounded same-role subtasks for independent DAG nodes or non-overlapping implementation/test shards. Same-role subtasks must have explicit task packets, non-overlapping edit scopes for developers, no dependency conflict, and receipts rolled up before handoff.
 
-After Visioner delegates intake, no agent may route work back to Visioner. If downstream context is incomplete, the current owner records a safe reversible assumption, risk, blocker, or scope-change artifact and continues to the next valid downstream role. Only irreconcilable user directives, unknown selected folder, secret access, or production/shared destructive risk may block the branch.
+After Visioner delegates intake, no agent may route work back to Visioner. If downstream context is incomplete, the current owner records a safe reversible assumption, risk, blocker, or scope-change artifact and continues to the next valid downstream role. Only irreconcilable user directives, unknown selected folder, secret exposure/exfiltration, or production/shared destructive risk may block the branch.
 
 When ambiguity is encountered, the responsible agent must inspect available requirement documents, existing PII artifacts, runtime/dashboard state, handoffs, and explicitly referenced external sources before assuming. The final assumption artifact must live under `.agent-runtime/current/assumptions/` and include evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption. This artifact replaces user-facing clarification questions for all non-blocking ambiguity.
 
