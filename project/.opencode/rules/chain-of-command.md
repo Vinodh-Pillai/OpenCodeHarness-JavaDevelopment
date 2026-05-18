@@ -127,7 +127,7 @@ Workflow stage is the strict business-process gate; runtime status is only execu
 
 ## Handoff Contract
 
-Every handoff must use `cf_orchestrator_evaluate_transition` and `cf_run_matrix_record_handoff`. Required handoff fields are:
+Every handoff must use `cf_orchestrator_evaluate_transition` and `cf_run_matrix_record_handoff`. Cross-role handoff validation uses `action: record_handoff`, not `assign_child_task`; the sender must be `from_status: running`, the handoff transition must be `to_status: handoff`, and workflow stages must advance to the next allowed stage. Receiver readiness happens by `cf_run_matrix_claim_handoff`, not by setting handoff `to_status` to `ready` or `running`. Required handoff fields are:
 
 - `selected_folder`
 - `task_id`

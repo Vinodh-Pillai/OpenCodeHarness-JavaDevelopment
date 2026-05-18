@@ -654,6 +654,10 @@ for (const agentPath of ["project/.opencode/agents/visioner.md", "global/.config
   assert(text.includes("Never launch or invoke developer"), `${agentPath}: visioner must not invoke developers or downstream roles`)
   assert(text.includes("Do not inspect task packets"), `${agentPath}: visioner must not inspect task packets or phases`)
   assert(text.includes("Maximum intake depth"), `${agentPath}: visioner must define shallow intake depth`)
+  assert(text.includes("action: record_handoff"), `${agentPath}: visioner must use record_handoff action for delegation`)
+  assert(text.includes("from_status: running"), `${agentPath}: visioner handoff must start from running status`)
+  assert(text.includes("to_status: handoff"), `${agentPath}: visioner handoff must transition to handoff status`)
+  assert(text.includes("Do not use `assign_child_task`"), `${agentPath}: visioner must not use assign_child_task for handoff`)
   assert(text.includes("No long reasoning prose"), `${agentPath}: visioner must force terse output`)
 }
 
