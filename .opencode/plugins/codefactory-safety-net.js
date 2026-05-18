@@ -65,10 +65,21 @@ export const CodeFactorySafetyNet = async () => {
 
       if (input.tool === "Task") {
         const target = args.subagent_type || args.agent || "unknown"
+        const prompt = String(args.prompt || "")
+        const isShard = /same-role shard|shard_id|no_downstream_handoff/i.test(prompt)
+        if (isShard && target !== agentRole) {
+          throw new Error(`CodeFactorySafetyNet blocked shard delegation: shard children must use same role ${agentRole}, requested ${target}`)
+        }
         const allowed = allowedTaskTargets[agentRole] || []
         if (!allowed.includes(target)) {
           throw new Error(`CodeFactorySafetyNet blocked invalid Task delegation: ${agentRole} may launch only [${allowed.join(", ")}], requested ${target}`)
         }
+      }
+
+      if (input.tool === "cf_run_matrix_record_shard_result" || input.tool === "cf_run_matrix_create_shard" || input.tool === "cf_run_matrix_rollup_shards") {
+        const role = args.agent || agentRole
+        if (args.agent && args.agent !== agentRole) throw new Error(`CodeFactorySafetyNet blocked shard operation: ${agentRole} cannot act as ${args.agent}`)
+        if (["visioner", "pir-initiator", "interactive-agent"].includes(role)) throw new Error(`${role} may not create same-role shards`)
       }
 
       if (input.tool === "cf_orchestrator_evaluate_transition" || input.tool === "cf_run_matrix_record_handoff") {

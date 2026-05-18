@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Shard Rollup",
+  "type": "object",
+  "required": ["parent_task_id", "agent", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "next_role", "next_workflow_stage", "handoff_payload"],
+  "properties": {
+    "parent_task_id": { "type": "string" },
+    "agent": { "type": "string" },
+    "accepted_findings": { "type": "array", "items": { "type": "string" } },
+    "rejected_findings": { "type": "array", "items": { "type": "string" } },
+    "conflicts": { "type": "array", "items": { "type": "string" } },
+    "dependencies_discovered": { "type": "array", "items": { "type": "string" } },
+    "blocked_shards": { "type": "array", "items": { "type": "string" } },
+    "next_role": { "type": "string" },
+    "next_workflow_stage": { "type": "string" },
+    "handoff_payload": { "type": "object" }
+  }
+}

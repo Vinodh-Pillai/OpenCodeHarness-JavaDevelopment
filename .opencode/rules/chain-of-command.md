@@ -35,11 +35,15 @@ Developer(Ram local implementation) is the only concrete implementation stage; a
 
 ## Context Budget And Parallelization
 
-Every role must keep its own task small enough to complete with durable artifacts. If context grows too large, the agent writes a compact index/summary artifact and delegates bounded downstream work instead of holding all details in chat.
+Every role must keep its own task small enough to complete with durable artifacts. If context grows too large, the agent writes a compact index/summary artifact and creates bounded same-role shards instead of holding all details in chat.
 
 Existing PII artifacts take precedence over re-planning. Planners must inspect current PII status and continue from the next unclosed PII unless dependencies, scope, or acceptance criteria changed.
 
-Principal Planner owns PII slicing and candidate parallel DAG design. Developer and Tester may launch bounded same-role subtasks only for independent DAG nodes with no dependency conflict, no overlapping edit scopes for developers, isolated test state for testers, and separate evidence receipts. Parent agents roll up child receipts before handoff.
+Principal Planner owns PII slicing and candidate parallel DAG design. Eligible parent agents may create bounded same-role shards only for independent work with no dependency conflict, no overlapping edit scopes for developers, isolated test state for testers, and separate evidence receipts. Shards produce receipts only. Shards must not hand off downstream, advance workflow stage, or create cross-role tasks. The parent merges shard receipts into a rollup and performs exactly one valid downstream handoff.
+
+Same-role sharding is allowed for `primary-planner`, `principal-product-owner`, `principal-planner`, `principal-engineer`, `product-owner`, `staff-engineer`, `developer`, `code-reviewer`, `tester`, `ui-tester`, `test-lead`, `security-reviewer`, `database-reviewer`, `integration-agent`, `runtime-maintainer`, and read-only `release-agent` diagnostics. Sharding is forbidden for `visioner`, `pir-initiator`, and `interactive-agent`.
+
+Each shard must have `parent_task_id`, `shard_id`, same `agent` as parent, bounded read/edit/execute scope, dependency inputs, expected outputs, `merge_owner`, `no_downstream_handoff: true`, and `stop_condition: receipt_written`. Parent rollup must include accepted findings, rejected findings, conflicts, discovered dependencies, blocked shards, next role, next workflow stage, and handoff payload.
 
 Allowed feedback loops are limited to:
 
@@ -127,7 +131,7 @@ Every handoff must use `cf_orchestrator_evaluate_transition` and `cf_run_matrix_
 - `edge_cases`
 - `reinitiation_reason`
 
-No agent may exit without one of: valid handoff, blocker, escalation, reinitiation, or closure request. Reinitiated work must state why it was reinitiated, what changed, and which artifacts are superseded.
+No agent may exit without one of: valid handoff, blocker, escalation, reinitiation, closure request, or shard receipt when running as a shard. Reinitiated work must state why it was reinitiated, what changed, and which artifacts are superseded. A parent with created shards must write a shard rollup before it records its downstream handoff.
 
 ## No Dead-End Rule
 

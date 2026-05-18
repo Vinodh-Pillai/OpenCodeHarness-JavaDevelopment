@@ -12,9 +12,9 @@
 
 If a repository uses different physical folders, task packets must map logical role folders to concrete paths before work starts.
 
-## Visioner Long-Running Rule
+## Visioner One-Shot Rule
 
-The visioner starts the process and remains the only long-running coordinating task. Visioner keeps minimal context by reading dashboard/status artifacts, not full child histories.
+The visioner starts the process, delegates once to `primary-planner`, and stops. Downstream parent agents own same-role shards and merge for their workflow stage. Visioner must not coordinate child histories after intake.
 
 ## Subsession Rule
 
@@ -23,6 +23,8 @@ Every non-vision task must create a subsession artifact under:
 `.agent-runtime/current/sessions/<task_id>/<agent>.json`
 
 The artifact must include task id, parent task id, immediate parent agent, selected folder, role folder, status, read/edit scope, required action, evidence, and next handoff.
+
+Same-role shards must create artifacts under `.agent-runtime/current/shards/<parent_task_id>/<shard_id>/`. Shard artifacts include `task.json` and `receipt.json`; parent rollup lives at `.agent-runtime/current/shards/<parent_task_id>/rollup.json`. Shards are receipts-only and must not create downstream handoffs.
 
 ## No-Compaction Design
 

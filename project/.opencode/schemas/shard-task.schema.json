@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Shard Task",
+  "type": "object",
+  "required": ["parent_task_id", "shard_id", "agent", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "merge_owner", "no_downstream_handoff", "stop_condition"],
+  "properties": {
+    "parent_task_id": { "type": "string" },
+    "shard_id": { "type": "string" },
+    "agent": { "type": "string" },
+    "objective": { "type": "string" },
+    "read_scope": { "type": "array", "items": { "type": "string" } },
+    "edit_scope": { "type": "array", "items": { "type": "string" } },
+    "execute_scope": { "type": "array", "items": { "type": "string" } },
+    "dependency_inputs": { "type": "array", "items": { "type": "string" } },
+    "expected_outputs": { "type": "array", "items": { "type": "string" } },
+    "merge_owner": { "type": "string" },
+    "no_downstream_handoff": { "const": true },
+    "stop_condition": { "type": "string" }
+  }
+}

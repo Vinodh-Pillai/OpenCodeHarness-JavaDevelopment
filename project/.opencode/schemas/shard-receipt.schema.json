@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Shard Receipt",
+  "type": "object",
+  "required": ["parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "findings", "dependencies_discovered", "blockers", "recommended_parent_action", "no_downstream_handoff"],
+  "properties": {
+    "parent_task_id": { "type": "string" },
+    "shard_id": { "type": "string" },
+    "agent": { "type": "string" },
+    "status": { "enum": ["completed", "blocked", "failed"] },
+    "summary": { "type": "string" },
+    "evidence": { "type": "array", "items": { "type": "string" } },
+    "findings": { "type": "array", "items": { "type": "string" } },
+    "dependencies_discovered": { "type": "array", "items": { "type": "string" } },
+    "blockers": { "type": "array", "items": { "type": "string" } },
+    "recommended_parent_action": { "enum": ["continue", "split_more", "block", "handoff"] },
+    "no_downstream_handoff": { "const": true }
+  }
+}

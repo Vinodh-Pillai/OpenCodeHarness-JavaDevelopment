@@ -1,7 +1,7 @@
 import { tool } from "@opencode-ai/plugin"
+import { requireHarnessPath } from "./lib/cf_path"
 import { mkdir, rename } from "node:fs/promises"
 import path from "node:path"
-import { requireHarnessPath } from "./lib/cf_path"
 
 type MatrixTask = {
   task_id: string
@@ -20,6 +20,9 @@ type MatrixTask = {
   retry_count: number
   immediate_parent_agent?: string
   updated_at?: string
+  is_shard?: boolean
+  shard_id?: string
+  merge_owner?: string
 }
 
 type Status = MatrixTask["status"] | "rejected"
@@ -69,6 +72,14 @@ const routeGuidance: Record<string, string> = {
   "principal-planner": "Principal Planner must hand off to principal-engineer with next_workflow_stage=team_and_scope_design.",
   "principal-engineer": "Principal Engineer chooses the next valid technical owner: pir-initiator, principal-planner, staff-engineer, or specialist reviewer/release-agent when approved by stage and scope.",
 }
+
+const shardCapableRoles = new Set([
+  "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer",
+  "product-owner", "staff-engineer", "developer", "code-reviewer", "tester", "ui-tester",
+  "test-lead", "security-reviewer", "database-reviewer", "integration-agent", "runtime-maintainer", "release-agent",
+])
+
+const noShardRoles = new Set(["visioner", "pir-initiator", "interactive-agent"])
 
 const stageTransitions: Record<WorkflowStage, WorkflowStage[]> = {
   intake: ["delegated_to_primary_planner"],
@@ -129,19 +140,29 @@ function processedPathFor(projectRoot: string, taskId: string, handoff: Record<s
   return toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/processed/${taskId}/${Date.now()}-${from}-to-${to}.json`)
 }
 
+function isTaskShard(matrix: { tasks: MatrixTask[] }, taskId: string) {
+  return Boolean(findTask(matrix, taskId)?.is_shard)
+}
+
+function requireShardCapable(role: string) {
+  if (noShardRoles.has(role) || !shardCapableRoles.has(role)) throw new Error(`cf_orchestrator denied shard: ${role} may not create same-role shards`)
+}
+
+function requireNoShardHandoff(matrix: { tasks: MatrixTask[] }, taskId: string) {
+  if (isTaskShard(matrix, taskId)) throw new Error("cf_orchestrator denied handoff: shard tasks must write shard receipts only; parent task owns downstream handoff")
+}
+
 async function readJson(path: string, fallback: unknown) {
   try { return JSON.parse(await Bun.file(path).text()) } catch { return fallback }
 }
 
-function requireTransition(fromStatus: Status | undefined, toStatus: Status | undefined, actorRole: string, overrideArtifact?: string) {
-  const from = fromStatus || "running"
-  const to = toStatus || "handoff"
+function requireTransition(fromStatus: Status, toStatus: Status, actorRole: string, overrideArtifact?: string) {
   if (overrideArtifact && actorRole === "principal-engineer") return
-  if (!(stateTransitions[from] || []).includes(to)) {
-    const recovery = from === "planned" && to === "handoff"
+  if (!(stateTransitions[fromStatus] || []).includes(toStatus)) {
+    const recovery = fromStatus === "planned" && toStatus === "handoff"
       ? "; create/advance the task through planned -> ready -> claimed -> running before recording handoff"
       : ""
-    throw new Error(`cf_orchestrator denied transition ${from} -> ${to}${recovery}`)
+    throw new Error(`cf_orchestrator denied transition ${fromStatus} -> ${toStatus}${recovery}`)
   }
 }
 
@@ -154,8 +175,7 @@ function requireHandoff(fromRole: string, toRole: string, overrideArtifact?: str
   }
 }
 
-function requireStageTransition(fromStage: WorkflowStage | undefined, toStage: WorkflowStage | undefined, actorRole: string, overrideArtifact?: string) {
-  if (!fromStage || !toStage) return
+function requireStageTransition(fromStage: WorkflowStage, toStage: WorkflowStage, actorRole: string, overrideArtifact?: string) {
   if (overrideArtifact && actorRole === "principal-engineer") return
   if (!(stageTransitions[fromStage] || []).includes(toStage)) {
     throw new Error(`cf_orchestrator denied workflow stage ${fromStage} -> ${toStage}`)
@@ -227,7 +247,6 @@ export const upsert_task = tool({
     }),
   },
   async execute(args) {
-    const root = requireHarnessPath(args.selected_folder)
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     const task = { ...args.task, updated_at: new Date().toISOString() } as MatrixTask
@@ -271,6 +290,7 @@ export const record_handoff = tool({
     requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
+    requireNoShardHandoff(matrix, args.task_id)
     const actualFromStatus = requireRunningForHandoff(matrix, args.task_id, args.from_agent, args.from_status as Status | undefined)
     requireTransition(actualFromStatus, args.to_status, args.from_agent, args.override_artifact)
     requireStageTransition(args.workflow_stage as WorkflowStage, args.next_workflow_stage as WorkflowStage, args.from_agent, args.override_artifact)
@@ -280,6 +300,137 @@ export const record_handoff = tool({
     await ensureDir(dir)
     const path = `${dir}/${Date.now()}-${args.from_agent}-to-${args.to_agent}.json`
     const body = { ...args, from_status: actualFromStatus, lifecycle_status: "pending", created_at: new Date().toISOString() }
+    await Bun.write(path, JSON.stringify(body, null, 2))
+    return JSON.stringify({ path, body }, null, 2)
+  },
+})
+
+export const create_shard = tool({
+  description: "Create a same-role shard task. Shards produce receipts only; parent owns downstream handoff.",
+  args: {
+    selected_folder: tool.schema.string(),
+    parent_task_id: tool.schema.string(),
+    shard_id: tool.schema.string(),
+    agent: tool.schema.string(),
+    session_id: tool.schema.string(),
+    objective: tool.schema.string(),
+    read_scope: tool.schema.array(tool.schema.string()),
+    edit_scope: tool.schema.array(tool.schema.string()).default([]),
+    execute_scope: tool.schema.array(tool.schema.string()).default([]),
+    dependency_inputs: tool.schema.array(tool.schema.string()).default([]),
+    expected_outputs: tool.schema.array(tool.schema.string()),
+    merge_owner: tool.schema.string(),
+    acceptance_criteria: tool.schema.array(tool.schema.string()),
+    stop_condition: tool.schema.string().default("receipt_written"),
+  },
+  async execute(args) {
+    requireShardCapable(args.agent)
+    if (args.merge_owner !== args.agent) throw new Error("cf_orchestrator denied shard: merge_owner must match same-role parent agent")
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const { matrixPath, matrix } = await readMatrix(projectRoot)
+    const parent = findTask(matrix, args.parent_task_id)
+    if (parent && parent.agent !== args.agent) throw new Error(`cf_orchestrator denied shard: parent owner is ${parent.agent}, not ${args.agent}`)
+    if (args.agent === "developer") {
+      for (const existing of matrix.tasks.filter((task) => task.parent_task_id === args.parent_task_id && task.is_shard && task.agent === "developer")) {
+        const overlap = existing.edit_scope.some((scope) => args.edit_scope.includes(scope))
+        if (overlap) throw new Error("cf_orchestrator denied shard: developer shard edit_scope overlaps an existing shard")
+      }
+    }
+    const taskId = `${args.parent_task_id}::${args.shard_id}`
+    const shardTask: MatrixTask = {
+      task_id: taskId,
+      parent_task_id: args.parent_task_id,
+      session_id: args.session_id,
+      agent: args.agent,
+      status: "ready",
+      selected_folder: args.selected_folder,
+      role_folder: args.agent,
+      read_scope: args.read_scope,
+      edit_scope: args.edit_scope,
+      required_action: args.objective,
+      acceptance_criteria: args.acceptance_criteria,
+      evidence: [],
+      retry_count: 0,
+      immediate_parent_agent: args.agent,
+      is_shard: true,
+      shard_id: args.shard_id,
+      merge_owner: args.merge_owner,
+      updated_at: new Date().toISOString(),
+    }
+    matrix.tasks.push(shardTask)
+    await writeMatrix(matrixPath, matrix)
+    const dir = toRuntimePath(projectRoot, `.agent-runtime/current/shards/${args.parent_task_id}/${args.shard_id}`)
+    await ensureDir(dir)
+    const body = { ...args, task_id: taskId, no_downstream_handoff: true, status: "ready", created_at: new Date().toISOString() }
+    const path = `${dir}/task.json`
+    await Bun.write(path, JSON.stringify(body, null, 2))
+    return JSON.stringify({ path, task: shardTask }, null, 2)
+  },
+})
+
+export const record_shard_result = tool({
+  description: "Record a same-role shard receipt. This does not hand off or advance workflow stage.",
+  args: {
+    selected_folder: tool.schema.string(),
+    parent_task_id: tool.schema.string(),
+    shard_id: tool.schema.string(),
+    agent: tool.schema.string(),
+    status: tool.schema.enum(["completed", "blocked", "failed"]),
+    summary: tool.schema.string(),
+    evidence: tool.schema.array(tool.schema.string()).default([]),
+    findings: tool.schema.array(tool.schema.string()).default([]),
+    dependencies_discovered: tool.schema.array(tool.schema.string()).default([]),
+    blockers: tool.schema.array(tool.schema.string()).default([]),
+    recommended_parent_action: tool.schema.enum(["continue", "split_more", "block", "handoff"]),
+  },
+  async execute(args) {
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const { matrixPath, matrix } = await readMatrix(projectRoot)
+    const taskId = `${args.parent_task_id}::${args.shard_id}`
+    const task = findTask(matrix, taskId)
+    if (!task?.is_shard) throw new Error("cf_orchestrator denied shard result: shard task not found")
+    if (task.agent !== args.agent) throw new Error(`cf_orchestrator denied shard result: shard owner is ${task.agent}, not ${args.agent}`)
+    task.status = args.status === "completed" ? "done" : args.status === "blocked" ? "blocked" : "failed"
+    task.evidence = args.evidence
+    task.updated_at = new Date().toISOString()
+    await writeMatrix(matrixPath, matrix)
+    const dir = toRuntimePath(projectRoot, `.agent-runtime/current/shards/${args.parent_task_id}/${args.shard_id}`)
+    await ensureDir(dir)
+    const path = `${dir}/receipt.json`
+    const body = { ...args, task_id: taskId, no_downstream_handoff: true, created_at: new Date().toISOString() }
+    await Bun.write(path, JSON.stringify(body, null, 2))
+    return JSON.stringify({ path, body }, null, 2)
+  },
+})
+
+export const rollup_shards = tool({
+  description: "Roll up same-role shard receipts before parent performs the one valid downstream handoff.",
+  args: {
+    selected_folder: tool.schema.string(),
+    parent_task_id: tool.schema.string(),
+    agent: tool.schema.string(),
+    accepted_findings: tool.schema.array(tool.schema.string()).default([]),
+    rejected_findings: tool.schema.array(tool.schema.string()).default([]),
+    conflicts: tool.schema.array(tool.schema.string()).default([]),
+    dependencies_discovered: tool.schema.array(tool.schema.string()).default([]),
+    blocked_shards: tool.schema.array(tool.schema.string()).default([]),
+    next_role: tool.schema.string(),
+    next_workflow_stage: tool.schema.enum(workflowStageValues),
+    handoff_payload: tool.schema.object({}).passthrough(),
+  },
+  async execute(args) {
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const { matrix } = await readMatrix(projectRoot)
+    const parent = findTask(matrix, args.parent_task_id)
+    if (parent && parent.agent !== args.agent) throw new Error(`cf_orchestrator denied shard rollup: parent owner is ${parent.agent}, not ${args.agent}`)
+    requireHandoff(args.agent, args.next_role)
+    const shards = matrix.tasks.filter((task) => task.parent_task_id === args.parent_task_id && task.is_shard)
+    const unfinished = shards.filter((task) => !["done", "blocked", "failed"].includes(task.status))
+    if (unfinished.length) throw new Error(`cf_orchestrator denied shard rollup: unfinished shards ${unfinished.map((task) => task.shard_id).join(", ")}`)
+    const dir = toRuntimePath(projectRoot, `.agent-runtime/current/shards/${args.parent_task_id}`)
+    await ensureDir(dir)
+    const path = `${dir}/rollup.json`
+    const body = { ...args, shard_count: shards.length, shard_ids: shards.map((task) => task.shard_id), created_at: new Date().toISOString() }
     await Bun.write(path, JSON.stringify(body, null, 2))
     return JSON.stringify({ path, body }, null, 2)
   },

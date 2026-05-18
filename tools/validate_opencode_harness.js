@@ -185,6 +185,13 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
     "isHandoffPath",
     "legacy root handoff json",
     "processedPathFor",
+    "create_shard",
+    "record_shard_result",
+    "rollup_shards",
+    "no_downstream_handoff",
+    "shard tasks must write shard receipts only",
+    "parent task owns downstream handoff",
+    "developer shard edit_scope overlaps",
   ]) {
     assert(text.includes(required), `${relativePath}: missing orchestrator wiring ${required}`)
   }
@@ -214,6 +221,9 @@ function validateSafetyNet(relativePath) {
     "cf_run_matrix_record_handoff",
     "blocked invalid handoff route",
     "may hand off only to",
+    "blocked shard delegation",
+    "cf_run_matrix_record_shard_result",
+    "may not create same-role shards",
   ]) {
     assert(text.includes(required), `${relativePath}: missing handoff route safety-net check ${required}`)
   }
@@ -242,7 +252,7 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role subtasks", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
@@ -375,6 +385,9 @@ function validateSchemaCatalog() {
     "project/.opencode/schemas/lock-record.schema.json": ["lock_id", "run_id", "task_id", "agent_role", "session_id", "selected_folder", "canonical_scope", "lease_expires_at", "heartbeat_at", "recovery_owner", "status"],
     "project/.opencode/schemas/edge-case-test-matrix.schema.json": ["matrix_id", "updated_at", "cases"],
     "project/.opencode/schemas/chain-of-command.schema.json": ["roles", "allowed_handoffs", "state_transitions", "forbidden_actions", "completion_requirements"],
+    "project/.opencode/schemas/shard-task.schema.json": ["parent_task_id", "shard_id", "agent", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "merge_owner", "no_downstream_handoff", "stop_condition"],
+    "project/.opencode/schemas/shard-receipt.schema.json": ["parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "findings", "dependencies_discovered", "blockers", "recommended_parent_action", "no_downstream_handoff"],
+    "project/.opencode/schemas/shard-rollup.schema.json": ["parent_task_id", "agent", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "next_role", "next_workflow_stage", "handoff_payload"],
   }
   for (const [schemaPath, required] of Object.entries(schemas)) {
     const schema = validateJsonFile(schemaPath, ["$schema", "title", "type", "required", "properties"])
@@ -425,6 +438,9 @@ function validateOperationalAndBoundaryRules() {
   for (const required of ["sync_pending", "sync_failed", "Task claims and edit locks must be atomic in PostgreSQL", "Failures must be classified before retry or handoff", "Stuck Subagent Restart Contract", "stuck_subagent", "missing_handoff", "immediate parent agent owns the restart decision"]) {
     assert(roles.includes(required), `role-owned-folders-and-sessions.md: missing dashboard/lock/failure contract ${required}`)
   }
+  assert(roles.includes("Visioner One-Shot Rule"), "role-owned-folders-and-sessions.md: must use one-shot Visioner rule")
+  assert(!roles.includes("Visioner Long-Running Rule"), "role-owned-folders-and-sessions.md: must not describe Visioner as long-running")
+  assert(roles.includes("Shards are receipts-only and must not create downstream handoffs"), "role-owned-folders-and-sessions.md: must define shard receipts-only contract")
   assert(roles.includes("must not manually edit `.agent-runtime/current/dashboard/task-matrix.json`"), "role-owned-folders-and-sessions.md: must forbid manual dashboard edits")
   assert(roles.includes("cf_run_matrix_upsert_task"), "role-owned-folders-and-sessions.md: must route dashboard updates through tools")
 }
@@ -467,6 +483,29 @@ function validateNoUserClarificationPrompts() {
   }
 }
 
+function validateSameRoleShardingPrompts() {
+  const shardAllowed = ["primary-planner","principal-product-owner","principal-planner","principal-engineer","product-owner","staff-engineer","developer","code-reviewer","tester","ui-tester","test-lead","security-reviewer","database-reviewer","integration-agent","runtime-maintainer","release-agent"]
+  const shardDenied = ["visioner", "pir-initiator", "interactive-agent"]
+  for (const base of ["project/.opencode/agents", "global/.config/opencode/agents"]) {
+    for (const role of shardAllowed) {
+      const file = `${base}/${role}.md`
+      if (!exists(file)) continue
+      const text = readText(file)
+      assert(text.includes("## Same-Role Sharding"), `${file}: missing same-role sharding section`)
+      assert(text.includes("cf_run_matrix_create_shard"), `${file}: shard-capable agent must use create_shard tool`)
+      assert(text.includes("cf_run_matrix_record_shard_result"), `${file}: shard-capable agent must use shard result tool`)
+      assert(text.includes("cf_run_matrix_rollup_shards"), `${file}: shard-capable parent must roll up shards`)
+      assert(text.includes("exactly one valid downstream handoff"), `${file}: shard-capable parent must own one downstream handoff`)
+    }
+    for (const role of shardDenied) {
+      const file = `${base}/${role}.md`
+      if (!exists(file)) continue
+      const text = readText(file)
+      assert(text.includes("Do not create same-role shards"), `${file}: role must explicitly forbid sharding`)
+    }
+  }
+}
+
 for (const config of ["project/opencode.jsonc", "global/.config/opencode/opencode.jsonc"]) {
   validateConfig(config)
 }
@@ -503,6 +542,9 @@ for (const required of [
   "project/.opencode/rules/chain-of-command.md",
   "project/.opencode/config/chain-of-command.json",
   "global/.config/opencode/config/chain-of-command.json",
+  "project/.opencode/schemas/shard-task.schema.json",
+  "project/.opencode/schemas/shard-receipt.schema.json",
+  "project/.opencode/schemas/shard-rollup.schema.json",
   "project/.agent-runtime/current/tests/edge-case-test-matrix.json",
   "codefactory-platform/backend/app.py",
   "codefactory-platform/backend/schema.sql",
@@ -534,6 +576,7 @@ validateEdgeCaseMatrix("project/.agent-runtime/current/tests/edge-case-test-matr
 validateAgentMetadataCompleteness()
 validateOperationalAndBoundaryRules()
 validateNoUserClarificationPrompts()
+validateSameRoleShardingPrompts()
 
 for (const agent of ["visioner", "developer", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer"]) {
   validateAgent(`project/.opencode/agents/${agent}.md`)
@@ -586,7 +629,7 @@ for (const agentPath of ["project/.opencode/agents/architect.md", "global/.confi
 }
 
 const runtimeRule = readText("project/.opencode/rules/role-owned-folders-and-sessions.md")
-assert(runtimeRule.includes("Visioner Long-Running Rule"), "runtime rule missing visioner long-running section")
+assert(runtimeRule.includes("Visioner One-Shot Rule"), "runtime rule missing visioner one-shot section")
 assert(runtimeRule.includes("Dashboard Contract"), "runtime rule missing dashboard contract section")
 assert(runtimeRule.includes("immediate parent agent"), "runtime rule missing immediate parent retry ownership")
 
