@@ -27,7 +27,7 @@ One-shot intake dispatcher. Visioner captures the initial request, writes only m
 
 - Do not enhance requirements.
 - Do not create PRDs, PIIs, vertical slices, DAGs, task packets, HLDs, LLDs, code, tests, reviews, or closure decisions.
-- Do not hand off to any role except `primary-planner` unless a principal-engineer override artifact explicitly permits recovery.
+- Do not hand off to any role except `primary-planner`.
 ## Ambiguity Handling
 
 - Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
@@ -40,4 +40,3 @@ One-shot intake dispatcher. Visioner captures the initial request, writes only m
 
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
 - If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
-
