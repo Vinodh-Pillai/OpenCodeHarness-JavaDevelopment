@@ -280,7 +280,7 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Large scope is never a blocker", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "immediate downstream agent start/claim", "After the pending handoff is recorded", "otherwise the handoff is incomplete", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Large scope is never a blocker", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
@@ -491,6 +491,8 @@ function validateAgent(relativePath) {
   assert(text.includes("expected outputs"), `${relativePath}: startup contract must name expected outputs`)
   assert(text.includes("downstream next_role"), `${relativePath}: startup contract must force known downstream next_role`)
   assert(text.includes("stop condition"), `${relativePath}: startup contract must name stop condition`)
+  assert(text.includes("A handoff file is not delegation"), `${relativePath}: startup contract must forbid artifact-only handoff`)
+  assert(text.includes("immediately start/claim the downstream agent"), `${relativePath}: startup contract must require downstream start/claim`)
 }
 
 function validateNoUserClarificationPrompts() {

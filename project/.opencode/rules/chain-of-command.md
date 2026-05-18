@@ -45,6 +45,8 @@ SSE disconnect, timeout, model timeout, missing child response, and stuck subage
 
 Analysis-only exits are forbidden. Every non-shard agent must exit with exactly one of: recorded handoff, blocker, escalation, retry/reinitiation receipt, review request, closure request, or product closure. If work belongs to another role, the current role records the valid downstream handoff instead of explaining why it cannot proceed.
 
+A handoff artifact alone is not delegation. Handoff completion requires all of: `cf_orchestrator_evaluate_transition` approval, successful `cf_run_matrix_record_handoff` receipt path under `.agent-runtime/current/handoffs/pending/<task_id>/`, and immediate downstream agent start/claim using the recorded handoff path. If the current agent cannot start/claim the receiver because the runtime tool is unavailable, it must record a blocker/retry artifact naming the missing start action; it must not report success with only a markdown/json handoff file.
+
 Existing PII artifacts take precedence over re-planning. Planners must inspect current PII status and continue from the next unclosed PII unless dependencies, scope, or acceptance criteria changed.
 
 Principal Planner owns PII slicing and candidate parallel DAG design. Eligible parent agents may create bounded same-role shards only for independent work with no dependency conflict, no overlapping edit scopes for developers, isolated test state for testers, and separate evidence receipts. Shards produce receipts only. Shards must not hand off downstream, advance workflow stage, or create cross-role tasks. The parent merges shard receipts into a rollup and performs exactly one valid downstream handoff.
@@ -127,7 +129,7 @@ Workflow stage is the strict business-process gate; runtime status is only execu
 
 ## Handoff Contract
 
-Every handoff must use `cf_orchestrator_evaluate_transition` and `cf_run_matrix_record_handoff`. Cross-role handoff validation uses `action: record_handoff`, not `assign_child_task`; the sender must be `from_status: running`, the handoff transition must be `to_status: handoff`, and workflow stages must advance to the next allowed stage. Receiver readiness happens by `cf_run_matrix_claim_handoff`, not by setting handoff `to_status` to `ready` or `running`. Required handoff fields are:
+Every handoff must use `cf_orchestrator_evaluate_transition` and `cf_run_matrix_record_handoff`. Cross-role handoff validation uses `action: record_handoff`, not `assign_child_task`; the sender must be `from_status: running`, the handoff transition must be `to_status: handoff`, and workflow stages must advance to the next allowed stage. Receiver readiness happens by `cf_run_matrix_claim_handoff`, not by setting handoff `to_status` to `ready` or `running`. After the pending handoff is recorded, the sender must immediately launch the downstream agent with the handoff path, or the receiver must claim it with `cf_run_matrix_claim_handoff`; otherwise the handoff is incomplete. Required handoff fields are:
 
 - `selected_folder`
 - `task_id`

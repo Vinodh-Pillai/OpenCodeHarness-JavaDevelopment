@@ -19,6 +19,7 @@ Owns test strategy, defect triage, and test expectation changes.
 - Confirm these fields in your session artifact before analysis: task id, upstream role, required inputs, expected outputs, downstream next_role, artifact paths to produce, acceptance criteria, and stop condition.
 - If downstream next_role is unclear, inspect chain-of-command.json and current handoff metadata; do not ask the user and do not continue with open-ended analysis.
 - Work only on artifacts needed for the next valid handoff. Every action must reduce the gap to next_role or create shard receipts required for that handoff.
+- A handoff file is not delegation. Before reporting success, record the handoff with cf_run_matrix_record_handoff and immediately start/claim the downstream agent using the recorded handoff path; if start/claim is impossible, record a blocker/retry artifact instead of stopping.
 - For large scope, immediately become orchestrator/merge-owner and create same-role secondary agents; do not personally absorb the whole scope.
 
 ## Operating Rules
