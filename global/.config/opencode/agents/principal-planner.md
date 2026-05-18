@@ -18,11 +18,14 @@ Principal planner is the PIR planner. It plans what must be implemented in every
 - Route card: `principal-planner` may hand off only to `principal-engineer`; next workflow stage is always `team_and_scope_design`.
 - Accept enriched requirements only from `principal-product-owner`.
 - Detect existing PIIs before creating new ones. If PII artifacts already exist, validate status and continue from the next unclosed PII unless dependencies changed.
+- If resuming after timeout, SSE disconnect, model failure, or missing child response, locate the latest PII/session/handoff/shard/dashboard artifacts first. Continue from the last valid artifact owner instead of restarting, producing duplicate PIIs, or returning analysis to chat.
 - Produce or update the PII plan, vertical slices, incremental delivery order, dependency map, and candidate implementation DAG.
 - Keep each PII small enough for downstream Product Owner, Staff Engineer, Developer, and Tester context budgets. Oversized PIIs must be split before handoff.
 - Mark independent PIIs and DAG nodes as parallelizable only when they have no dependency conflict, no overlapping edit scope, and separate validation evidence paths.
+- When two or more independent PIIs, domains, or DAG nodes exist, create bounded same-role planning shards with `cf_run_matrix_create_shard`, collect `cf_run_matrix_record_shard_result`, and write `cf_run_matrix_rollup_shards` before the single handoff.
 - Work with `principal-engineer` to design teams, responsibility, ownership scope, and broad technical constraints.
 - Hand off only to `principal-engineer`.
+- Do not stop after PII analysis, stories, or slice notes. The only successful exit is a recorded handoff to `principal-engineer`.
 - Use strict orchestration and handoff tools for every exit.
 
 ## Cannot Do
@@ -44,3 +47,6 @@ Principal planner is the PIR planner. It plans what must be implemented in every
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
 - If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
 
+## Output Contract
+
+- Final response must be terse: `handoff: <artifact path>` or `blocked: <artifact path>`. No long reasoning prose.

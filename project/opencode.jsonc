@@ -57,31 +57,38 @@
   "agent": {
     "build": {
       "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
-      "reasoningEffort": "medium"
+      "reasoningEffort": "medium",
+      "textVerbosity": "low"
     },
     "plan": {
       "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
-      "reasoningEffort": "medium"
+      "reasoningEffort": "medium",
+      "textVerbosity": "low"
     },
     "general": {
       "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
-      "reasoningEffort": "medium"
+      "reasoningEffort": "medium",
+      "textVerbosity": "low"
     },
     "explore": {
       "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
-      "reasoningEffort": "medium"
+      "reasoningEffort": "medium",
+      "textVerbosity": "low"
     },
     "compaction": {
       "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
-      "reasoningEffort": "medium"
+      "reasoningEffort": "medium",
+      "textVerbosity": "low"
     },
     "summary": {
       "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
-      "reasoningEffort": "medium"
+      "reasoningEffort": "medium",
+      "textVerbosity": "low"
     },
     "title": {
       "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
-      "reasoningEffort": "medium"
+      "reasoningEffort": "medium",
+      "textVerbosity": "low"
     }
   },
   "permission": {

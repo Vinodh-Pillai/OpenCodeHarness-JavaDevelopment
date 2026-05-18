@@ -58,6 +58,7 @@ function validateConfig(relativePath) {
   for (const [agentName, agentConfig] of Object.entries(config.agent || {})) {
     if (agentConfig?.model === "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP") {
       assert(agentConfig.reasoningEffort === "medium", `${relativePath}: ${agentName} must use medium reasoning effort for Qwen3.6 balance`)
+      assert(agentConfig.textVerbosity === "low", `${relativePath}: ${agentName} must use low text verbosity for terse output`)
     }
   }
   if (config.provider?.["qwen-text"]) {
@@ -279,7 +280,7 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Context Budget And Parallelization", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
@@ -632,6 +633,8 @@ for (const agentPath of ["project/.opencode/agents/visioner.md", "global/.config
   assert(text.includes("one valid handoff to `primary-planner`"), `${agentPath}: visioner must perform one-shot handoff`)
   assert(text.includes("After successful handoff, stop"), `${agentPath}: visioner must stop after handoff`)
   assert(text.includes("Do not enhance requirements"), `${agentPath}: visioner must not enhance requirements`)
+  assert(text.includes("Never launch or invoke developer"), `${agentPath}: visioner must not invoke developers or downstream roles`)
+  assert(text.includes("No long reasoning prose"), `${agentPath}: visioner must force terse output`)
 }
 
 for (const agentPath of ["project/.opencode/agents/primary-planner.md", "global/.config/opencode/agents/primary-planner.md"]) {
@@ -645,6 +648,11 @@ for (const agentPath of ["project/.opencode/agents/primary-planner.md", "global/
   assert(text.includes("continue to `principal-product-owner`"), `${agentPath}: primary-planner must continue forward instead of returning to Visioner`)
   assert(text.includes("Do not ask a clarifying question"), `${agentPath}: primary-planner must not ask user clarifying questions`)
   assert(text.includes("durable assumption/routing artifact"), `${agentPath}: primary-planner must write assumption/routing artifact`)
+  assert(text.includes("SSE disconnect"), `${agentPath}: primary-planner must recover timeout/SSE artifacts`)
+  assert(text.includes("last valid artifact owner"), `${agentPath}: primary-planner must resume from latest artifact owner`)
+  assert(text.includes("cf_run_matrix_rollup_shards"), `${agentPath}: primary-planner must roll up shards before handoff`)
+  assert(text.includes("Do not stop after analysis"), `${agentPath}: primary-planner must not analysis-exit`)
+  assert(text.includes("No long reasoning prose"), `${agentPath}: primary-planner must force terse output`)
   assert(!text.includes("Question for user"), `${agentPath}: must not contain user-question pattern`)
   assert(!text.includes("Please clarify"), `${agentPath}: must not contain clarification prompt pattern`)
 }
@@ -655,6 +663,9 @@ for (const agentPath of ["project/.opencode/agents/principal-product-owner.md", 
   assert(text.includes("Do not hand back to Visioner"), `${agentPath}: principal-product-owner must not route clarification back to Visioner`)
   assert(text.includes("do not ask the user for normal ambiguity"), `${agentPath}: principal-product-owner must not ask user for normal ambiguity`)
   assert(text.includes(".agent-runtime/current/assumptions/"), `${agentPath}: principal-product-owner must record assumptions`) 
+  assert(text.includes("SSE disconnect"), `${agentPath}: principal-product-owner must recover timeout/SSE artifacts`)
+  assert(text.includes("cf_run_matrix_rollup_shards"), `${agentPath}: principal-product-owner must roll up shards before handoff`)
+  assert(text.includes("Do not stop after producing analysis"), `${agentPath}: principal-product-owner must not analysis-exit`)
   assert(!text.includes("blocking user clarification"), `${agentPath}: must not contain blocking user clarification route`)
 }
 
@@ -664,6 +675,18 @@ for (const agentPath of ["project/.opencode/agents/principal-planner.md", "globa
   assert(text.includes("Detect existing PIIs before creating new ones"), `${agentPath}: principal-planner must detect existing PIIs`)
   assert(text.includes("Oversized PIIs must be split"), `${agentPath}: principal-planner must split oversized PIIs`)
   assert(text.includes("parallelizable"), `${agentPath}: principal-planner must mark parallel DAG candidates`)
+  assert(text.includes("SSE disconnect"), `${agentPath}: principal-planner must recover timeout/SSE artifacts`)
+  assert(text.includes("last valid artifact owner"), `${agentPath}: principal-planner must resume from latest artifact owner`)
+  assert(text.includes("cf_run_matrix_rollup_shards"), `${agentPath}: principal-planner must roll up shards before handoff`)
+  assert(text.includes("only successful exit is a recorded handoff to `principal-engineer`"), `${agentPath}: principal-planner must hand off to principal-engineer`)
+}
+
+for (const agentPath of ["project/.opencode/agents/principal-engineer.md", "global/.config/opencode/agents/principal-engineer.md"]) {
+  const text = readText(agentPath)
+  assert(text.includes("SSE disconnect"), `${agentPath}: principal-engineer must recover timeout/SSE artifacts`)
+  assert(text.includes("cf_run_matrix_rollup_shards"), `${agentPath}: principal-engineer must roll up shards before handoff`)
+  assert(text.includes("Do not stop after technical analysis"), `${agentPath}: principal-engineer must not analysis-exit`)
+  assert(text.includes("recorded handoff to `pir-initiator`"), `${agentPath}: principal-engineer must hand off toward PIR initiation`)
 }
 
 for (const agentPath of ["project/.opencode/agents/architect.md", "global/.config/opencode/agents/architect.md"]) {

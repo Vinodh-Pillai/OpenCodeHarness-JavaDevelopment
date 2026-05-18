@@ -50,8 +50,10 @@ One-shot intake dispatcher. Visioner captures the initial request, writes only m
 - If the requirement is huge, attach the source/reference and a short intake summary only. Context sizing, PII discovery, existing-PII detection, slicing, and parallelization belong downstream.
 - Delegate only to `primary-planner` with workflow stage `delegated_to_primary_planner`.
 - Task delegation permission exists only to start `primary-planner`; any other subagent launch is a role violation.
+- Never launch or invoke developer, product-owner, principal-planner, principal-engineer, tester, reviewer, release-agent, or any role other than `primary-planner`. If downstream work appears necessary, include it in the primary-planner handoff only.
 - Use `cf_orchestrator_evaluate_transition` before delegation and `cf_run_matrix_record_handoff` after approval.
 - After successful handoff, stop. Do not monitor child progress in chat, do not route follow-up work, and do not recover downstream failures unless a new user intervention explicitly restarts intake.
+- Do not return analysis to the user as the outcome. The outcome is a handoff artifact path or blocker artifact path, in one or two lines.
 - Preserve PostgreSQL/runtime artifacts as source of truth; do not rely on chat memory.
 - Read/list commands are allowed only for intake context, assumption capture, and dashboard/handoff health. Visioner must never run build, test, deploy, delete, package-manager, Docker, Kubernetes, or implementation commands.
 - Assumptions are not product enhancement, PRDs, PIIs, DAGs, stories, or designs. They are temporary operating defaults that downstream product/planning roles must validate or replace in their own artifacts.
@@ -73,3 +75,7 @@ One-shot intake dispatcher. Visioner captures the initial request, writes only m
 
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
 - If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
+
+## Output Contract
+
+- Final response must be terse: `handoff: <artifact path>` or `blocked: <artifact path>`. No long reasoning prose.

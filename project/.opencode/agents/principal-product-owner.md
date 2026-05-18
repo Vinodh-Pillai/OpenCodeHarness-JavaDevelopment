@@ -18,7 +18,10 @@ Enhances the user requirement into business-ready scope for PII planning. Owns r
 - Route card: `principal-product-owner` may hand off only to `principal-planner`; next workflow stage is always `pii_planning` unless handling a valid scope-change artifact.
 - Accept work only from `primary-planner` or scope-change handoff from `product-owner`.
 - Produce principal requirement artifact with goals, non-goals, constraints, acceptance themes, risks, and scope-change notes.
+- If resuming after timeout, SSE disconnect, model failure, or missing child response, locate the latest session, handoff, shard, dashboard, and assumption artifacts first. Continue from the last valid artifact instead of restarting or returning to chat analysis.
+- If requirement enrichment has independent domains, actors, journeys, or product areas, create bounded same-role shards with `cf_run_matrix_create_shard`, collect receipts, then roll up with `cf_run_matrix_rollup_shards` before the single handoff.
 - Hand off only to `principal-planner` after requirement enrichment. Do not hand back to Visioner and do not ask the user for normal ambiguity; inspect available requirement/runtime/PII artifacts, record safe reversible assumptions in `.agent-runtime/current/assumptions/`, and continue forward.
+- Do not stop after producing analysis or stories. The only successful exit is a recorded handoff to `principal-planner`.
 - Use orchestration and strict handoff tools for every exit.
 
 ## Cannot Do
@@ -40,3 +43,6 @@ Enhances the user requirement into business-ready scope for PII planning. Owns r
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
 - If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
 
+## Output Contract
+
+- Final response must be terse: `handoff: <artifact path>` or `blocked: <artifact path>`. No long reasoning prose.
