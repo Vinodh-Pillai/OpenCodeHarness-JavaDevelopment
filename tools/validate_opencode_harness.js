@@ -45,6 +45,10 @@ function validateConfig(relativePath) {
   assert(localLlmModel?.name === "saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: local-llm model missing`)
   assert(localLlmModel.tool_call === true, `${relativePath}: local-llm model must advertise tool calls`)
   assert(localLlmModel.reasoning === true, `${relativePath}: local-llm model must advertise reasoning support`)
+  const qwenTextModel = config.provider?.["local-llm"]?.models?.["sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP"]
+  assert(qwenTextModel?.name === "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP", `${relativePath}: Qwen3.6 text model missing from local-llm provider`)
+  assert(qwenTextModel.tool_call === true, `${relativePath}: Qwen3.6 text model must advertise tool calls`)
+  assert(qwenTextModel.reasoning === true, `${relativePath}: Qwen3.6 text model must advertise reasoning support`)
   assert(config.provider?.["local-implementation"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local implementation model endpoint mismatch`)
   assert(config.provider?.["local-implementation"]?.options?.timeout === 900000, `${relativePath}: local implementation timeout missing`)
   assert(config.provider?.["local-implementation"]?.options?.chunkTimeout === 120000, `${relativePath}: local implementation chunkTimeout missing`)
@@ -54,6 +58,8 @@ function validateConfig(relativePath) {
   assert(localModel.name === "saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: local implementation model display name missing`)
   assert(localModel.tool_call === true, `${relativePath}: local implementation model must advertise tool calls`)
   assert(localModel.reasoning === true, `${relativePath}: local implementation model must advertise reasoning support`)
+  const qwenImplementationTextModel = config.provider?.["local-implementation"]?.models?.["sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP"]
+  assert(qwenImplementationTextModel?.name === "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP", `${relativePath}: Qwen3.6 text model missing from local-implementation provider`)
   // assert(config.modelRouting?.intelligence === "openai/gpt-5.5", `${relativePath}: intelligence routing must use GPT-5.5`)
   // assert(config.modelRouting?.implementation === "local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10", `${relativePath}: implementation routing must use local model`)
   // assert(config.modelRouting?.verification === "openai/gpt-5.5", `${relativePath}: verification routing must use GPT-5.5`)

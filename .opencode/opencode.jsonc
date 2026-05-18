@@ -32,6 +32,11 @@
           "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10",
           "tool_call": true,
           "reasoning": true
+        },
+        "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {
+          "name": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+          "tool_call": true,
+          "reasoning": true
         }
       }
     },
@@ -46,6 +51,11 @@
       "models": {
         "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
           "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10",
+          "tool_call": true,
+          "reasoning": true
+        },
+        "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {
+          "name": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
           "tool_call": true,
           "reasoning": true
         }
