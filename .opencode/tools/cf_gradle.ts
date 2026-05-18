@@ -7,7 +7,7 @@ function moduleArg(module_path: string) {
 }
 
 async function runGradle(module_path: string, args: string[]) {
-  return await runProcess([gradleWrapperCommand(), ...moduleArg(module_path), ...args], "Gradle command failed")
+  return await runProcess([await gradleWrapperCommand(), ...moduleArg(module_path), ...args], "Gradle command failed")
 }
 
 function assertNonPlanningRole(agentRole: string) {

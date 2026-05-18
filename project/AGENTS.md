@@ -14,7 +14,7 @@
 - All technical agents must design for modular, lean, extensible, robust, scalable systems.
 - Autonomous implementation requires a complete task packet with objective, selected folder, read scope, edit scope, execute scope, acceptance criteria, validation, artifacts, review owner, risk level, consensus needs, and stop condition.
 - GPT-5.5 performs all intelligent work: requirement analysis, planning, architecture, task slicing, risk decisions, review, and final verification.
-- Implementation task packets are delegated to `local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10` at `http://192.168.4.103:8000/v1/`, then handed back to GPT-5.5 for post-implementation verification before acceptance.
+- Implementation task packets are delegated to `local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP` at `http://192.168.4.103:8000/v1/`, then handed back to GPT-5.5 for post-implementation verification before acceptance.
 
 ## Rule Precedence
 

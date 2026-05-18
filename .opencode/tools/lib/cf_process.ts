@@ -18,10 +18,26 @@ export async function runProcess(args: string[], options: { timeoutMs?: number; 
   return { code, stdout: stdout.slice(-trim), stderr: stderr.slice(-trim) }
 }
 
+export function platformCommand(command: string) {
+  if (process.platform === "win32" && !command.endsWith(".exe") && !command.endsWith(".cmd") && !command.endsWith(".bat")) {
+    if (["docker", "kubectl", "npx", "npm", "pnpm", "yarn", "gradle"].includes(command)) return `${command}.cmd`
+  }
+  return command
+}
+
+export async function gradleWrapperCommand() {
+  if (process.platform === "win32") return Bun.file("gradlew.bat").exists() ? ".\\gradlew.bat" : platformCommand("gradle")
+  return Bun.file("gradlew").exists() ? "./gradlew" : "gradle"
+}
+
 export async function runRequired(args: string[], label = "Command", options: { timeoutMs?: number; trimOutput?: number } = {}) {
   const result = await runProcess(args, options)
   if (result.code !== 0) throw new Error(`${label} failed (${result.code})\n${result.stdout}\n${result.stderr}`)
   return `${result.stdout}\n${result.stderr}`.trim()
+}
+
+export async function runShellCommand(command: string, options: { timeoutMs?: number; trimOutput?: number } = {}): Promise<ProcessResult> {
+  return runProcess(splitCommand(command), options)
 }
 
 export function splitCommand(command: string) {

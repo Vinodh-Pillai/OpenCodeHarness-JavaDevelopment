@@ -28,28 +28,8 @@
         "chunkTimeout": 120000
       },
       "models": {
-        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
-          "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10",
-          "tool_call": true,
-          "reasoning": true
-        }
-      }
-    },
-    "qwen-text": {
-      "name": "Local Qwen Text Model",
-      "npm": "@ai-sdk/openai-compatible",
-      "options": {
-        "baseURL": "http://192.168.4.103:8000/v1",
-        "timeout": 900000,
-        "chunkTimeout": 120000
-      },
-      "models": {
         "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {
-          "name": "Qwen3.6 27B Text NVFP4 MTP",
-          "limit": {
-            "context": 128000,
-            "output": 32768
-          },
+          "name": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
           "tool_call": true,
           "reasoning": true
         }
@@ -64,46 +44,51 @@
         "chunkTimeout": 120000
       },
       "models": {
-        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
-          "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10",
+        "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {
+          "name": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
           "tool_call": true,
           "reasoning": true
         }
       }
     }
   },
-  "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10",
-  "small_model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10",
+  "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+  "small_model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
   "agent": {
     "build": {
-      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "reasoningEffort": "medium"
     },
     "plan": {
-      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "reasoningEffort": "medium"
     },
     "general": {
-      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "reasoningEffort": "medium"
     },
     "explore": {
-      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "reasoningEffort": "medium"
     },
     "compaction": {
-      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "reasoningEffort": "medium"
     },
     "summary": {
-      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "reasoningEffort": "medium"
     },
     "title": {
-      "model": "local-llm/saricles/Qwen3-Coder-Next-NVFP4-GB10"
+      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "reasoningEffort": "medium"
     }
   },
   "permission": {
-    "doom_loop": "deny",
-    "question": "deny",
     "read": {
       "*": "allow",
-      "*.env": "deny",
-      "*.env.*": "deny",
+      "*.env": "allow",
+      "*.env.*": "allow",
       "*.env.example": "allow"
     },
     "edit": {
@@ -150,22 +135,9 @@
       "kubectl get*": "allow",
       "kubectl describe*": "allow",
       "kubectl logs*": "allow",
-      "kubectl diff*": "allow",
       "kubectl apply*": "allow",
-      "kubectl delete -n codefactory-dev *": "allow",
-      "kubectl delete --namespace codefactory-dev *": "allow",
-      "kubectl delete -n wcpe-dev *": "allow",
-      "kubectl delete --namespace wcpe-dev *": "allow",
-      "kubectl delete*": "deny",
-      "Remove-Item -LiteralPath .agent-runtime/current/tmp/**": "allow",
-      "Remove-Item -LiteralPath .agent-runtime/current/archive/**": "allow",
-      "rm -rf .agent-runtime/current/tmp/**": "allow",
-      "rm -rf .agent-runtime/current/archive/**": "allow",
-      "rm -rf*": "deny",
-      "Remove-Item -Recurse -Force C:\\*": "deny",
-      "Remove-Item -Recurse -Force ~\\*": "deny",
-      "git reset --hard*": "deny",
-      "git push --force*": "deny"
+      "kubectl delete*": "allow",
+      "rm -rf*": "allow"
     },
     "external_directory": "allow",
     "task": "allow"

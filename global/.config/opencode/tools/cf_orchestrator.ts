@@ -128,7 +128,7 @@ function decision(allowed: boolean, reasons: string[], extra: Record<string, unk
     orchestration_event_required: true,
     strict_chain: true,
     planning_and_validation_model: "gpt-5.5",
-    implementation_model: "local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10",
+    implementation_model: "local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
     ...extra,
   }, null, 2)
 }
@@ -168,7 +168,7 @@ export const evaluate_transition = tool({
     if (args.from_role === "visioner" && toRole !== "primary-planner") reasons.push("visioner may only delegate to primary-planner")
     if (args.from_role === "primary-planner" && toRole !== "principal-product-owner") reasons.push("primary-planner must delegate requirements to principal-product-owner")
     if (args.from_role === "pir-initiator" && ["pii_planning", "team_and_scope_design"].includes(String(args.to_workflow_stage))) reasons.push("pir-initiator must not plan or design")
-    if (args.actor_role === "developer" && args.implementation_model && args.implementation_model !== "local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10") reasons.push("developer implementation must use Ram local implementation model")
+    if (args.actor_role === "developer" && args.implementation_model && args.implementation_model !== "local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP") reasons.push("developer implementation must use Ram local implementation model")
 
     if (args.action === "retry") {
       if (args.actor_role !== args.immediate_parent_role) reasons.push("retry decision must be made by immediate parent role")

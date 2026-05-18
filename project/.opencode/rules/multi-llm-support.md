@@ -11,7 +11,7 @@ Enable the harness to work with multiple LLM providers through endpoint abstract
 - **Runtime Switching**: No hard-coded model selection; choose via spec or runtime flag
 - **Lazy Loading**: defer OpenAI SDK until needed (~240ms savings)
 - **Intelligence Owner**: GPT-5.5 owns requirement analysis, product decisions, planning, architecture, task slicing, risk review, and acceptance decisions.
-- **Implementation Delegation**: Implementation task packets are assigned to the local OpenAI-compatible model `local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10` at `http://192.168.4.103:8000/v1/`.
+- **Implementation Delegation**: Implementation task packets are assigned to the local OpenAI-compatible model `local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP` at `http://192.168.4.103:8000/v1/`.
 - **Verification Return**: Every local-model implementation must return artifacts, changed files, commands, and risks to GPT-5.5 for independent post-implementation verification before acceptance.
 
 ## Implementation Rules
@@ -25,7 +25,7 @@ Enable the harness to work with multiple LLM providers through endpoint abstract
 ## Active Routing
 
 - `intelligence`: `openai/gpt-5.5`
-- `implementation`: `local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10`
+- `implementation`: `local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP`
 - `verification`: `openai/gpt-5.5`
 - `implementation_endpoint`: `http://192.168.4.103:8000/v1/`
 
@@ -48,14 +48,14 @@ Task packets that delegate implementation must include `implementation_model`, `
         "baseURL": "http://192.168.4.103:8000/v1/"
       },
       "models": {
-        "saricles/Qwen3-Coder-Next-NVFP4-GB10": {}
+        "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {}
       }
     }
   },
   "model": "openai/gpt-5.5",
   // "modelRouting": {
   //   "intelligence": "openai/gpt-5.5",
-  //   "implementation": "local-implementation/saricles/Qwen3-Coder-Next-NVFP4-GB10",
+  //   "implementation": "local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
   //   "verification": "openai/gpt-5.5"
   // }
 }
