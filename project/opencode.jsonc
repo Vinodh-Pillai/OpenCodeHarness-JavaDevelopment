@@ -35,7 +35,7 @@
         }
       }
     },
-    "local-qwen-text": {
+    "qwen-text": {
       "name": "Local Qwen Text Model",
       "npm": "@ai-sdk/openai-compatible",
       "options": {
@@ -45,7 +45,11 @@
       },
       "models": {
         "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {
-          "name": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+          "name": "Qwen3.6 27B Text NVFP4 MTP",
+          "limit": {
+            "context": 128000,
+            "output": 32768
+          },
           "tool_call": true,
           "reasoning": true
         }
