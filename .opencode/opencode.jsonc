@@ -32,7 +32,18 @@
           "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10",
           "tool_call": true,
           "reasoning": true
-        },
+        }
+      }
+    },
+    "local-qwen-text": {
+      "name": "Local Qwen Text Model",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://192.168.4.103:8000/v1",
+        "timeout": 900000,
+        "chunkTimeout": 120000
+      },
+      "models": {
         "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {
           "name": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
           "tool_call": true,
@@ -51,11 +62,6 @@
       "models": {
         "saricles/Qwen3-Coder-Next-NVFP4-GB10": {
           "name": "saricles/Qwen3-Coder-Next-NVFP4-GB10",
-          "tool_call": true,
-          "reasoning": true
-        },
-        "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {
-          "name": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
           "tool_call": true,
           "reasoning": true
         }
