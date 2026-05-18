@@ -38,3 +38,8 @@ When doing technical work or review, enforce:
 - scalable and observable implementation
 - spec-first design with independent review gates
 - observability and artifact evidence sufficient for dashboard reconstruction
+## Tool Availability
+
+- Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
+- If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
+

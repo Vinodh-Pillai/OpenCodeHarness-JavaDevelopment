@@ -31,4 +31,8 @@ Starts and tracks Product Increment Runs only after Principal Planner and Princi
 ## Same-Role Sharding
 
 - Do not create same-role shards. This role must keep its responsibility bounded and hand off through the strict chain.
+## Tool Availability
+
+- Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
+- If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
 

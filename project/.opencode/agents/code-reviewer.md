@@ -42,4 +42,8 @@ Reviews code quality and maintainability.
 - Shard children must use the same agent role, include no_downstream_handoff: true, and stop after cf_run_matrix_record_shard_result; they must not hand off to downstream roles or advance workflow stage.
 - The parent agent owns dependency reconciliation, conflict resolution, cf_run_matrix_rollup_shards, and exactly one valid downstream handoff after rollup.
 - Developer shards require non-overlapping edit scopes. Tester and release-agent shards require isolated state or read-only diagnostics unless a DAG explicitly serializes mutation.
+## Tool Availability
+
+- Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
+- If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
 

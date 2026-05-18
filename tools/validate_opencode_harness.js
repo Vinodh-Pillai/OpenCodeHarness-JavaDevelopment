@@ -351,7 +351,7 @@ function validateNoShellMkdirInTools() {
 function validatePlatformAgnosticTools() {
   for (const rulePath of ["project/.opencode/rules/platform-agnostic-tools.md", "global/.config/opencode/rules/platform-agnostic-tools.md"]) {
     const text = readText(rulePath)
-    for (const required of ["direct argument-vector execution", "Bun.spawn([executable, ...args])", "node:fs/promises", "Dashboard updates must use `cf_run_matrix_*`", "bash -lc"]) {
+    for (const required of ["direct argument-vector execution", "Bun.spawn([executable, ...args])", "node:fs/promises", "Dashboard updates must use `cf_run_matrix_*`", "bash -lc", "There is no standalone `list` tool", "use `glob` for file discovery", "invalid-tool failures must be recorded once"]) {
       assert(text.includes(required), `${rulePath}: missing platform-agnostic tooling rule ${required}`)
     }
   }
@@ -506,6 +506,21 @@ function validateSameRoleShardingPrompts() {
   }
 }
 
+function validateToolAvailabilityPrompts() {
+  for (const base of ["project/.opencode/agents", "global/.config/opencode/agents"]) {
+    const dir = path.join(root, base)
+    if (!fs.existsSync(dir)) continue
+    for (const fileName of fs.readdirSync(dir).filter((name) => name.endsWith(".md"))) {
+      const file = `${base}/${fileName}`
+      const text = readText(file)
+      assert(text.includes("## Tool Availability"), `${file}: missing tool availability section`)
+      assert(text.includes("Do not call an unavailable `list` tool"), `${file}: must forbid unavailable list tool`)
+      assert(text.includes("use `glob` for file discovery"), `${file}: must specify glob replacement for list`) 
+      assert(text.includes("Do not repeat the same unavailable tool call"), `${file}: must stop invalid-tool loops`)
+    }
+  }
+}
+
 for (const config of ["project/opencode.jsonc", "global/.config/opencode/opencode.jsonc"]) {
   validateConfig(config)
 }
@@ -577,6 +592,7 @@ validateAgentMetadataCompleteness()
 validateOperationalAndBoundaryRules()
 validateNoUserClarificationPrompts()
 validateSameRoleShardingPrompts()
+validateToolAvailabilityPrompts()
 
 for (const agent of ["visioner", "developer", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer"]) {
   validateAgent(`project/.opencode/agents/${agent}.md`)
