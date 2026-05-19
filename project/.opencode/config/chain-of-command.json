@@ -173,7 +173,7 @@
   ],
   "model_responsibilities": {
     "planning_and_validation": "gpt-5.5",
-    "implementation": "local-implementation/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP"
+    "implementation": "local-implementation/Qwen/Qwen3.6-27B-FP8"
   },
   "enforcement": {
     "orchestration_receipt_required_for": [

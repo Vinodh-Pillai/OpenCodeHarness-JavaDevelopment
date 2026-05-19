@@ -26,7 +26,7 @@ Implements bounded story packets only after Product Owner and Staff Engineer pro
 ## Operating Rules
 
 - Accept implementation only from `staff-engineer` at workflow stage `implementation`.
-- Use implementation model `local-implementation/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP` for concrete code changes.
+- Use implementation model `local-implementation/Qwen/Qwen3.6-27B-FP8` for concrete code changes.
 - Inspect relevant code/tests before editing and stay within assigned scope.
 - Return to `staff-engineer` for implementation alignment review before code review.
 - Fix issues from staff-engineer, code-reviewer, tester, and ui-tester loops immediately within scope.
