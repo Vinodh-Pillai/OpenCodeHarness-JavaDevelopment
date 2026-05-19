@@ -28,8 +28,8 @@
         "chunkTimeout": 120000
       },
       "models": {
-        "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {
-          "name": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+        "sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP": {
+          "name": "sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
           "tool_call": true,
           "reasoning": true
         }
@@ -44,49 +44,49 @@
         "chunkTimeout": 120000
       },
       "models": {
-        "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP": {
-          "name": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+        "sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP": {
+          "name": "sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
           "tool_call": true,
           "reasoning": true
         }
       }
     }
   },
-  "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
-  "small_model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+  "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
+  "small_model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
   "agent": {
     "build": {
-      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "plan": {
-      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "general": {
-      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "explore": {
-      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "compaction": {
-      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "summary": {
-      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "title": {
-      "model": "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     }

@@ -45,18 +45,18 @@ function validateConfig(relativePath) {
   assert(config.permission?.read?.["*.env.*"] === "allow", `${relativePath}: sandbox autonomy requires env reads to remain allowed; harness policy enforces safe use`)
   assert(config.permission?.bash?.["kubectl delete*"] === "allow", `${relativePath}: sandbox autonomy requires kubectl delete leverage; release role gates enforce scope`)
   assert(config.permission?.bash?.["rm -rf*"] === "allow", `${relativePath}: sandbox autonomy requires cleanup leverage; harness path policy gates scope`)
-  assert(config.model === "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP", `${relativePath}: default model must route to reachable local LLM`)
-  assert(config.small_model === "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP", `${relativePath}: small_model must route to reachable local LLM`)
+  assert(config.model === "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP", `${relativePath}: default model must route to reachable local LLM`)
+  assert(config.small_model === "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP", `${relativePath}: small_model must route to reachable local LLM`)
   assert(config.provider?.["local-llm"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local-llm endpoint mismatch`)
   assert(config.provider?.["local-llm"]?.options?.timeout === 900000, `${relativePath}: local-llm timeout missing`)
   assert(config.provider?.["local-llm"]?.options?.chunkTimeout === 120000, `${relativePath}: local-llm chunkTimeout missing`)
-  const localLlmModel = config.provider?.["local-llm"]?.models?.["sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP"]
-  assert(localLlmModel?.name === "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP", `${relativePath}: local-llm model missing`)
+  const localLlmModel = config.provider?.["local-llm"]?.models?.["sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP"]
+  assert(localLlmModel?.name === "sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP", `${relativePath}: local-llm model missing`)
   assert(localLlmModel.tool_call === true, `${relativePath}: local-llm model must advertise tool calls`)
   assert(localLlmModel.reasoning === true, `${relativePath}: local-llm model must advertise reasoning support`)
-  assert(config.provider?.["local-llm"]?.models?.["sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP"], `${relativePath}: Qwen3.6 text model must be registered under local-llm`)
+  assert(config.provider?.["local-llm"]?.models?.["sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP"], `${relativePath}: Qwen3.6 text model must be registered under local-llm`)
   for (const [agentName, agentConfig] of Object.entries(config.agent || {})) {
-    if (agentConfig?.model === "local-llm/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP") {
+    if (agentConfig?.model === "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP") {
       assert(agentConfig.reasoningEffort === "medium", `${relativePath}: ${agentName} must use medium reasoning effort for Qwen3.6 balance`)
       assert(agentConfig.textVerbosity === "low", `${relativePath}: ${agentName} must use low text verbosity for terse output`)
     }
@@ -65,8 +65,8 @@ function validateConfig(relativePath) {
     assert(config.provider["qwen-text"].options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: qwen-text endpoint mismatch`)
     assert(config.provider["qwen-text"].options?.timeout === 900000, `${relativePath}: qwen-text timeout missing`)
     assert(config.provider["qwen-text"].options?.chunkTimeout === 120000, `${relativePath}: qwen-text chunkTimeout missing`)
-    const qwenTextModel = config.provider["qwen-text"].models?.["sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP"]
-    assert(qwenTextModel?.name === "Qwen3.6 27B Text NVFP4 MTP", `${relativePath}: Qwen3.6 text model missing from qwen-text provider`)
+    const qwenTextModel = config.provider["qwen-text"].models?.["sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP"]
+    assert(qwenTextModel?.name === "Huihui Qwen3.6 27B Abliterated NVFP4 MTP", `${relativePath}: Qwen3.6 text model missing from qwen-text provider`)
     assert(qwenTextModel.tool_call === true, `${relativePath}: Qwen3.6 text model must advertise tool calls`)
     assert(qwenTextModel.reasoning === true, `${relativePath}: Qwen3.6 text model must advertise reasoning support`)
     assert(qwenTextModel.limit?.context === 128000, `${relativePath}: Qwen3.6 text model context limit missing`)
@@ -76,14 +76,14 @@ function validateConfig(relativePath) {
   assert(config.provider?.["local-implementation"]?.options?.timeout === 900000, `${relativePath}: local implementation timeout missing`)
   assert(config.provider?.["local-implementation"]?.options?.chunkTimeout === 120000, `${relativePath}: local implementation chunkTimeout missing`)
   assert(config.provider?.["local-implementation"]?.name === "Local Implementation Model", `${relativePath}: local implementation provider display name missing`)
-  const localModel = config.provider?.["local-implementation"]?.models?.["sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP"]
+  const localModel = config.provider?.["local-implementation"]?.models?.["sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP"]
   assert(localModel, `${relativePath}: local implementation model missing`)
-  assert(localModel.name === "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP", `${relativePath}: local implementation model display name missing`)
+  assert(localModel.name === "sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP", `${relativePath}: local implementation model display name missing`)
   assert(localModel.tool_call === true, `${relativePath}: local implementation model must advertise tool calls`)
   assert(localModel.reasoning === true, `${relativePath}: local implementation model must advertise reasoning support`)
-  assert(config.provider?.["local-implementation"]?.models?.["sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP"], `${relativePath}: Qwen3.6 text model must be registered under local-implementation provider`)
+  assert(config.provider?.["local-implementation"]?.models?.["sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP"], `${relativePath}: Qwen3.6 text model must be registered under local-implementation provider`)
   // assert(config.modelRouting?.intelligence === "openai/gpt-5.5", `${relativePath}: intelligence routing must use GPT-5.5`)
-  // assert(config.modelRouting?.implementation === "local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP", `${relativePath}: implementation routing must use local model`)
+  // assert(config.modelRouting?.implementation === "local-implementation/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP", `${relativePath}: implementation routing must use local model`)
   // assert(config.modelRouting?.verification === "openai/gpt-5.5", `${relativePath}: verification routing must use GPT-5.5`)
   assert(config.mcp?.playwright?.enabled === true, `${relativePath}: playwright MCP must be enabled`)
   assert(!config.mcp?.maven, `${relativePath}: maven MCP must not be configured`)
@@ -734,7 +734,7 @@ assert(runtimeRule.includes("immediate parent agent"), "runtime rule missing imm
 for (const rulePath of ["project/.opencode/rules/multi-llm-support.md", "global/.config/opencode/rules/multi-llm-support.md"]) {
   const rule = readText(rulePath)
   assert(rule.includes("GPT-5.5 owns"), `${rulePath}: missing GPT-5.5 intelligence ownership rule`)
-  assert(rule.includes("sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP"), `${rulePath}: missing local implementation model rule`)
+  assert(rule.includes("sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP"), `${rulePath}: missing local implementation model rule`)
   assert(rule.includes("post-implementation verification"), `${rulePath}: missing GPT-5.5 verification return rule`)
 }
 

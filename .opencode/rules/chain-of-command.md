@@ -7,8 +7,8 @@ The harness must enforce strict delegation with an executable role graph, workfl
 ## Model Responsibility
 
 - GPT-5.5 owns planning, requirement analysis, team design validation, architecture/staff review, testing review, product closure, and final verification.
-- Ram/local implementation model `local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP` owns concrete implementation only through developer agents.
-- Developer implementation packets must include `implementation_model: local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP` and return to GPT-5.5-owned review before acceptance.
+- Ram/local implementation model `local-implementation/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP` owns concrete implementation only through developer agents.
+- Developer implementation packets must include `implementation_model: local-implementation/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP` and return to GPT-5.5-owned review before acceptance.
 
 ## Role Hierarchy
 

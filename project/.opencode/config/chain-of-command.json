@@ -144,6 +144,6 @@
   ],
   "model_responsibilities": {
     "planning_and_validation": "gpt-5.5",
-    "implementation": "local-implementation/sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP"
+    "implementation": "local-implementation/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP"
   }
 }
