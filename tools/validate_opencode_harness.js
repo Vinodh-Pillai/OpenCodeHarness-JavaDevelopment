@@ -219,6 +219,11 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
     "legacy root handoff json",
     "processedPathFor",
     "record_handoff_and_start",
+    "const claimId = args.claim_id || `auto-${Date.now()}`",
+    "processedPathFor(projectRoot, args.task_id, handoffBody)",
+    "received_by: args.to_agent",
+    "resulting_task_status: \"running\"",
+    "handoff_path: processedPath",
     "create_shard",
     "create_shard_and_start",
     "record_shard_result",
@@ -289,8 +294,16 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_run_matrix_record_handoff_and_start", "cf_run_matrix_create_shard_and_start", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "After the pending handoff is recorded", "only the immediate parent may start the allowed direct child role", "otherwise the handoff is incomplete", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Large scope is never a blocker", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_run_matrix_record_handoff_and_start", "cf_run_matrix_create_shard_and_start", "actual OpenCode `task` spawn", "subagent_type` equal to the handoff `to_agent`", "processed `handoff_path`", "Agents must not rely on a passive receiver polling pending handoffs", "subagents are not assumed to be running", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "After the pending handoff is recorded", "only the immediate parent may start the allowed direct child role", "otherwise the handoff is incomplete", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Large scope is never a blocker", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
+  }
+
+  for (const agentPath of ["project/.opencode/agents/primary-planner.md", "project/.opencode/agents/principal-product-owner.md", "project/.opencode/agents/principal-planner.md", "project/.opencode/agents/principal-engineer.md", "project/.opencode/agents/product-owner.md", "project/.opencode/agents/staff-engineer.md", "project/.opencode/agents/developer.md", "project/.opencode/agents/tester.md"]) {
+    const agent = readText(agentPath)
+    assert(agent.includes("immediately spawn the receiver with the OpenCode task tool"), `${agentPath}: missing required subagent spawn instruction`)
+    assert(agent.includes("subagent_type equal to to_agent"), `${agentPath}: missing subagent_type route enforcement`)
+    assert(agent.includes("processed handoff_path"), `${agentPath}: missing processed handoff path prompt requirement`)
+    assert(agent.includes("do not claim handoff success"), `${agentPath}: missing failed-spawn blocker requirement`)
   }
 
   const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "forbidden_actions", "completion_requirements", "model_responsibilities"])

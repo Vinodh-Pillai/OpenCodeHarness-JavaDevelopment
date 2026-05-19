@@ -342,6 +342,7 @@ export const record_handoff_and_start = tool({
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     requireNoShardHandoff(matrix, args.task_id)
+    const claimId = args.claim_id || `auto-${Date.now()}`
     const existing = matrix.tasks.find((task) => task.task_id === args.task_id && task.status === "handoff")
     let handoffPath = ""
     let handoffBody: Record<string, unknown>
@@ -398,7 +399,14 @@ export const record_handoff_and_start = tool({
     receiverTask.session_id = args.receiver_session_id || receiverTask.session_id || newSessionId(args.to_agent)
     receiverTask.updated_at = new Date().toISOString()
     await writeMatrix(matrixPath, matrix)
-    return JSON.stringify({ handoff_path: handoffPath, handoff: handoffBody, receiver_task: receiverTask, started: true, claim_id: args.claim_id || `auto-${Date.now()}` }, null, 2)
+
+    const processedDir = toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/processed/${args.task_id}`)
+    await ensureDir(processedDir)
+    const processedPath = processedPathFor(projectRoot, args.task_id, handoffBody)
+    const processedBody = { ...handoffBody, lifecycle_status: "processed", received_by: args.to_agent, received_at: new Date().toISOString(), claim_id: claimId, resulting_task_status: "running", started: true }
+    await Bun.write(handoffPath, JSON.stringify(processedBody, null, 2))
+    await rename(handoffPath, processedPath)
+    return JSON.stringify({ handoff_path: processedPath, handoff: processedBody, receiver_task: receiverTask, started: true, claim_id: claimId }, null, 2)
   },
 })
 
