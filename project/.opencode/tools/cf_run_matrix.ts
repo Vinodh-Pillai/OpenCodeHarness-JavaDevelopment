@@ -184,10 +184,23 @@ function requireStageTransition(fromStage: WorkflowStage, toStage: WorkflowStage
 }
 
 function requireNonEmpty(value: unknown, label: string) {
+  const labelHints: Record<string, string> = {
+    team_id: "string, e.g. \"wcpe\"",
+    scope: "string describing work scope",
+    expectations: "string describing success criteria",
+    artifact_paths: "JSON array of project-relative paths, e.g. [\"docs/api.md\"]",
+    acceptance_criteria: "JSON array of Given/When/Then criteria, e.g. [\"user can submit rate\"]",
+    contracts: "JSON array of contract spec paths. Use [] if none. Example: [\"openapi:api/v1/rates.yaml\"]",
+    happy_paths: "JSON array of happy-path descriptions. Use [] if none.",
+    edge_cases: "JSON array of edge-case descriptions. Use [] if none.",
+    reinitiation_reason: "string - required only for reinitiated tasks. Use \"\" for new work.",
+  }
   if (Array.isArray(value) && value.length > 0) return
   if (typeof value === "string" && value.trim()) return
   if (label === "reinitiation_reason" && value === "") return
-  throw new Error(`cf_orchestrator denied handoff: missing ${label}`)
+  const hint = labelHints[label] ? `. Expected format: ${labelHints[label]}.` : ""
+  const got = Array.isArray(value) ? `empty array` : typeof value === "string" ? `empty string` : value === undefined || value === null ? `undefined` : `got type ${typeof value}`
+  throw new Error(`cf_orchestrator denied handoff: ${label} is required but ${got}${hint} Required fields: team_id, scope, expectations, artifact_paths, acceptance_criteria. Optional (default []): contracts, happy_paths, edge_cases.`)
 }
 
 function requireOrchestrationReceipt(value: unknown, action: string) {
@@ -231,30 +244,30 @@ function requireRunningForHandoff(matrix: { tasks: MatrixTask[] }, taskId: strin
 }
 
 export const upsert_task = tool({
-  description: "Upsert a dashboard-readable task row under the selected folder.",
+  description: "Upsert a dashboard-readable task row under the selected folder. Requires orchestration_receipt from cf_orchestrator_evaluate_transition. Required nested fields: task_id, session_id, agent, status, selected_folder, role_folder, read_scope, edit_scope, required_action, acceptance_criteria.",
   args: {
-    selected_folder: tool.schema.string(),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path."),
     task: tool.schema.object({
-      task_id: tool.schema.string(),
-      parent_task_id: tool.schema.string().optional(),
-      session_id: tool.schema.string(),
-      agent: tool.schema.string(),
-      persona: tool.schema.string().optional(),
-      status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]),
-      selected_folder: tool.schema.string(),
-      role_folder: tool.schema.string(),
-      read_scope: tool.schema.array(tool.schema.string()),
-      edit_scope: tool.schema.array(tool.schema.string()),
-      required_action: tool.schema.string(),
-      acceptance_criteria: tool.schema.array(tool.schema.string()),
-      evidence: tool.schema.array(tool.schema.string()).default([]),
-      retry_count: tool.schema.number().default(0),
-      immediate_parent_agent: tool.schema.string().optional(),
-      previous_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).optional(),
-      actor_role: tool.schema.string().optional(),
-      override_artifact: tool.schema.string().optional(),
-      orchestration_receipt: tool.schema.string().optional(),
-    }),
+      task_id: tool.schema.string().describe("Unique task identifier. Required."),
+      parent_task_id: tool.schema.string().optional().describe("Parent task id for subtask relationships."),
+      session_id: tool.schema.string().describe("Session identifier. Required."),
+      agent: tool.schema.string().describe("Role owning this task, e.g. \"developer\". Required."),
+      persona: tool.schema.string().optional().describe("Optional sub-agent persona within the role."),
+      status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).describe("Task status. Required."),
+      selected_folder: tool.schema.string().describe("Selected folder path. Required."),
+      role_folder: tool.schema.string().describe("Role folder name matching agent. Required."),
+      read_scope: tool.schema.array(tool.schema.string()).describe("JSON array of read-allowed path prefixes. Required."),
+      edit_scope: tool.schema.array(tool.schema.string()).describe("JSON array of edit-allowed path prefixes. Required."),
+      required_action: tool.schema.string().describe("What the agent must do. Required."),
+      acceptance_criteria: tool.schema.array(tool.schema.string()).describe("JSON array of acceptance criteria. Required."),
+      evidence: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of evidence artifact paths."),
+      retry_count: tool.schema.number().default(0).describe("Number of retries attempted."),
+      immediate_parent_agent: tool.schema.string().optional().describe("Immediate parent role for retry decisions."),
+      previous_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).optional().describe("Previous status for transition validation."),
+      actor_role: tool.schema.string().optional().describe("Role performing the update, for permission checks."),
+      override_artifact: tool.schema.string().optional().describe("Consensus override artifact path."),
+      orchestration_receipt: tool.schema.string().optional().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
+    }).describe("Task object with all required fields."),
   },
   async execute(args) {
     requireOrchestrationReceipt(args.task.orchestration_receipt, "task upsert")
@@ -272,31 +285,31 @@ export const upsert_task = tool({
 })
 
 export const record_handoff = tool({
-  description: "Record a structured handoff between agents under the selected folder.",
+  description: "Record a structured handoff between agents under the selected folder. Required fields: team_id, scope, expectations, artifact_paths, acceptance_criteria. Optional with [] default: contracts, happy_paths, edge_cases. Format arrays as JSON: [\"item1\", \"item2\"]. Always include orchestration_receipt from evaluate_transition.",
   args: {
-    selected_folder: tool.schema.string(),
-    task_id: tool.schema.string(),
-    from_agent: tool.schema.string(),
-    to_agent: tool.schema.string(),
-    summary: tool.schema.string(),
-    required_action: tool.schema.string(),
-    evidence: tool.schema.array(tool.schema.string()).default([]),
-    blockers: tool.schema.array(tool.schema.string()).default([]),
-    workflow_stage: tool.schema.enum(workflowStageValues),
-    next_workflow_stage: tool.schema.enum(workflowStageValues),
-    team_id: tool.schema.string(),
-    scope: tool.schema.string(),
-    expectations: tool.schema.string(),
-    artifact_paths: tool.schema.array(tool.schema.string()),
-    acceptance_criteria: tool.schema.array(tool.schema.string()),
-    contracts: tool.schema.array(tool.schema.string()),
-    happy_paths: tool.schema.array(tool.schema.string()),
-    edge_cases: tool.schema.array(tool.schema.string()),
-    reinitiation_reason: tool.schema.string().default(""),
-    from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running"),
-    to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff"),
-    override_artifact: tool.schema.string().optional(),
-    orchestration_receipt: tool.schema.string(),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path. Example: \"project\"."),
+    task_id: tool.schema.string().describe("Unique task identifier string."),
+    from_agent: tool.schema.string().describe("Role of the agent sending the handoff, e.g. \"developer\"."),
+    to_agent: tool.schema.string().describe("Role of the receiving agent, e.g. \"staff-engineer\"."),
+    summary: tool.schema.string().describe("One-line summary of what was accomplished and why handoff is needed."),
+    required_action: tool.schema.string().describe("What the receiver must do next, including scoping details."),
+    evidence: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of artifact paths serving as evidence. Use [] if none. Example: [\"docs/api.md\", \"tests/results.xml\"]."),
+    blockers: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of blocker descriptions. Use [] if none."),
+    workflow_stage: tool.schema.enum(workflowStageValues).describe("Current workflow stage before transition, e.g. \"intake\"."),
+    next_workflow_stage: tool.schema.enum(workflowStageValues).describe("Target workflow stage, e.g. \"delegated_to_primary_planner\"."),
+    team_id: tool.schema.string().describe("Team identifier, e.g. \"wcpe\"."),
+    scope: tool.schema.string().describe("Free-text scope summary of what this handoff covers."),
+    expectations: tool.schema.string().describe("What success looks like for the receiver's work."),
+    artifact_paths: tool.schema.array(tool.schema.string()).describe("JSON array of project-relative artifact paths. Required. Example: [\"docs/impl-plan.md\"]."),
+    acceptance_criteria: tool.schema.array(tool.schema.string()).describe("JSON array of Given/When/Then acceptance criteria. Required."),
+    contracts: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of contract spec paths. Default []. Example: [\"rate-feed-service REST API contract\"]. Omit or set [] if no contracts changed."),
+    happy_paths: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of happy-path scenario descriptions. Default []. Omit or set [] if none."),
+    edge_cases: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of edge-case descriptions. Default []. Omit or set [] if none."),
+    reinitiation_reason: tool.schema.string().default("").describe("Machine-readable reason why this task was reinitiated. Use empty string \"\" for new work."),
+    from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running").describe("Current status of the sender task. Default: \"running\"."),
+    to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff").describe("Target status for the handoff. Default: \"handoff\"."),
+    override_artifact: tool.schema.string().optional().describe("Consensus artifact path that overrides transition restrictions. Only for principal-engineer granted overrides."),
+    orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required before every handoff."),
   },
   async execute(args) {
     requireOrchestrationReceipt(args.orchestration_receipt, "handoff")
@@ -307,7 +320,7 @@ export const record_handoff = tool({
     const actualFromStatus = requireRunningForHandoff(matrix, args.task_id, args.from_agent, args.from_status as Status | undefined)
     requireTransition(actualFromStatus, args.to_status, args.from_agent, args.override_artifact)
     requireStageTransition(args.workflow_stage as WorkflowStage, args.next_workflow_stage as WorkflowStage, args.from_agent, args.override_artifact)
-    for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"] as const) requireNonEmpty(args[field], field)
+    for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria"] as const) requireNonEmpty(args[field], field)
     await writeMatrix(matrixPath, matrix)
     const dir = toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/pending/${args.task_id}`)
     await ensureDir(dir)
@@ -319,33 +332,33 @@ export const record_handoff = tool({
 })
 
 export const record_handoff_and_start = tool({
-  description: "Atomically record a handoff and advance the allowed direct receiver to running.",
+  description: "Atomically record a handoff and advance the allowed direct receiver to running. Required fields: team_id, scope, expectations, artifact_paths, acceptance_criteria. Optional with [] default: contracts, happy_paths, edge_cases. Always include orchestration_receipt from evaluate_transition.",
   args: {
-    selected_folder: tool.schema.string(),
-    task_id: tool.schema.string(),
-    from_agent: tool.schema.string(),
-    to_agent: tool.schema.string(),
-    summary: tool.schema.string(),
-    required_action: tool.schema.string(),
-    evidence: tool.schema.array(tool.schema.string()).default([]),
-    blockers: tool.schema.array(tool.schema.string()).default([]),
-    workflow_stage: tool.schema.enum(workflowStageValues),
-    next_workflow_stage: tool.schema.enum(workflowStageValues),
-    team_id: tool.schema.string(),
-    scope: tool.schema.string(),
-    expectations: tool.schema.string(),
-    artifact_paths: tool.schema.array(tool.schema.string()),
-    acceptance_criteria: tool.schema.array(tool.schema.string()),
-    contracts: tool.schema.array(tool.schema.string()),
-    happy_paths: tool.schema.array(tool.schema.string()),
-    edge_cases: tool.schema.array(tool.schema.string()),
-    reinitiation_reason: tool.schema.string().default(""),
-    from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running"),
-    to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff"),
-    receiver_session_id: tool.schema.string().optional(),
-    claim_id: tool.schema.string().optional(),
-    override_artifact: tool.schema.string().optional(),
-    orchestration_receipt: tool.schema.string(),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path."),
+    task_id: tool.schema.string().describe("Unique task identifier string."),
+    from_agent: tool.schema.string().describe("Role of the agent sending the handoff."),
+    to_agent: tool.schema.string().describe("Role of the receiving agent."),
+    summary: tool.schema.string().describe("One-line summary of what was accomplished and why handoff is needed."),
+    required_action: tool.schema.string().describe("What the receiver must do next."),
+    evidence: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of artifact paths. Use [] if none."),
+    blockers: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of blocker descriptions. Use [] if none."),
+    workflow_stage: tool.schema.enum(workflowStageValues).describe("Current workflow stage before transition."),
+    next_workflow_stage: tool.schema.enum(workflowStageValues).describe("Target workflow stage."),
+    team_id: tool.schema.string().describe("Team identifier, e.g. \"wcpe\". Required."),
+    scope: tool.schema.string().describe("Free-text scope summary. Required."),
+    expectations: tool.schema.string().describe("Success expectations for the receiver. Required."),
+    artifact_paths: tool.schema.array(tool.schema.string()).describe("JSON array of artifact paths. Required. Example: [\"docs/api.md\"]."),
+    acceptance_criteria: tool.schema.array(tool.schema.string()).describe("JSON array of Given/When/Then criteria. Required."),
+    contracts: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of contract spec paths. Default []. Omit or set [] if none."),
+    happy_paths: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of happy-path descriptions. Default []."),
+    edge_cases: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of edge-case descriptions. Default []."),
+    reinitiation_reason: tool.schema.string().default("").describe("Reinitiation reason. Use \"\" for new work."),
+    from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running").describe("Current sender status. Default: \"running\"."),
+    to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff").describe("Target handoff status. Default: \"handoff\"."),
+    receiver_session_id: tool.schema.string().optional().describe("Session id for the receiver. Auto-generated if omitted."),
+    claim_id: tool.schema.string().optional().describe("Claim id for the receiver task. Auto-generated if omitted."),
+    override_artifact: tool.schema.string().optional().describe("Consensus override artifact path. Only for principal-engineer."),
+    orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
     requireOrchestrationReceipt(args.orchestration_receipt, "handoff_and_start")
@@ -370,7 +383,7 @@ export const record_handoff_and_start = tool({
       const actualFromStatus = requireRunningForHandoff(matrix, args.task_id, args.from_agent, args.from_status as Status | undefined)
       requireTransition(actualFromStatus, args.to_status, args.from_agent, args.override_artifact)
       requireStageTransition(args.workflow_stage as WorkflowStage, args.next_workflow_stage as WorkflowStage, args.from_agent, args.override_artifact)
-      for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"] as const) requireNonEmpty(args[field], field)
+      for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria"] as const) requireNonEmpty(args[field], field)
       const dir = toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/pending/${args.task_id}`)
       await ensureDir(dir)
       handoffPath = `${dir}/${Date.now()}-${args.from_agent}-to-${args.to_agent}.json`
@@ -422,23 +435,23 @@ export const record_handoff_and_start = tool({
 })
 
 export const create_shard = tool({
-  description: "Create a same-role shard task. Shards produce receipts only; parent owns downstream handoff.",
+  description: "Create a same-role shard task. Shards produce receipts only; parent owns downstream handoff. Requires orchestration_receipt from evaluate_transition. Required fields: parent_task_id, shard_id, agent, session_id, objective, read_scope, expected_outputs, merge_owner, acceptance_criteria.",
   args: {
-    selected_folder: tool.schema.string(),
-    parent_task_id: tool.schema.string(),
-    shard_id: tool.schema.string(),
-    agent: tool.schema.string(),
-    session_id: tool.schema.string(),
-    objective: tool.schema.string(),
-    read_scope: tool.schema.array(tool.schema.string()),
-    edit_scope: tool.schema.array(tool.schema.string()).default([]),
-    execute_scope: tool.schema.array(tool.schema.string()).default([]),
-    dependency_inputs: tool.schema.array(tool.schema.string()).default([]),
-    expected_outputs: tool.schema.array(tool.schema.string()),
-    merge_owner: tool.schema.string(),
-    acceptance_criteria: tool.schema.array(tool.schema.string()),
-    stop_condition: tool.schema.string().default("receipt_written"),
-    orchestration_receipt: tool.schema.string(),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path."),
+    parent_task_id: tool.schema.string().describe("Parent task id that owns this shard. Required."),
+    shard_id: tool.schema.string().describe("Unique shard identifier within the parent task. Required."),
+    agent: tool.schema.string().describe("Same-role agent executing this shard. Must match parent role. Required."),
+    session_id: tool.schema.string().describe("Session identifier. Required."),
+    objective: tool.schema.string().describe("What this shard must accomplish. Required."),
+    read_scope: tool.schema.array(tool.schema.string()).describe("JSON array of read-allowed path prefixes. Required."),
+    edit_scope: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of edit-allowed path prefixes. Default []. Developer shards require non-overlapping edit_scope."),
+    execute_scope: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of execute-allowed commands. Default []."),
+    dependency_inputs: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of dependency artifact paths. Default []."),
+    expected_outputs: tool.schema.array(tool.schema.string()).describe("JSON array of expected artifact outputs. Required."),
+    merge_owner: tool.schema.string().describe("Same-role agent that will merge shard receipts. Must match agent. Required."),
+    acceptance_criteria: tool.schema.array(tool.schema.string()).describe("JSON array of acceptance criteria. Required."),
+    stop_condition: tool.schema.string().default("receipt_written").describe("Condition for shard completion. Default: \"receipt_written\"."),
+    orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
     requireOrchestrationReceipt(args.orchestration_receipt, "shard creation")
@@ -487,23 +500,23 @@ export const create_shard = tool({
 })
 
 export const create_shard_and_start = tool({
-  description: "Atomically create a same-role shard task and advance it to running.",
+  description: "Atomically create a same-role shard task and advance it to running. Requires orchestration_receipt from evaluate_transition. Required fields: parent_task_id, shard_id, agent, session_id, objective, read_scope, expected_outputs, merge_owner, acceptance_criteria.",
   args: {
-    selected_folder: tool.schema.string(),
-    parent_task_id: tool.schema.string(),
-    shard_id: tool.schema.string(),
-    agent: tool.schema.string(),
-    session_id: tool.schema.string(),
-    objective: tool.schema.string(),
-    read_scope: tool.schema.array(tool.schema.string()),
-    edit_scope: tool.schema.array(tool.schema.string()).default([]),
-    execute_scope: tool.schema.array(tool.schema.string()).default([]),
-    dependency_inputs: tool.schema.array(tool.schema.string()).default([]),
-    expected_outputs: tool.schema.array(tool.schema.string()),
-    merge_owner: tool.schema.string(),
-    acceptance_criteria: tool.schema.array(tool.schema.string()),
-    stop_condition: tool.schema.string().default("receipt_written"),
-    orchestration_receipt: tool.schema.string(),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path."),
+    parent_task_id: tool.schema.string().describe("Parent task id that owns this shard. Required."),
+    shard_id: tool.schema.string().describe("Unique shard identifier within the parent task. Required."),
+    agent: tool.schema.string().describe("Same-role agent executing this shard. Must match parent role. Required."),
+    session_id: tool.schema.string().describe("Session identifier. Required."),
+    objective: tool.schema.string().describe("What this shard must accomplish. Required."),
+    read_scope: tool.schema.array(tool.schema.string()).describe("JSON array of read-allowed path prefixes. Required."),
+    edit_scope: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of edit-allowed path prefixes. Default []."),
+    execute_scope: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of execute-allowed commands. Default []."),
+    dependency_inputs: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of dependency artifact paths. Default []."),
+    expected_outputs: tool.schema.array(tool.schema.string()).describe("JSON array of expected artifact outputs. Required."),
+    merge_owner: tool.schema.string().describe("Same-role agent that will merge shard receipts. Must match agent. Required."),
+    acceptance_criteria: tool.schema.array(tool.schema.string()).describe("JSON array of acceptance criteria. Required."),
+    stop_condition: tool.schema.string().default("receipt_written").describe("Condition for shard completion. Default: \"receipt_written\"."),
+    orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
     requireOrchestrationReceipt(args.orchestration_receipt, "shard creation")
@@ -547,20 +560,20 @@ export const create_shard_and_start = tool({
 })
 
 export const record_shard_result = tool({
-  description: "Record a same-role shard receipt. This does not hand off or advance workflow stage.",
+  description: "Record a same-role shard receipt. This does not hand off or advance workflow stage. Requires orchestration_receipt from evaluate_transition. Required: parent_task_id, shard_id, agent, status, summary, recommended_parent_action.",
   args: {
-    selected_folder: tool.schema.string(),
-    parent_task_id: tool.schema.string(),
-    shard_id: tool.schema.string(),
-    agent: tool.schema.string(),
-    status: tool.schema.enum(["completed", "blocked", "failed"]),
-    summary: tool.schema.string(),
-    evidence: tool.schema.array(tool.schema.string()).default([]),
-    findings: tool.schema.array(tool.schema.string()).default([]),
-    dependencies_discovered: tool.schema.array(tool.schema.string()).default([]),
-    blockers: tool.schema.array(tool.schema.string()).default([]),
-    recommended_parent_action: tool.schema.enum(["continue", "split_more", "block", "handoff"]),
-    orchestration_receipt: tool.schema.string(),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path."),
+    parent_task_id: tool.schema.string().describe("Parent task id that owns this shard. Required."),
+    shard_id: tool.schema.string().describe("Shard identifier within parent task. Required."),
+    agent: tool.schema.string().describe("Same-role agent that executed the shard. Required."),
+    status: tool.schema.enum(["completed", "blocked", "failed"]).describe("Shard outcome. Required: \"completed\", \"blocked\", or \"failed\"."),
+    summary: tool.schema.string().describe("One-line summary of shard results. Required."),
+    evidence: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of evidence artifact paths. Default []."),
+    findings: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of key findings discovered. Default []."),
+    dependencies_discovered: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of new dependencies found. Default []."),
+    blockers: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of blocker descriptions. Default []."),
+    recommended_parent_action: tool.schema.enum(["continue", "split_more", "block", "handoff"]).describe("What the parent should do next. Required."),
+    orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
     requireOrchestrationReceipt(args.orchestration_receipt, "shard result")
@@ -584,20 +597,20 @@ export const record_shard_result = tool({
 })
 
 export const rollup_shards = tool({
-  description: "Roll up same-role shard receipts before parent performs the one valid downstream handoff.",
+  description: "Roll up same-role shard receipts before parent performs the one valid downstream handoff. Requires orchestration_receipt from evaluate_transition. Required: parent_task_id, agent, next_role, next_workflow_stage, handoff_payload.",
   args: {
-    selected_folder: tool.schema.string(),
-    parent_task_id: tool.schema.string(),
-    agent: tool.schema.string(),
-    accepted_findings: tool.schema.array(tool.schema.string()).default([]),
-    rejected_findings: tool.schema.array(tool.schema.string()).default([]),
-    conflicts: tool.schema.array(tool.schema.string()).default([]),
-    dependencies_discovered: tool.schema.array(tool.schema.string()).default([]),
-    blocked_shards: tool.schema.array(tool.schema.string()).default([]),
-    next_role: tool.schema.string(),
-    next_workflow_stage: tool.schema.enum(workflowStageValues),
-    handoff_payload: tool.schema.object({}).passthrough(),
-    orchestration_receipt: tool.schema.string(),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path."),
+    parent_task_id: tool.schema.string().describe("Parent task id that owns the shards. Required."),
+    agent: tool.schema.string().describe("Same-role agent performing the rollup. Required."),
+    accepted_findings: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of accepted findings from shards."),
+    rejected_findings: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of rejected findings."),
+    conflicts: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of conflicts between shards."),
+    dependencies_discovered: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of new dependencies found."),
+    blocked_shards: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of shard_ids that blocked."),
+    next_role: tool.schema.string().describe("Downstream role for the next handoff. Required."),
+    next_workflow_stage: tool.schema.enum(workflowStageValues).describe("Next workflow stage. Required."),
+    handoff_payload: tool.schema.object({}).passthrough().describe("Structured payload for the downstream handoff. Must include from_agent, to_agent, workflow_stage, next_workflow_stage. Required."),
+    orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
     requireOrchestrationReceipt(args.orchestration_receipt, "shard rollup")
@@ -619,15 +632,15 @@ export const rollup_shards = tool({
 })
 
 export const claim_handoff = tool({
-  description: "Claim a pending handoff, move it to processed, and advance the receiver task to running.",
+  description: "Claim a pending handoff, move it to processed, and advance the receiver task to running. Requires orchestration_receipt from evaluate_transition. Required: handoff_path, task_id, receiving_agent, session_id, claim_id.",
   args: {
-    selected_folder: tool.schema.string(),
-    handoff_path: tool.schema.string(),
-    task_id: tool.schema.string(),
-    receiving_agent: tool.schema.string(),
-    session_id: tool.schema.string(),
-    claim_id: tool.schema.string(),
-    orchestration_receipt: tool.schema.string(),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path."),
+    handoff_path: tool.schema.string().describe("Path to the pending handoff JSON file under .agent-runtime/current/handoffs/pending/. Required."),
+    task_id: tool.schema.string().describe("Task identifier matching the handoff. Required."),
+    receiving_agent: tool.schema.string().describe("Role claiming the handoff. Must match handoff.to_agent. Required."),
+    session_id: tool.schema.string().describe("Session identifier for the receiver. Required."),
+    claim_id: tool.schema.string().describe("Unique claim identifier. Required."),
+    orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
     requireOrchestrationReceipt(args.orchestration_receipt, "handoff claim")
@@ -682,19 +695,19 @@ export const claim_handoff = tool({
 })
 
 export const record_retry = tool({
-  description: "Record a retry decision from the immediate parent agent for a failed task.",
+  description: "Record a retry decision from the immediate parent agent for a failed task. Requires orchestration_receipt from evaluate_transition. Required: task_id, failed_agent, immediate_parent_agent, failure, new_strategy, retry_count, max_retries, actor_role. actor_role must match immediate_parent_agent.",
   args: {
-    selected_folder: tool.schema.string(),
-    task_id: tool.schema.string(),
-    failed_agent: tool.schema.string(),
-    immediate_parent_agent: tool.schema.string(),
-    failure: tool.schema.string(),
-    new_strategy: tool.schema.string(),
-    retry_count: tool.schema.number(),
-    max_retries: tool.schema.number(),
-    actor_role: tool.schema.string(),
-    from_status: tool.schema.enum(["failed", "rejected"]).default("failed"),
-    orchestration_receipt: tool.schema.string(),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path."),
+    task_id: tool.schema.string().describe("Task identifier of the failed task. Required."),
+    failed_agent: tool.schema.string().describe("Role of the agent that failed. Required."),
+    immediate_parent_agent: tool.schema.string().describe("Role of the immediate parent authorizing the retry. Must match actor_role. Required."),
+    failure: tool.schema.string().describe("Description of the failure. Required."),
+    new_strategy: tool.schema.string().describe("What changes for the retry attempt. Required."),
+    retry_count: tool.schema.number().describe("Current retry attempt number (0-based). Required."),
+    max_retries: tool.schema.number().describe("Maximum retries allowed. Required. Error if retry_count >= max_retries."),
+    actor_role: tool.schema.string().describe("Role performing the retry. Must match immediate_parent_agent. Required."),
+    from_status: tool.schema.enum(["failed", "rejected"]).default("failed").describe("Source status. Default: \"failed\"."),
+    orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
     requireOrchestrationReceipt(args.orchestration_receipt, "retry")
@@ -712,14 +725,14 @@ export const record_retry = tool({
 })
 
 export const record_intervention = tool({
-  description: "Record an interactive mid-run intervention without stopping unrelated tasks.",
+  description: "Record an interactive mid-run intervention without stopping unrelated tasks. Required: intervention_id, affected_tasks, instruction, enforcement.",
   args: {
-    selected_folder: tool.schema.string(),
-    intervention_id: tool.schema.string(),
-    affected_tasks: tool.schema.array(tool.schema.string()),
-    instruction: tool.schema.string(),
-    enforcement: tool.schema.string(),
-    created_by: tool.schema.string().default("interactive-agent"),
+    selected_folder: tool.schema.string().describe("Project-relative selected folder path."),
+    intervention_id: tool.schema.string().describe("Unique intervention identifier. Required."),
+    affected_tasks: tool.schema.array(tool.schema.string()).describe("JSON array of task_ids affected by this intervention. Required."),
+    instruction: tool.schema.string().describe("What changed directionally. Required."),
+    enforcement: tool.schema.string().describe("How the change is enforced (soft, strict, override). Required."),
+    created_by: tool.schema.string().default("interactive-agent").describe("Role that created the intervention. Default: \"interactive-agent\"."),
   },
   async execute(args) {
     const projectRoot = resolveProjectRoot(args.selected_folder)

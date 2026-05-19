@@ -137,7 +137,9 @@
     "scope",
     "expectations",
     "artifact_paths",
-    "acceptance_criteria",
+    "acceptance_criteria"
+  ],
+  "suggested_handoff_fields": [
     "contracts",
     "happy_paths",
     "edge_cases",

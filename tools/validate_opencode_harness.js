@@ -309,7 +309,7 @@ function validateChainOfCommand() {
     assert(agent.includes("do not claim handoff success"), `${agentPath}: missing failed-spawn blocker requirement`)
   }
 
-  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"])
+  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"])
   for (const role of ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer", "developer", "code-reviewer", "tester", "ui-tester"]) {
     assert(config.roles.includes(role), `chain-of-command.json: missing role ${role}`)
   }
@@ -329,8 +329,14 @@ function validateChainOfCommand() {
   assert(config.enforcement.receiver_missing_handoff_failure_class === "missing_handoff", "chain-of-command.json: receivers must block as missing_handoff")
   assert(config.enforcement.policy_default === "deny", "chain-of-command.json: policy default must be deny")
   assert(config.enforcement.postgres_is_authoritative === true, "chain-of-command.json: PostgreSQL must remain authoritative")
-  for (const field of ["workflow_stage", "next_workflow_stage", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"]) {
+  for (const field of ["workflow_stage", "next_workflow_stage", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria"]) {
     assert(config.required_handoff_fields.includes(field), `chain-of-command.json: missing required handoff field ${field}`)
+  }
+  for (const field of ["contracts", "happy_paths", "edge_cases", "reinitiation_reason"]) {
+    assert(config.suggested_handoff_fields.includes(field), `chain-of-command.json: missing suggested handoff field ${field}`)
+  }
+  for (const field of ["contracts", "happy_paths", "edge_cases", "reinitiation_reason"]) {
+    assert(!config.required_handoff_fields.includes(field), `chain-of-command.json: ${field} must not be in required_handoff_fields (move to suggested_handoff_fields)`)
   }
   assert(config.allowed_handoffs.developer.includes("tester"), "chain-of-command.json: developer must hand off to tester")
   assert(!config.allowed_handoffs.developer.includes("release-agent"), "chain-of-command.json: developer must not hand off directly to release-agent")
