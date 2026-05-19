@@ -232,6 +232,9 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
     "shard tasks must write shard receipts only",
     "parent task owns downstream handoff",
     "developer shard edit_scope overlaps",
+    "requireOrchestrationReceipt",
+    "orchestration_receipt from cf_orchestrator_evaluate_transition is required before runtime mutation",
+    "orchestration_receipt: tool.schema.string()",
   ]) {
     assert(text.includes(required), `${relativePath}: missing orchestrator wiring ${required}`)
   }
@@ -306,7 +309,7 @@ function validateChainOfCommand() {
     assert(agent.includes("do not claim handoff success"), `${agentPath}: missing failed-spawn blocker requirement`)
   }
 
-  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "forbidden_actions", "completion_requirements", "model_responsibilities"])
+  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"])
   for (const role of ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer", "developer", "code-reviewer", "tester", "ui-tester"]) {
     assert(config.roles.includes(role), `chain-of-command.json: missing role ${role}`)
   }
@@ -319,6 +322,13 @@ function validateChainOfCommand() {
   assert(config.stage_transitions.implementation.includes("staff_implementation_review"), "chain-of-command.json: implementation must return to staff review")
   assert(config.model_responsibilities.planning_and_validation === "gpt-5.5", "chain-of-command.json: planning/validation must be GPT-5.5")
   assert(config.model_responsibilities.implementation.includes("local-implementation"), "chain-of-command.json: implementation must use local Ram model")
+  for (const action of ["task_spawn", "handoff", "handoff_claim", "retry", "review", "closure", "task_result", "same_role_shard_create", "same_role_shard_result", "same_role_shard_rollup"]) {
+    assert(config.enforcement.orchestration_receipt_required_for.includes(action), `chain-of-command.json: enforcement must require orchestration receipt for ${action}`)
+  }
+  assert(config.enforcement.raw_task_without_orchestration_receipt === "invalid_non_closable", "chain-of-command.json: raw task bypass must be invalid/non-closable")
+  assert(config.enforcement.receiver_missing_handoff_failure_class === "missing_handoff", "chain-of-command.json: receivers must block as missing_handoff")
+  assert(config.enforcement.policy_default === "deny", "chain-of-command.json: policy default must be deny")
+  assert(config.enforcement.postgres_is_authoritative === true, "chain-of-command.json: PostgreSQL must remain authoritative")
   for (const field of ["workflow_stage", "next_workflow_stage", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"]) {
     assert(config.required_handoff_fields.includes(field), `chain-of-command.json: missing required handoff field ${field}`)
   }

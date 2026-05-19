@@ -172,5 +172,23 @@
   "model_responsibilities": {
     "planning_and_validation": "gpt-5.5",
     "implementation": "local-implementation/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP"
+  },
+  "enforcement": {
+    "orchestration_receipt_required_for": [
+      "task_spawn",
+      "handoff",
+      "handoff_claim",
+      "retry",
+      "review",
+      "closure",
+      "task_result",
+      "same_role_shard_create",
+      "same_role_shard_result",
+      "same_role_shard_rollup"
+    ],
+    "raw_task_without_orchestration_receipt": "invalid_non_closable",
+    "receiver_missing_handoff_failure_class": "missing_handoff",
+    "policy_default": "deny",
+    "postgres_is_authoritative": true
   }
 }

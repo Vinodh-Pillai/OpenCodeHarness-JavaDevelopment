@@ -23,6 +23,7 @@ type MatrixTask = {
   is_shard?: boolean
   shard_id?: string
   merge_owner?: string
+  orchestration_receipt?: string
 }
 
 type Status = MatrixTask["status"] | "rejected"
@@ -189,6 +190,10 @@ function requireNonEmpty(value: unknown, label: string) {
   throw new Error(`cf_orchestrator denied handoff: missing ${label}`)
 }
 
+function requireOrchestrationReceipt(value: unknown, action: string) {
+  if (typeof value !== "string" || !value.trim()) throw new Error(`cf_orchestrator denied ${action}: orchestration_receipt from cf_orchestrator_evaluate_transition is required before runtime mutation`)
+}
+
 function newSessionId(role: string) {
   return `${role}-${Date.now()}`
 }
@@ -248,9 +253,11 @@ export const upsert_task = tool({
       previous_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).optional(),
       actor_role: tool.schema.string().optional(),
       override_artifact: tool.schema.string().optional(),
+      orchestration_receipt: tool.schema.string().optional(),
     }),
   },
   async execute(args) {
+    requireOrchestrationReceipt(args.task.orchestration_receipt, "task upsert")
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     const task = { ...args.task, updated_at: new Date().toISOString() } as MatrixTask
@@ -289,8 +296,10 @@ export const record_handoff = tool({
     from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running"),
     to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff"),
     override_artifact: tool.schema.string().optional(),
+    orchestration_receipt: tool.schema.string(),
   },
   async execute(args) {
+    requireOrchestrationReceipt(args.orchestration_receipt, "handoff")
     requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
@@ -336,8 +345,10 @@ export const record_handoff_and_start = tool({
     receiver_session_id: tool.schema.string().optional(),
     claim_id: tool.schema.string().optional(),
     override_artifact: tool.schema.string().optional(),
+    orchestration_receipt: tool.schema.string(),
   },
   async execute(args) {
+    requireOrchestrationReceipt(args.orchestration_receipt, "handoff_and_start")
     requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
@@ -427,8 +438,10 @@ export const create_shard = tool({
     merge_owner: tool.schema.string(),
     acceptance_criteria: tool.schema.array(tool.schema.string()),
     stop_condition: tool.schema.string().default("receipt_written"),
+    orchestration_receipt: tool.schema.string(),
   },
   async execute(args) {
+    requireOrchestrationReceipt(args.orchestration_receipt, "shard creation")
     requireShardCapable(args.agent)
     if (args.merge_owner !== args.agent) throw new Error("cf_orchestrator denied shard: merge_owner must match same-role parent agent")
     const projectRoot = resolveProjectRoot(args.selected_folder)
@@ -490,8 +503,10 @@ export const create_shard_and_start = tool({
     merge_owner: tool.schema.string(),
     acceptance_criteria: tool.schema.array(tool.schema.string()),
     stop_condition: tool.schema.string().default("receipt_written"),
+    orchestration_receipt: tool.schema.string(),
   },
   async execute(args) {
+    requireOrchestrationReceipt(args.orchestration_receipt, "shard creation")
     requireShardCapable(args.agent)
     if (args.merge_owner !== args.agent) throw new Error("cf_orchestrator denied shard: merge_owner must match same-role parent agent")
     const projectRoot = resolveProjectRoot(args.selected_folder)
@@ -545,8 +560,10 @@ export const record_shard_result = tool({
     dependencies_discovered: tool.schema.array(tool.schema.string()).default([]),
     blockers: tool.schema.array(tool.schema.string()).default([]),
     recommended_parent_action: tool.schema.enum(["continue", "split_more", "block", "handoff"]),
+    orchestration_receipt: tool.schema.string(),
   },
   async execute(args) {
+    requireOrchestrationReceipt(args.orchestration_receipt, "shard result")
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     const taskId = `${args.parent_task_id}::${args.shard_id}`
@@ -580,8 +597,10 @@ export const rollup_shards = tool({
     next_role: tool.schema.string(),
     next_workflow_stage: tool.schema.enum(workflowStageValues),
     handoff_payload: tool.schema.object({}).passthrough(),
+    orchestration_receipt: tool.schema.string(),
   },
   async execute(args) {
+    requireOrchestrationReceipt(args.orchestration_receipt, "shard rollup")
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrix } = await readMatrix(projectRoot)
     const parent = findTask(matrix, args.parent_task_id)
@@ -608,8 +627,10 @@ export const claim_handoff = tool({
     receiving_agent: tool.schema.string(),
     session_id: tool.schema.string(),
     claim_id: tool.schema.string(),
+    orchestration_receipt: tool.schema.string(),
   },
   async execute(args) {
+    requireOrchestrationReceipt(args.orchestration_receipt, "handoff claim")
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const handoffRelativePath = normalizeRuntimeArtifactPath(projectRoot, args.handoff_path)
     if (!isHandoffPath(handoffRelativePath)) throw new Error("cf_orchestrator denied handoff claim: handoff must be under handoffs/pending or a legacy root handoff json")
@@ -673,8 +694,10 @@ export const record_retry = tool({
     max_retries: tool.schema.number(),
     actor_role: tool.schema.string(),
     from_status: tool.schema.enum(["failed", "rejected"]).default("failed"),
+    orchestration_receipt: tool.schema.string(),
   },
   async execute(args) {
+    requireOrchestrationReceipt(args.orchestration_receipt, "retry")
     if (args.actor_role !== args.immediate_parent_agent) throw new Error("cf_orchestrator denied retry: retry decision must be made by immediate parent role")
     if (args.retry_count >= args.max_retries) throw new Error("cf_orchestrator denied retry: retry count exceeds or equals max retries")
     requireTransition(args.from_status, "retrying", args.actor_role)
