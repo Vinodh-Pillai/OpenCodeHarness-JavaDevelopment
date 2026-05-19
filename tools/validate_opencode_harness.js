@@ -2,6 +2,7 @@ const fs = require("fs")
 const path = require("path")
 
 const root = path.resolve(__dirname, "..")
+const hostGlobalRoot = path.join(process.env.USERPROFILE || process.env.HOME || "", ".config/opencode")
 
 function readJson(relativePath) {
   return JSON.parse(readText(relativePath))
@@ -21,6 +22,10 @@ function exists(relativePath) {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
+}
+
+function normalizeText(text) {
+  return text.replace(/\r\n/g, "\n")
 }
 
 function collectValues(value, out = []) {
@@ -408,7 +413,7 @@ function validatePlatformAgnosticTools() {
 
 function validateSchemaCatalog() {
   const schemas = {
-    "project/.opencode/schemas/task-packet.schema.json": ["run_id", "task_id", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "validation", "artifacts", "review_owner", "risk_level", "consensus_needs", "stop_condition", "stuck_detection", "restart_policy"],
+    "project/.opencode/schemas/task-packet.schema.json": ["run_id", "task_id", "agent", "immediate_parent_agent", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "workflow_stage", "next_role", "next_workflow_stage", "acceptance_criteria", "validation", "artifacts", "expected_handoff_artifacts", "handoff_contract", "review_owner", "risk_level", "consensus_needs", "stop_condition", "stuck_detection", "restart_policy"],
     "project/.opencode/schemas/dashboard-task-matrix.schema.json": ["run_id", "source_of_truth", "sync_status", "updated_at", "tasks"],
     "project/.opencode/schemas/intervention.schema.json": ["intervention_id", "project_name", "run_id", "affected_tasks", "instruction", "enforcement", "created_by", "created_at", "status"],
     "project/.opencode/schemas/evidence-receipt.schema.json": ["receipt_id", "run_id", "task_id", "receipt_type", "status", "summary", "evidence", "created_at"],
@@ -416,10 +421,10 @@ function validateSchemaCatalog() {
     "project/.opencode/schemas/recovery-receipt.schema.json": ["receipt_id", "run_id", "task_id", "failure_class", "retry_count", "max_retries", "immediate_parent_owner", "escalation_owner", "restart_required", "restart_reason", "summary", "created_at"],
     "project/.opencode/schemas/lock-record.schema.json": ["lock_id", "run_id", "task_id", "agent_role", "session_id", "selected_folder", "canonical_scope", "lease_expires_at", "heartbeat_at", "recovery_owner", "status"],
     "project/.opencode/schemas/edge-case-test-matrix.schema.json": ["matrix_id", "updated_at", "cases"],
-    "project/.opencode/schemas/chain-of-command.schema.json": ["roles", "allowed_handoffs", "state_transitions", "forbidden_actions", "completion_requirements"],
+    "project/.opencode/schemas/chain-of-command.schema.json": ["roles", "allowed_handoffs", "route_contracts", "state_transitions", "forbidden_actions", "completion_requirements"],
     "project/.opencode/schemas/shard-task.schema.json": ["parent_task_id", "shard_id", "agent", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "merge_owner", "no_downstream_handoff", "stop_condition"],
     "project/.opencode/schemas/shard-receipt.schema.json": ["parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "findings", "dependencies_discovered", "blockers", "recommended_parent_action", "no_downstream_handoff"],
-    "project/.opencode/schemas/shard-rollup.schema.json": ["parent_task_id", "agent", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "next_role", "next_workflow_stage", "handoff_payload"],
+    "project/.opencode/schemas/shard-rollup.schema.json": ["parent_task_id", "agent", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "workflow_stage", "next_role", "next_workflow_stage", "handoff_payload"],
   }
   for (const [schemaPath, required] of Object.entries(schemas)) {
     const schema = validateJsonFile(schemaPath, ["$schema", "title", "type", "required", "properties"])
@@ -427,7 +432,108 @@ function validateSchemaCatalog() {
     for (const key of required) {
       assert(schema.required.includes(key), `${schemaPath}: required array missing ${key}`)
     }
+    if (schemaPath.endsWith("task-packet.schema.json")) {
+      const handoff = schema.properties?.handoff_contract
+      assert(handoff?.properties?.required_tool?.const === "cf_run_matrix_record_handoff_and_start", `${schemaPath}: handoff_contract must require atomic handoff-and-start tool`)
+      assert(handoff?.properties?.orchestrator_action?.const === "record_handoff", `${schemaPath}: handoff_contract must require record_handoff orchestration action`)
+      assert(schema.properties?.agent?.description?.includes("handoff_contract.from_agent"), `${schemaPath}: agent must document equality with handoff_contract.from_agent`)
+      assert(schema.properties?.next_role?.description?.includes("handoff_contract.to_agent"), `${schemaPath}: next_role must document equality with handoff_contract.to_agent`)
+      assert(schema.properties?.workflow_stage?.description?.includes("handoff_contract.workflow_stage"), `${schemaPath}: workflow_stage must document equality with handoff_contract.workflow_stage`)
+      assert(schema.properties?.next_workflow_stage?.description?.includes("handoff_contract.next_workflow_stage"), `${schemaPath}: next_workflow_stage must document equality with handoff_contract.next_workflow_stage`)
+    }
+    if (schemaPath.endsWith("shard-rollup.schema.json")) {
+      const payload = schema.properties?.handoff_payload
+      assert(payload?.required?.includes("required_tool"), `${schemaPath}: handoff_payload must require required_tool`)
+      assert(payload?.properties?.required_tool?.const === "cf_run_matrix_record_handoff_and_start", `${schemaPath}: handoff_payload must require atomic handoff-and-start tool`)
+      assert(payload?.properties?.orchestrator_action?.const === "record_handoff", `${schemaPath}: handoff_payload must require record_handoff orchestration action`)
+      assert(schema.properties?.agent?.description?.includes("handoff_payload.from_agent"), `${schemaPath}: agent must document equality with handoff_payload.from_agent`)
+      assert(schema.properties?.workflow_stage?.description?.includes("handoff_payload.workflow_stage"), `${schemaPath}: workflow_stage must document equality with handoff_payload.workflow_stage`)
+      assert(schema.properties?.next_role?.description?.includes("handoff_payload.to_agent"), `${schemaPath}: next_role must document equality with handoff_payload.to_agent`)
+      assert(schema.properties?.next_workflow_stage?.description?.includes("handoff_payload.next_workflow_stage"), `${schemaPath}: next_workflow_stage must document equality with handoff_payload.next_workflow_stage`)
+    }
   }
+}
+
+function validateRouteEqualityFixtures() {
+  const chain = readJson("project/.opencode/config/chain-of-command.json")
+  const validTask = readJson("project/.opencode/fixtures/valid-task-packet.json")
+  assertTaskPacketRouteEquality(validTask, "valid-task-packet.json")
+  assertRouteLegality(validTask.agent, validTask.next_role, validTask.workflow_stage, validTask.next_workflow_stage, chain, "valid-task-packet.json")
+
+  const invalidTask = readJson("project/.opencode/fixtures/invalid-task-packet-route-mismatch.json")
+  assertThrows(() => assertTaskPacketRouteEquality(invalidTask, "invalid-task-packet-route-mismatch.json"), "invalid task packet route mismatch")
+  const invalidTaskRoute = readJson("project/.opencode/fixtures/invalid-task-packet-illegal-route.json")
+  assertTaskPacketRouteEquality(invalidTaskRoute, "invalid-task-packet-illegal-route.json")
+  assertThrows(() => assertRouteLegality(invalidTaskRoute.agent, invalidTaskRoute.next_role, invalidTaskRoute.workflow_stage, invalidTaskRoute.next_workflow_stage, chain, "invalid-task-packet-illegal-route.json"), "invalid task packet illegal route")
+  const invalidTaskRouteTuple = readJson("project/.opencode/fixtures/invalid-task-packet-illegal-route-tuple.json")
+  assertTaskPacketRouteEquality(invalidTaskRouteTuple, "invalid-task-packet-illegal-route-tuple.json")
+  assertThrows(() => assertRouteLegality(invalidTaskRouteTuple.agent, invalidTaskRouteTuple.next_role, invalidTaskRouteTuple.workflow_stage, invalidTaskRouteTuple.next_workflow_stage, chain, "invalid-task-packet-illegal-route-tuple.json"), "invalid task packet illegal route tuple")
+
+  const validRollup = readJson("project/.opencode/fixtures/valid-shard-rollup.json")
+  assertShardRollupRouteEquality(validRollup, "valid-shard-rollup.json")
+  assertRouteLegality(validRollup.agent, validRollup.next_role, validRollup.workflow_stage, validRollup.next_workflow_stage, chain, "valid-shard-rollup.json")
+
+  const invalidRollup = readJson("project/.opencode/fixtures/invalid-shard-rollup-route-mismatch.json")
+  assertThrows(() => assertShardRollupRouteEquality(invalidRollup, "invalid-shard-rollup-route-mismatch.json"), "invalid shard rollup route mismatch")
+  const invalidRollupRoute = readJson("project/.opencode/fixtures/invalid-shard-rollup-illegal-route.json")
+  assertShardRollupRouteEquality(invalidRollupRoute, "invalid-shard-rollup-illegal-route.json")
+  assertThrows(() => assertRouteLegality(invalidRollupRoute.agent, invalidRollupRoute.next_role, invalidRollupRoute.workflow_stage, invalidRollupRoute.next_workflow_stage, chain, "invalid-shard-rollup-illegal-route.json"), "invalid shard rollup illegal route")
+}
+
+function validateHostGlobalReplication() {
+  if (!hostGlobalRoot || !fs.existsSync(hostGlobalRoot)) return
+  for (const relativePath of [
+    "config/chain-of-command.json",
+    "schemas/task-packet.schema.json",
+    "schemas/shard-rollup.schema.json",
+    "schemas/chain-of-command.schema.json",
+    "fixtures/valid-task-packet.json",
+    "fixtures/invalid-task-packet-route-mismatch.json",
+    "fixtures/invalid-task-packet-illegal-route.json",
+    "fixtures/invalid-task-packet-illegal-route-tuple.json",
+    "fixtures/valid-shard-rollup.json",
+    "fixtures/invalid-shard-rollup-route-mismatch.json",
+    "fixtures/invalid-shard-rollup-illegal-route.json",
+  ]) {
+    const projectPath = path.join(root, "project/.opencode", relativePath)
+    const globalPath = path.join(root, "global/.config/opencode", relativePath)
+    const hostPath = path.join(hostGlobalRoot, relativePath)
+    assert(fs.existsSync(projectPath), `project/.opencode/${relativePath}: replicated source missing`)
+    assert(fs.existsSync(globalPath), `global/.config/opencode/${relativePath}: replicated mirror missing`)
+    assert(fs.existsSync(hostPath), `${hostPath}: host global replica missing`)
+    const projectText = normalizeText(fs.readFileSync(projectPath, "utf8"))
+    assert(normalizeText(fs.readFileSync(globalPath, "utf8")) === projectText, `${relativePath}: in-repo global replica differs from project`)
+    assert(normalizeText(fs.readFileSync(hostPath, "utf8")) === projectText, `${relativePath}: host global replica differs from project`)
+  }
+}
+
+function assertTaskPacketRouteEquality(packet, label) {
+  assert(packet.agent === packet.handoff_contract?.from_agent, `${label}: agent must equal handoff_contract.from_agent`)
+  assert(packet.next_role === packet.handoff_contract?.to_agent, `${label}: next_role must equal handoff_contract.to_agent`)
+  assert(packet.workflow_stage === packet.handoff_contract?.workflow_stage, `${label}: workflow_stage must equal handoff_contract.workflow_stage`)
+  assert(packet.next_workflow_stage === packet.handoff_contract?.next_workflow_stage, `${label}: next_workflow_stage must equal handoff_contract.next_workflow_stage`)
+}
+
+function assertShardRollupRouteEquality(rollup, label) {
+  assert(rollup.agent === rollup.handoff_payload?.from_agent, `${label}: agent must equal handoff_payload.from_agent`)
+  assert(rollup.workflow_stage === rollup.handoff_payload?.workflow_stage, `${label}: workflow_stage must equal handoff_payload.workflow_stage`)
+  assert(rollup.next_role === rollup.handoff_payload?.to_agent, `${label}: next_role must equal handoff_payload.to_agent`)
+  assert(rollup.next_workflow_stage === rollup.handoff_payload?.next_workflow_stage, `${label}: next_workflow_stage must equal handoff_payload.next_workflow_stage`)
+}
+
+function assertRouteLegality(fromAgent, toAgent, workflowStage, nextWorkflowStage, chain, label) {
+  assert(chain.allowed_handoffs?.[fromAgent]?.includes(toAgent), `${label}: ${fromAgent} may not hand off to ${toAgent}`)
+  assert(chain.stage_transitions?.[workflowStage]?.includes(nextWorkflowStage), `${label}: ${workflowStage} may not transition to ${nextWorkflowStage}`)
+  assert(chain.route_contracts?.some((route) => route.from_role === fromAgent && route.to_role === toAgent && route.from_workflow_stage === workflowStage && route.to_workflow_stage === nextWorkflowStage), `${label}: ${fromAgent} ${workflowStage} may not hand off to ${toAgent} ${nextWorkflowStage}`)
+}
+
+function assertThrows(fn, label) {
+  try {
+    fn()
+  } catch (_error) {
+    return
+  }
+  throw new Error(`${label}: expected validation failure`)
 }
 
 function validateEdgeCaseMatrix(relativePath) {
@@ -642,6 +748,8 @@ validateEdgeCaseContract("project/.opencode/rules/edge-case-ready-harness.md")
 validateDashboardMirror("project/.agent-runtime/current/dashboard/task-matrix.json")
 validateDashboardStatus("project/.agent-runtime/current/dashboard/status.md")
 validateSchemaCatalog()
+validateRouteEqualityFixtures()
+validateHostGlobalReplication()
 validateEdgeCaseMatrix("project/.agent-runtime/current/tests/edge-case-test-matrix.json")
 validateAgentMetadataCompleteness()
 validateOperationalAndBoundaryRules()

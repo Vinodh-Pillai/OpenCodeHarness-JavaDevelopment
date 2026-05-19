@@ -56,37 +56,37 @@
   "small_model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
   "agent": {
     "build": {
-      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "plan": {
-      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "general": {
-      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "explore": {
-      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "compaction": {
-      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "summary": {
-      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     },
     "title": {
-      "model": "local-llm/sakamakismile/Huihui-Qwen3.6-27B-abliterated-NVFP4-MTP",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "medium",
       "textVerbosity": "low"
     }

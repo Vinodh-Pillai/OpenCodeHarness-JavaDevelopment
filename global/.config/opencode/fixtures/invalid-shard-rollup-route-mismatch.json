@@ -1,0 +1,29 @@
+{
+  "parent_task_id": "fixture-parent-invalid",
+  "agent": "tester",
+  "accepted_findings": [],
+  "rejected_findings": [],
+  "conflicts": [],
+  "dependencies_discovered": [],
+  "blocked_shards": [],
+  "workflow_stage": "functional_test",
+  "next_role": "developer",
+  "next_workflow_stage": "implementation",
+  "handoff_payload": {
+    "from_agent": "tester",
+    "to_agent": "product-owner",
+    "workflow_stage": "functional_test",
+    "next_workflow_stage": "implementation",
+    "required_tool": "cf_run_matrix_record_handoff_and_start",
+    "orchestrator_action": "record_handoff",
+    "team_id": "harness",
+    "scope": "Invalid shard rollup fixture",
+    "expectations": "Validator must reject because next_role and payload to_agent differ.",
+    "artifact_paths": [],
+    "acceptance_criteria": ["Mismatch is detected."],
+    "contracts": ["project/.opencode/schemas/shard-rollup.schema.json"],
+    "happy_paths": [],
+    "edge_cases": ["Mismatched next role."],
+    "reinitiation_reason": ""
+  }
+}

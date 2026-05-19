@@ -1,0 +1,29 @@
+{
+  "parent_task_id": "fixture-parent",
+  "agent": "tester",
+  "accepted_findings": ["Shard receipts are merged."],
+  "rejected_findings": [],
+  "conflicts": [],
+  "dependencies_discovered": [],
+  "blocked_shards": [],
+  "workflow_stage": "functional_test",
+  "next_role": "developer",
+  "next_workflow_stage": "implementation",
+  "handoff_payload": {
+    "from_agent": "tester",
+    "to_agent": "developer",
+    "workflow_stage": "functional_test",
+    "next_workflow_stage": "implementation",
+    "required_tool": "cf_run_matrix_record_handoff_and_start",
+    "orchestrator_action": "record_handoff",
+    "team_id": "harness",
+    "scope": "Shard rollup fixture",
+    "expectations": "Developer receives merged shard findings.",
+    "artifact_paths": ["project/.agent-runtime/current/shards/fixture-parent/rollup.json"],
+    "acceptance_criteria": ["Rollup route fields match payload fields."],
+    "contracts": ["project/.opencode/schemas/shard-rollup.schema.json"],
+    "happy_paths": ["Parent performs one downstream handoff after rollup."],
+    "edge_cases": ["Mismatched payload route is rejected."],
+    "reinitiation_reason": ""
+  }
+}

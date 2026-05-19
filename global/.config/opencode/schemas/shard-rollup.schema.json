@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Shard Rollup",
+  "type": "object",
+  "required": ["parent_task_id", "agent", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "workflow_stage", "next_role", "next_workflow_stage", "handoff_payload"],
+  "properties": {
+    "parent_task_id": { "type": "string" },
+    "agent": { "type": "string", "description": "Must equal handoff_payload.from_agent." },
+    "accepted_findings": { "type": "array", "items": { "type": "string" } },
+    "rejected_findings": { "type": "array", "items": { "type": "string" } },
+    "conflicts": { "type": "array", "items": { "type": "string" } },
+    "dependencies_discovered": { "type": "array", "items": { "type": "string" } },
+    "blocked_shards": { "type": "array", "items": { "type": "string" } },
+    "workflow_stage": { "type": "string", "description": "Must equal handoff_payload.workflow_stage." },
+    "next_role": { "type": "string", "description": "Must equal handoff_payload.to_agent." },
+    "next_workflow_stage": { "type": "string", "description": "Must equal handoff_payload.next_workflow_stage." },
+    "handoff_payload": {
+      "type": "object",
+      "required": ["from_agent", "to_agent", "workflow_stage", "next_workflow_stage", "required_tool", "orchestrator_action", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"],
+      "properties": {
+        "from_agent": { "type": "string", "minLength": 1 },
+        "to_agent": { "type": "string", "minLength": 1 },
+        "workflow_stage": { "type": "string", "minLength": 1 },
+        "next_workflow_stage": { "type": "string", "minLength": 1 },
+        "required_tool": { "const": "cf_run_matrix_record_handoff_and_start" },
+        "orchestrator_action": { "const": "record_handoff" },
+        "team_id": { "type": "string", "minLength": 1 },
+        "scope": { "type": "string", "minLength": 1 },
+        "expectations": { "type": "string", "minLength": 1 },
+        "artifact_paths": { "type": "array", "items": { "type": "string" } },
+        "acceptance_criteria": { "type": "array", "items": { "type": "string" } },
+        "contracts": { "type": "array", "items": { "type": "string" } },
+        "happy_paths": { "type": "array", "items": { "type": "string" } },
+        "edge_cases": { "type": "array", "items": { "type": "string" } },
+        "reinitiation_reason": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

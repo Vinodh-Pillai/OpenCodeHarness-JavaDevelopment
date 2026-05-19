@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Task Packet",
+  "type": "object",
+  "required": ["run_id", "task_id", "agent", "immediate_parent_agent", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "workflow_stage", "next_role", "next_workflow_stage", "acceptance_criteria", "validation", "artifacts", "expected_handoff_artifacts", "handoff_contract", "review_owner", "risk_level", "consensus_needs", "stop_condition", "stuck_detection", "restart_policy"],
+  "properties": {
+    "run_id": {"type": "string", "minLength": 1},
+    "task_id": {"type": "string", "minLength": 1},
+    "parent_task_id": {"type": "string"},
+    "agent": {"type": "string", "minLength": 1, "description": "Must equal handoff_contract.from_agent."},
+    "immediate_parent_agent": {"type": "string", "minLength": 1},
+    "objective": {"type": "string", "minLength": 1},
+    "selected_folder": {"type": "string", "minLength": 1},
+    "read_scope": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "edit_scope": {"type": "array", "items": {"type": "string"}},
+    "execute_scope": {"type": "array", "items": {"type": "string"}},
+    "workflow_stage": {"type": "string", "minLength": 1, "description": "Must equal handoff_contract.workflow_stage."},
+    "next_role": {"type": "string", "minLength": 1, "description": "Must equal handoff_contract.to_agent."},
+    "next_workflow_stage": {"type": "string", "minLength": 1, "description": "Must equal handoff_contract.next_workflow_stage."},
+    "acceptance_criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "validation": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "artifacts": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "expected_handoff_artifacts": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "handoff_contract": {
+      "type": "object",
+      "required": ["from_agent", "to_agent", "workflow_stage", "next_workflow_stage", "required_tool", "orchestrator_action", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"],
+      "properties": {
+        "from_agent": {"type": "string", "minLength": 1},
+        "to_agent": {"type": "string", "minLength": 1},
+        "workflow_stage": {"type": "string", "minLength": 1},
+        "next_workflow_stage": {"type": "string", "minLength": 1},
+        "required_tool": {"const": "cf_run_matrix_record_handoff_and_start"},
+        "orchestrator_action": {"const": "record_handoff"},
+        "team_id": {"type": "string", "minLength": 1},
+        "scope": {"type": "string", "minLength": 1},
+        "expectations": {"type": "string", "minLength": 1},
+        "artifact_paths": {"type": "array", "items": {"type": "string"}},
+        "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+        "contracts": {"type": "array", "items": {"type": "string"}},
+        "happy_paths": {"type": "array", "items": {"type": "string"}},
+        "edge_cases": {"type": "array", "items": {"type": "string"}},
+        "reinitiation_reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "review_owner": {"type": "string", "minLength": 1},
+    "risk_level": {"enum": ["low", "medium", "high"]},
+    "consensus_needs": {"type": "array", "items": {"type": "string"}},
+    "stop_condition": {"type": "string", "minLength": 1},
+    "configuration_sources": {"type": "array", "items": {"type": "string"}},
+    "forbidden_assumptions": {"type": "array", "items": {"type": "string"}},
+    "stuck_detection": {
+      "type": "object",
+      "required": ["max_idle_minutes", "missing_handoff_is_stuck", "requires_parent_restart_decision"],
+      "properties": {
+        "max_idle_minutes": {"type": "integer", "minimum": 1},
+        "missing_handoff_is_stuck": {"type": "boolean"},
+        "requires_parent_restart_decision": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "restart_policy": {
+      "type": "object",
+      "required": ["immediate_parent_restarts_stuck_subagent", "record_reinitiation_reason", "supersede_previous_session"],
+      "properties": {
+        "immediate_parent_restarts_stuck_subagent": {"type": "boolean"},
+        "record_reinitiation_reason": {"type": "boolean"},
+        "supersede_previous_session": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

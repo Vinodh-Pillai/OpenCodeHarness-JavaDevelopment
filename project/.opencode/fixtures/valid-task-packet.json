@@ -1,0 +1,52 @@
+{
+  "run_id": "fixture-run",
+  "task_id": "fixture-task",
+  "parent_task_id": "fixture-parent",
+  "agent": "staff-engineer",
+  "immediate_parent_agent": "product-owner",
+  "objective": "Prepare a developer-ready harness task packet.",
+  "selected_folder": "project",
+  "read_scope": ["project/.opencode/**"],
+  "edit_scope": ["project/.opencode/**"],
+  "execute_scope": ["node tools/validate_opencode_harness.js"],
+  "workflow_stage": "principal_technical_review",
+  "next_role": "developer",
+  "next_workflow_stage": "developer_ready_story",
+  "acceptance_criteria": ["Route fields are consistent with handoff contract."],
+  "validation": ["node tools/validate_opencode_harness.js"],
+  "artifacts": ["project/.agent-runtime/current/sessions/fixture-task/staff-engineer.json"],
+  "expected_handoff_artifacts": ["project/.agent-runtime/current/handoffs/pending/fixture-task/handoff.json"],
+  "handoff_contract": {
+    "from_agent": "staff-engineer",
+    "to_agent": "developer",
+    "workflow_stage": "principal_technical_review",
+    "next_workflow_stage": "developer_ready_story",
+    "required_tool": "cf_run_matrix_record_handoff_and_start",
+    "orchestrator_action": "record_handoff",
+    "team_id": "harness",
+    "scope": "Harness task packet fixture",
+    "expectations": "Developer receives a consistent handoff contract.",
+    "artifact_paths": ["project/.agent-runtime/current/sessions/fixture-task/staff-engineer.json"],
+    "acceptance_criteria": ["Route fields match handoff fields."],
+    "contracts": ["project/.opencode/schemas/task-packet.schema.json"],
+    "happy_paths": ["Validator accepts matching route and handoff fields."],
+    "edge_cases": ["Validator rejects mismatched route and handoff fields."],
+    "reinitiation_reason": ""
+  },
+  "review_owner": "staff-engineer",
+  "risk_level": "low",
+  "consensus_needs": [],
+  "stop_condition": "handoff_recorded",
+  "configuration_sources": ["project/.opencode/config/chain-of-command.json"],
+  "forbidden_assumptions": ["Do not infer downstream role from chat memory."],
+  "stuck_detection": {
+    "max_idle_minutes": 30,
+    "missing_handoff_is_stuck": true,
+    "requires_parent_restart_decision": true
+  },
+  "restart_policy": {
+    "immediate_parent_restarts_stuck_subagent": true,
+    "record_reinitiation_reason": true,
+    "supersede_previous_session": true
+  }
+}

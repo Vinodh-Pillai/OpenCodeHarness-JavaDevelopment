@@ -1,0 +1,49 @@
+{
+  "run_id": "fixture-run",
+  "task_id": "fixture-task-illegal-route-tuple",
+  "agent": "staff-engineer",
+  "immediate_parent_agent": "product-owner",
+  "objective": "Demonstrate illegal route tuple rejection.",
+  "selected_folder": "project",
+  "read_scope": ["project/.opencode/**"],
+  "edit_scope": ["project/.opencode/**"],
+  "execute_scope": ["node tools/validate_opencode_harness.js"],
+  "workflow_stage": "team_lld",
+  "next_role": "developer",
+  "next_workflow_stage": "principal_technical_review",
+  "acceptance_criteria": ["Validator rejects role/stage cross-product not listed in route_contracts."],
+  "validation": ["node tools/validate_opencode_harness.js"],
+  "artifacts": ["project/.agent-runtime/current/sessions/fixture-task-illegal-route-tuple/staff-engineer.json"],
+  "expected_handoff_artifacts": ["project/.agent-runtime/current/handoffs/pending/fixture-task-illegal-route-tuple/handoff.json"],
+  "handoff_contract": {
+    "from_agent": "staff-engineer",
+    "to_agent": "developer",
+    "workflow_stage": "team_lld",
+    "next_workflow_stage": "principal_technical_review",
+    "required_tool": "cf_run_matrix_record_handoff_and_start",
+    "orchestrator_action": "record_handoff",
+    "team_id": "harness",
+    "scope": "Invalid route tuple fixture",
+    "expectations": "Validator must reject because the role and stage pair is not a valid tuple.",
+    "artifact_paths": [],
+    "acceptance_criteria": ["Illegal route tuple is detected."],
+    "contracts": ["project/.opencode/config/chain-of-command.json"],
+    "happy_paths": [],
+    "edge_cases": ["Legal role pair and legal stage pair but illegal combined tuple."],
+    "reinitiation_reason": ""
+  },
+  "review_owner": "staff-engineer",
+  "risk_level": "low",
+  "consensus_needs": [],
+  "stop_condition": "validation_rejected",
+  "stuck_detection": {
+    "max_idle_minutes": 30,
+    "missing_handoff_is_stuck": true,
+    "requires_parent_restart_decision": true
+  },
+  "restart_policy": {
+    "immediate_parent_restarts_stuck_subagent": true,
+    "record_reinitiation_reason": true,
+    "supersede_previous_session": true
+  }
+}
