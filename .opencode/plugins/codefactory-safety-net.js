@@ -76,13 +76,13 @@ export const CodeFactorySafetyNet = async () => {
         }
       }
 
-      if (input.tool === "cf_run_matrix_record_shard_result" || input.tool === "cf_run_matrix_create_shard" || input.tool === "cf_run_matrix_rollup_shards") {
+      if (input.tool === "cf_run_matrix_record_shard_result" || input.tool === "cf_run_matrix_create_shard" || input.tool === "cf_run_matrix_create_shard_and_start" || input.tool === "cf_run_matrix_rollup_shards") {
         const role = args.agent || agentRole
         if (args.agent && args.agent !== agentRole) throw new Error(`CodeFactorySafetyNet blocked shard operation: ${agentRole} cannot act as ${args.agent}`)
         if (["visioner", "pir-initiator", "interactive-agent"].includes(role)) throw new Error(`${role} may not create same-role shards`)
       }
 
-      if (input.tool === "cf_orchestrator_evaluate_transition" || input.tool === "cf_run_matrix_record_handoff") {
+      if (input.tool === "cf_orchestrator_evaluate_transition" || input.tool === "cf_run_matrix_record_handoff" || input.tool === "cf_run_matrix_record_handoff_and_start") {
         const from = args.from_role || args.from_agent || args.actor_role || agentRole
         const to = args.to_role || args.to_agent
         const allowed = allowedTaskTargets[from] || []

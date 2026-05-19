@@ -189,6 +189,10 @@ function requireNonEmpty(value: unknown, label: string) {
   throw new Error(`cf_orchestrator denied handoff: missing ${label}`)
 }
 
+function newSessionId(role: string) {
+  return `${role}-${Date.now()}`
+}
+
 function findTask(matrix: { tasks: MatrixTask[] }, taskId: string) {
   return matrix.tasks.find((row) => row.task_id === taskId)
 }
@@ -305,6 +309,99 @@ export const record_handoff = tool({
   },
 })
 
+export const record_handoff_and_start = tool({
+  description: "Atomically record a handoff and advance the allowed direct receiver to running.",
+  args: {
+    selected_folder: tool.schema.string(),
+    task_id: tool.schema.string(),
+    from_agent: tool.schema.string(),
+    to_agent: tool.schema.string(),
+    summary: tool.schema.string(),
+    required_action: tool.schema.string(),
+    evidence: tool.schema.array(tool.schema.string()).default([]),
+    blockers: tool.schema.array(tool.schema.string()).default([]),
+    workflow_stage: tool.schema.enum(workflowStageValues),
+    next_workflow_stage: tool.schema.enum(workflowStageValues),
+    team_id: tool.schema.string(),
+    scope: tool.schema.string(),
+    expectations: tool.schema.string(),
+    artifact_paths: tool.schema.array(tool.schema.string()),
+    acceptance_criteria: tool.schema.array(tool.schema.string()),
+    contracts: tool.schema.array(tool.schema.string()),
+    happy_paths: tool.schema.array(tool.schema.string()),
+    edge_cases: tool.schema.array(tool.schema.string()),
+    reinitiation_reason: tool.schema.string().default(""),
+    from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running"),
+    to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff"),
+    receiver_session_id: tool.schema.string().optional(),
+    claim_id: tool.schema.string().optional(),
+    override_artifact: tool.schema.string().optional(),
+  },
+  async execute(args) {
+    requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const { matrixPath, matrix } = await readMatrix(projectRoot)
+    requireNoShardHandoff(matrix, args.task_id)
+    const existing = matrix.tasks.find((task) => task.task_id === args.task_id && task.status === "handoff")
+    let handoffPath = ""
+    let handoffBody: Record<string, unknown>
+    if (existing) {
+      const pendingDir = toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/pending/${args.task_id}`)
+      const glob = new Bun.Glob("*.json")
+      const matches = [] as string[]
+      for await (const file of glob.scan(pendingDir)) matches.push(file)
+      const match = matches.find((file) => file.includes(`${args.from_agent}-to-${args.to_agent}`)) || matches[0]
+      if (!match) throw new Error("cf_orchestrator denied handoff_and_start: task is already handoff but no pending handoff file exists")
+      handoffPath = `${pendingDir}/${match}`
+      handoffBody = await readJson(handoffPath, {}) as Record<string, unknown>
+    } else {
+      const actualFromStatus = requireRunningForHandoff(matrix, args.task_id, args.from_agent, args.from_status as Status | undefined)
+      requireTransition(actualFromStatus, args.to_status, args.from_agent, args.override_artifact)
+      requireStageTransition(args.workflow_stage as WorkflowStage, args.next_workflow_stage as WorkflowStage, args.from_agent, args.override_artifact)
+      for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"] as const) requireNonEmpty(args[field], field)
+      const dir = toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/pending/${args.task_id}`)
+      await ensureDir(dir)
+      handoffPath = `${dir}/${Date.now()}-${args.from_agent}-to-${args.to_agent}.json`
+      handoffBody = { ...args, from_status: actualFromStatus, lifecycle_status: "pending", created_at: new Date().toISOString() }
+      await Bun.write(handoffPath, JSON.stringify(handoffBody, null, 2))
+    }
+
+    let receiverTask = findTask(matrix, args.task_id)
+    if (!receiverTask || receiverTask.agent === args.from_agent) {
+      receiverTask = {
+        task_id: args.task_id,
+        parent_task_id: args.task_id,
+        session_id: args.receiver_session_id || newSessionId(args.to_agent),
+        agent: args.to_agent,
+        status: "ready",
+        selected_folder: args.selected_folder,
+        role_folder: args.to_agent,
+        read_scope: [],
+        edit_scope: [],
+        required_action: args.required_action,
+        acceptance_criteria: args.acceptance_criteria,
+        evidence: [],
+        retry_count: 0,
+        immediate_parent_agent: args.from_agent,
+      }
+      matrix.tasks.push(receiverTask)
+    }
+    if (receiverTask.agent !== args.to_agent) throw new Error(`cf_orchestrator denied handoff_and_start: receiver task owner is ${receiverTask.agent}, not ${args.to_agent}`)
+    if (receiverTask.status === "ready") requireTransition("ready", "claimed", args.to_agent)
+    else if (receiverTask.status === "handoff") requireTransition("handoff", "claimed", args.to_agent)
+    else if (receiverTask.status !== "claimed" && receiverTask.status !== "running") requireTransition(receiverTask.status as Status, "claimed", args.to_agent)
+    if (receiverTask.status !== "running") {
+      receiverTask.status = "claimed"
+      requireTransition("claimed", "running", args.to_agent)
+      receiverTask.status = "running"
+    }
+    receiverTask.session_id = args.receiver_session_id || receiverTask.session_id || newSessionId(args.to_agent)
+    receiverTask.updated_at = new Date().toISOString()
+    await writeMatrix(matrixPath, matrix)
+    return JSON.stringify({ handoff_path: handoffPath, handoff: handoffBody, receiver_task: receiverTask, started: true, claim_id: args.claim_id || `auto-${Date.now()}` }, null, 2)
+  },
+})
+
 export const create_shard = tool({
   description: "Create a same-role shard task. Shards produce receipts only; parent owns downstream handoff.",
   args: {
@@ -365,6 +462,64 @@ export const create_shard = tool({
     const path = `${dir}/task.json`
     await Bun.write(path, JSON.stringify(body, null, 2))
     return JSON.stringify({ path, task: shardTask }, null, 2)
+  },
+})
+
+export const create_shard_and_start = tool({
+  description: "Atomically create a same-role shard task and advance it to running.",
+  args: {
+    selected_folder: tool.schema.string(),
+    parent_task_id: tool.schema.string(),
+    shard_id: tool.schema.string(),
+    agent: tool.schema.string(),
+    session_id: tool.schema.string(),
+    objective: tool.schema.string(),
+    read_scope: tool.schema.array(tool.schema.string()),
+    edit_scope: tool.schema.array(tool.schema.string()).default([]),
+    execute_scope: tool.schema.array(tool.schema.string()).default([]),
+    dependency_inputs: tool.schema.array(tool.schema.string()).default([]),
+    expected_outputs: tool.schema.array(tool.schema.string()),
+    merge_owner: tool.schema.string(),
+    acceptance_criteria: tool.schema.array(tool.schema.string()),
+    stop_condition: tool.schema.string().default("receipt_written"),
+  },
+  async execute(args) {
+    requireShardCapable(args.agent)
+    if (args.merge_owner !== args.agent) throw new Error("cf_orchestrator denied shard: merge_owner must match same-role parent agent")
+    const projectRoot = resolveProjectRoot(args.selected_folder)
+    const { matrixPath, matrix } = await readMatrix(projectRoot)
+    const parent = findTask(matrix, args.parent_task_id)
+    if (parent && parent.agent !== args.agent) throw new Error(`cf_orchestrator denied shard: parent owner is ${parent.agent}, not ${args.agent}`)
+    const taskId = `${args.parent_task_id}::${args.shard_id}`
+    if (findTask(matrix, taskId)) throw new Error("cf_orchestrator denied shard: shard already exists")
+    const shardTask: MatrixTask = {
+      task_id: taskId,
+      parent_task_id: args.parent_task_id,
+      session_id: args.session_id,
+      agent: args.agent,
+      status: "running",
+      selected_folder: args.selected_folder,
+      role_folder: args.agent,
+      read_scope: args.read_scope,
+      edit_scope: args.edit_scope,
+      required_action: args.objective,
+      acceptance_criteria: args.acceptance_criteria,
+      evidence: [],
+      retry_count: 0,
+      immediate_parent_agent: args.agent,
+      is_shard: true,
+      shard_id: args.shard_id,
+      merge_owner: args.merge_owner,
+      updated_at: new Date().toISOString(),
+    }
+    matrix.tasks.push(shardTask)
+    await writeMatrix(matrixPath, matrix)
+    const dir = toRuntimePath(projectRoot, `.agent-runtime/current/shards/${args.parent_task_id}/${args.shard_id}`)
+    await ensureDir(dir)
+    const body = { ...args, task_id: taskId, no_downstream_handoff: true, status: "running", created_at: new Date().toISOString(), started: true }
+    const path = `${dir}/task.json`
+    await Bun.write(path, JSON.stringify(body, null, 2))
+    return JSON.stringify({ path, task: shardTask, started: true }, null, 2)
   },
 })
 

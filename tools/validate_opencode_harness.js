@@ -213,7 +213,9 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
     "isHandoffPath",
     "legacy root handoff json",
     "processedPathFor",
+    "record_handoff_and_start",
     "create_shard",
+    "create_shard_and_start",
     "record_shard_result",
     "rollup_shards",
     "no_downstream_handoff",
@@ -247,10 +249,12 @@ function validateSafetyNet(relativePath) {
   for (const required of [
     "cf_orchestrator_evaluate_transition",
     "cf_run_matrix_record_handoff",
+    "cf_run_matrix_record_handoff_and_start",
     "blocked invalid handoff route",
     "may hand off only to",
     "blocked shard delegation",
     "cf_run_matrix_record_shard_result",
+    "cf_run_matrix_create_shard_and_start",
     "may not create same-role shards",
   ]) {
     assert(text.includes(required), `${relativePath}: missing handoff route safety-net check ${required}`)
@@ -280,7 +284,7 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "starting only an allowed direct child role or same-role shard", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "After the pending handoff is recorded", "only the immediate parent may start the allowed direct child role", "otherwise the handoff is incomplete", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Large scope is never a blocker", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_run_matrix_record_handoff_and_start", "cf_run_matrix_create_shard_and_start", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "After the pending handoff is recorded", "only the immediate parent may start the allowed direct child role", "otherwise the handoff is incomplete", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Large scope is never a blocker", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
@@ -492,7 +496,8 @@ function validateAgent(relativePath) {
   assert(text.includes("downstream next_role"), `${relativePath}: startup contract must force known downstream next_role`)
   assert(text.includes("stop condition"), `${relativePath}: startup contract must name stop condition`)
   assert(text.includes("A handoff file is not delegation"), `${relativePath}: startup contract must forbid artifact-only handoff`)
-  assert(text.includes("start only an allowed direct child role or same-role shard"), `${relativePath}: startup contract must restrict starts to direct command or same-role shards`)
+  assert(text.includes("cf_run_matrix_record_handoff_and_start"), `${relativePath}: startup contract must require atomic handoff/start tool`)
+  assert(text.includes("cf_run_matrix_create_shard_and_start"), `${relativePath}: startup contract must require atomic shard/start tool`)
   assert(text.includes("Never start agents outside your direct command"), `${relativePath}: startup contract must forbid out-of-chain starts`)
   assert(text.includes("Parent agents own retries"), `${relativePath}: startup contract must enforce parent-owned retries`)
   assert(text.includes("continue from there instead of starting from scratch"), `${relativePath}: restarted child must continue from previous artifacts`)
@@ -539,7 +544,7 @@ function validateSameRoleShardingPrompts() {
       if (!exists(file)) continue
       const text = readText(file)
       assert(text.includes("## Same-Role Sharding"), `${file}: missing same-role sharding section`)
-      assert(text.includes("cf_run_matrix_create_shard"), `${file}: shard-capable agent must use create_shard tool`)
+      assert(text.includes("cf_run_matrix_create_shard_and_start"), `${file}: shard-capable agent must use atomic create_shard_and_start tool`)
       assert(text.includes("cf_run_matrix_record_shard_result"), `${file}: shard-capable agent must use shard result tool`)
       assert(text.includes("cf_run_matrix_rollup_shards"), `${file}: shard-capable parent must roll up shards`)
       assert(text.includes("orchestrator/merge-owner"), `${file}: shard-capable agent must become orchestrator/merge-owner for large scope`)
