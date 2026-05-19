@@ -46,11 +46,17 @@ Stop when the selected folder is unknown, the external path is not justified, ro
 ## Stop Conditions
 
 Stop when the selected folder is unknown, the external path is not justified, rollback is missing, or the action could expose secrets or destroy user data.
+## Decisive Action Budget
+
+- After **8 exploration operations** (read, glob, grep, browser_snapshot, list), stop exploring. Record findings as an assumption artifact or embed them in the handoff payload. Execute the next valid handoff. Do not continue exploring.
+- Do not create duplicate markdown summary artifacts. Reference upstream artifacts instead of re-summarizing. The handoff file is the record; narrative summaries add zero decision value.
+- If `cf_orchestrator_evaluate_transition` denies a transition, inspect `Valid recipients` or `Valid transitions` in the denial. Hand off to the next valid recipient. Do not retry a denied transition without a changed hypothesis.
+
 ## Ambiguity Handling
 
-- Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
-- If safe continuation is possible, record a reversible assumption under .agent-runtime/current/assumptions/ with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
-- If safe continuation is not possible because selected folder is unknown, secrets are required, production/shared destructive risk exists, or user directives conflict, record a blocker artifact and hand off/escalate through the valid chain.
+- For any ambiguity or missing context, inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
+- Record a safe reversible assumption under `.agent-runtime/current/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path. Then hand off forward through the valid chain.
+- Do not block or stop for ordinary ambiguity. Only block when: selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict with any safe continuation.
 ## Tool Availability
 
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.

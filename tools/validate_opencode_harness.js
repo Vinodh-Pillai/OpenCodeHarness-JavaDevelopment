@@ -178,6 +178,8 @@ function validateOrchestratorTool(relativePath) {
     "developer cannot close its own implementation",
     "runtime-maintainer cannot make review or closure decisions",
     "orchestration_event_required",
+    "Valid recipients:",
+    "Valid transitions:",
   ]) {
     assert(text.includes(required), `${relativePath}: missing orchestrator behavior ${required}`)
   }
@@ -301,6 +303,19 @@ function validateChainOfCommand() {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
+  const allActiveAgents = ["project/.opencode/agents/visioner.md", "project/.opencode/agents/primary-planner.md", "project/.opencode/agents/principal-product-owner.md", "project/.opencode/agents/principal-planner.md", "project/.opencode/agents/principal-engineer.md", "project/.opencode/agents/pir-initiator.md", "project/.opencode/agents/product-owner.md", "project/.opencode/agents/staff-engineer.md", "project/.opencode/agents/developer.md", "project/.opencode/agents/code-reviewer.md", "project/.opencode/agents/tester.md", "project/.opencode/agents/ui-tester.md", "project/.opencode/agents/e2e-runner.md", "project/.opencode/agents/test-lead.md", "project/.opencode/agents/security-reviewer.md", "project/.opencode/agents/database-reviewer.md", "project/.opencode/agents/integration-agent.md", "project/.opencode/agents/release-agent.md", "project/.opencode/agents/runtime-maintainer.md", "project/.opencode/agents/interactive-agent.md", "project/.opencode/agents/consensus-agent.md", "project/.opencode/agents/feature-extractor.md", "project/.opencode/agents/product-strategist.md", "project/.opencode/agents/priority-council.md", "project/.opencode/agents/build-error-resolver.md", "project/.opencode/agents/cpp-build-resolver.md", "project/.opencode/agents/cpp-reviewer.md", "project/.opencode/agents/doc-updater.md", "project/.opencode/agents/docs-lookup.md", "project/.opencode/agents/go-build-resolver.md", "project/.opencode/agents/go-reviewer.md", "project/.opencode/agents/harness-optimizer.md", "project/.opencode/agents/java-build-resolver.md", "project/.opencode/agents/java-reviewer.md", "project/.opencode/agents/loop-operator.md", "project/.opencode/agents/python-reviewer.md", "project/.opencode/agents/python-reviewer-alt.md", "project/.opencode/agents/refactor-cleaner.md", "project/.opencode/agents/rust-reviewer.md", "project/.opencode/agents/tdd-guide.md"]
+  for (const agentPath of allActiveAgents) {
+    const agent = readText(agentPath)
+    assert(agent.includes("## Decisive Action Budget"), `${agentPath}: missing Decisive Action Budget section`)
+    assert(agent.includes("**8 exploration operations**"), `${agentPath}: missing 8-exploration budget`)
+    assert(new RegExp("do not retry a denied transition", "i").test(agent), `${agentPath}: missing denial guidance`)
+    assert(agent.includes("Hand off to the next valid recipient"), `${agentPath}: missing valid recipient handoff guidance`)
+    assert(agent.includes("Do not create duplicate markdown summary artifacts"), `${agentPath}: missing no-duplicate-summary rule`)
+    assert(agent.includes(".agent-runtime/current/assumptions/"), `${agentPath}: missing assumption artifact guidance`)
+    assert(agent.includes("hand off forward through the valid chain"), `${agentPath}: missing handoff-forward guidance`)
+    assert(agent.includes("Do not block or stop for ordinary ambiguity"), `${agentPath}: missing no-block-for-ambiguity rule`)
+    assert(agent.includes("Only block when"), `${agentPath}: missing limited-block-conditions rule`)
+  }
   for (const agentPath of ["project/.opencode/agents/primary-planner.md", "project/.opencode/agents/principal-product-owner.md", "project/.opencode/agents/principal-planner.md", "project/.opencode/agents/principal-engineer.md", "project/.opencode/agents/product-owner.md", "project/.opencode/agents/staff-engineer.md", "project/.opencode/agents/developer.md", "project/.opencode/agents/tester.md"]) {
     const agent = readText(agentPath)
     assert(agent.includes("immediately spawn the receiver with the OpenCode task tool"), `${agentPath}: missing required subagent spawn instruction`)
@@ -329,6 +344,10 @@ function validateChainOfCommand() {
   assert(config.enforcement.receiver_missing_handoff_failure_class === "missing_handoff", "chain-of-command.json: receivers must block as missing_handoff")
   assert(config.enforcement.policy_default === "deny", "chain-of-command.json: policy default must be deny")
   assert(config.enforcement.postgres_is_authoritative === true, "chain-of-command.json: PostgreSQL must remain authoritative")
+  assert(config.enforcement.planning_read_budget === 8, "chain-of-command.json: planning_read_budget must be 8")
+  assert(config.enforcement.assumption_before_block === true, "chain-of-command.json: assumption_before_block must be true")
+  assert(config.enforcement.denial_guides_handoff === true, "chain-of-command.json: denial_guides_handoff must be true")
+  assert(config.enforcement.direct_parent_spawn_required === true, "chain-of-command.json: direct_parent_spawn_required must be true")
   for (const field of ["workflow_stage", "next_workflow_stage", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria"]) {
     assert(config.required_handoff_fields.includes(field), `chain-of-command.json: missing required handoff field ${field}`)
   }

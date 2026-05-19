@@ -161,9 +161,18 @@ export const evaluate_transition = tool({
     const reasons: string[] = []
     const toRole = args.to_role || args.from_role
 
-    if (!canHandoff(args.from_role, toRole, args.override_artifact)) reasons.push(`${args.from_role} cannot hand off to ${toRole}`)
-    if (!canTransition(args.from_status as Status, args.to_status as Status, args.override_artifact, args.actor_role)) reasons.push(`invalid status transition ${args.from_status} -> ${args.to_status}`)
-    if (!canStageTransition(args.from_workflow_stage as WorkflowStage | undefined, args.to_workflow_stage as WorkflowStage | undefined, args.override_artifact, args.actor_role)) reasons.push(`invalid workflow stage transition ${args.from_workflow_stage} -> ${args.to_workflow_stage}`)
+    if (!canHandoff(args.from_role, toRole, args.override_artifact)) {
+      const validRecipients = (allowedHandoffs[args.from_role] || []).join(', ')
+      reasons.push(`${args.from_role} cannot hand off to ${toRole}. Valid recipients: ${validRecipients}`)
+    }
+    if (!canTransition(args.from_status as Status, args.to_status as Status, args.override_artifact, args.actor_role)) {
+      const validTransitions = (stateTransitions[args.from_status as Status] || []).join(', ')
+      reasons.push(`invalid status transition ${args.from_status} -> ${args.to_status}. Valid transitions: ${validTransitions}`)
+    }
+    if (!canStageTransition(args.from_workflow_stage as WorkflowStage | undefined, args.to_workflow_stage as WorkflowStage | undefined, args.override_artifact, args.actor_role)) {
+      const validStageTransitions = (args.from_workflow_stage ? (stageTransitions[args.from_workflow_stage as WorkflowStage] || []) : []).join(', ')
+      reasons.push(`invalid workflow stage transition ${args.from_workflow_stage} -> ${args.to_workflow_stage}. Valid transitions: ${validStageTransitions}`)
+    }
 
     if (args.from_role === "visioner" && toRole !== "primary-planner") reasons.push("visioner may only delegate to primary-planner")
     if (args.from_role === "primary-planner" && toRole !== "principal-product-owner") reasons.push("primary-planner must delegate requirements to principal-product-owner")

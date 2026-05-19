@@ -191,6 +191,10 @@
     "raw_task_without_orchestration_receipt": "invalid_non_closable",
     "receiver_missing_handoff_failure_class": "missing_handoff",
     "policy_default": "deny",
-    "postgres_is_authoritative": true
+    "postgres_is_authoritative": true,
+    "planning_read_budget": 8,
+    "assumption_before_block": true,
+    "denial_guides_handoff": true,
+    "direct_parent_spawn_required": true
   }
 }
