@@ -1,6 +1,10 @@
 {
   "parent_task_id": "fixture-parent",
   "agent": "tester",
+  "shard_count": 1,
+  "shard_ids": ["happy-path"],
+  "receipt_paths": ["project/.agent-runtime/current/shards/fixture-parent/happy-path/receipt.json"],
+  "all_shards_terminal": true,
   "accepted_findings": ["Shard receipts are merged."],
   "rejected_findings": [],
   "conflicts": [],
@@ -24,6 +28,15 @@
     "contracts": ["project/.opencode/schemas/shard-rollup.schema.json"],
     "happy_paths": ["Parent performs one downstream handoff after rollup."],
     "edge_cases": ["Mismatched payload route is rejected."],
-    "reinitiation_reason": ""
-  }
+    "reinitiation_reason": "",
+    "spawn_required": true,
+    "validation_evidence": ["project/.agent-runtime/current/validation/fixture-rollup.json"],
+    "retry_metadata": {
+      "retry_count": 0,
+      "max_retries": 2,
+      "immediate_parent_owner": "developer",
+      "siblings_continue": true
+    }
+  },
+  "parent_handoff_allowed": true
 }

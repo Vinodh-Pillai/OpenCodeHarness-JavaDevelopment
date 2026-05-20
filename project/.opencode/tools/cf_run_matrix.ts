@@ -131,6 +131,21 @@ function normalizeRuntimeArtifactPath(projectRoot: string, artifactPath: string)
   return normalized
 }
 
+function requireProjectRelativeList(projectRoot: string, values: unknown, label: string) {
+  if (!Array.isArray(values)) throw new Error(`cf_orchestrator denied path: ${label} must be an array of project-relative paths`)
+  for (const value of values) requireHarnessPath(String(value), projectRoot)
+}
+
+function requireHandoffPayloadPaths(projectRoot: string, payload: Record<string, unknown>) {
+  for (const label of ["artifact_paths", "evidence", "contracts", "validation_evidence"] as const) {
+    if (payload[label] !== undefined) requireProjectRelativeList(projectRoot, payload[label], label)
+  }
+}
+
+function receiptIncludes(receipt: string, expected: string) {
+  return receipt.includes(`"${expected}"`) || receipt.includes(expected)
+}
+
 function isHandoffPath(relativePath: string) {
   return relativePath.startsWith(".agent-runtime/current/handoffs/pending/") || /^\.agent-runtime\/current\/handoffs\/[^/]+\.json$/.test(relativePath)
 }
@@ -203,8 +218,26 @@ function requireNonEmpty(value: unknown, label: string) {
   throw new Error(`cf_orchestrator denied handoff: ${label} is required but ${got}${hint} Required fields: team_id, scope, expectations, artifact_paths, acceptance_criteria. Optional (default []): contracts, happy_paths, edge_cases.`)
 }
 
-function requireOrchestrationReceipt(value: unknown, action: string) {
+function requireOrchestrationReceipt(value: unknown, action: string, expected?: Record<string, string>) {
   if (typeof value !== "string" || !value.trim()) throw new Error(`cf_orchestrator denied ${action}: orchestration_receipt from cf_orchestrator_evaluate_transition is required before runtime mutation`)
+  const text = value.trim()
+  if (!receiptIncludes(text, "allowed") || text.includes('"allowed":false')) throw new Error(`cf_orchestrator denied ${action}: orchestration_receipt must be a structured allowed receipt from cf_orchestrator_evaluate_transition`)
+  for (const [field, expectedValue] of Object.entries(expected || {})) {
+    if (!receiptIncludes(text, expectedValue)) throw new Error(`cf_orchestrator denied ${action}: orchestration_receipt does not match ${field}=${expectedValue}`)
+  }
+}
+
+function editScopesOverlap(left: string, right: string) {
+  const a = left.replace(/\\/g, "/").replace(/\/+$/, "")
+  const b = right.replace(/\\/g, "/").replace(/\/+$/, "")
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+}
+
+function requireNoDeveloperShardOverlap(matrix: { tasks: MatrixTask[] }, parentTaskId: string, editScope: string[]) {
+  for (const existing of matrix.tasks.filter((task) => task.parent_task_id === parentTaskId && task.is_shard && task.agent === "developer")) {
+    const overlap = existing.edit_scope.some((existingScope) => editScope.some((scope) => editScopesOverlap(existingScope, scope)))
+    if (overlap) throw new Error("cf_orchestrator denied shard: developer shard edit_scope overlaps an existing shard")
+  }
 }
 
 function newSessionId(role: string) {
@@ -270,7 +303,7 @@ export const upsert_task = tool({
     }).describe("Task object with all required fields."),
   },
   async execute(args) {
-    requireOrchestrationReceipt(args.task.orchestration_receipt, "task upsert")
+    requireOrchestrationReceipt(args.task.orchestration_receipt, "task upsert", { task_id: args.task.task_id, action: "upsert_task" })
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     const task = { ...args.task, updated_at: new Date().toISOString() } as MatrixTask
@@ -312,9 +345,10 @@ export const record_handoff = tool({
     orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required before every handoff."),
   },
   async execute(args) {
-    requireOrchestrationReceipt(args.orchestration_receipt, "handoff")
+    requireOrchestrationReceipt(args.orchestration_receipt, "handoff", { task_id: args.task_id, action: "record_handoff", from_role: args.from_agent, to_role: args.to_agent })
     requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
     const projectRoot = resolveProjectRoot(args.selected_folder)
+    requireHandoffPayloadPaths(projectRoot, args as Record<string, unknown>)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     requireNoShardHandoff(matrix, args.task_id)
     const actualFromStatus = requireRunningForHandoff(matrix, args.task_id, args.from_agent, args.from_status as Status | undefined)
@@ -361,9 +395,10 @@ export const record_handoff_and_start = tool({
     orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
-    requireOrchestrationReceipt(args.orchestration_receipt, "handoff_and_start")
+    requireOrchestrationReceipt(args.orchestration_receipt, "handoff_and_start", { task_id: args.task_id, action: "record_handoff", from_role: args.from_agent, to_role: args.to_agent })
     requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
     const projectRoot = resolveProjectRoot(args.selected_folder)
+    requireHandoffPayloadPaths(projectRoot, args as Record<string, unknown>)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     requireNoShardHandoff(matrix, args.task_id)
     const claimId = args.claim_id || `auto-${Date.now()}`
@@ -454,19 +489,14 @@ export const create_shard = tool({
     orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
-    requireOrchestrationReceipt(args.orchestration_receipt, "shard creation")
+    requireOrchestrationReceipt(args.orchestration_receipt, "shard creation", { task_id: args.parent_task_id, action: "assign_child_task", from_role: args.agent, to_role: args.agent })
     requireShardCapable(args.agent)
     if (args.merge_owner !== args.agent) throw new Error("cf_orchestrator denied shard: merge_owner must match same-role parent agent")
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     const parent = findTask(matrix, args.parent_task_id)
     if (parent && parent.agent !== args.agent) throw new Error(`cf_orchestrator denied shard: parent owner is ${parent.agent}, not ${args.agent}`)
-    if (args.agent === "developer") {
-      for (const existing of matrix.tasks.filter((task) => task.parent_task_id === args.parent_task_id && task.is_shard && task.agent === "developer")) {
-        const overlap = existing.edit_scope.some((scope) => args.edit_scope.includes(scope))
-        if (overlap) throw new Error("cf_orchestrator denied shard: developer shard edit_scope overlaps an existing shard")
-      }
-    }
+    if (args.agent === "developer") requireNoDeveloperShardOverlap(matrix, args.parent_task_id, args.edit_scope)
     const taskId = `${args.parent_task_id}::${args.shard_id}`
     const shardTask: MatrixTask = {
       task_id: taskId,
@@ -492,7 +522,7 @@ export const create_shard = tool({
     await writeMatrix(matrixPath, matrix)
     const dir = toRuntimePath(projectRoot, `.agent-runtime/current/shards/${args.parent_task_id}/${args.shard_id}`)
     await ensureDir(dir)
-    const body = { ...args, task_id: taskId, no_downstream_handoff: true, status: "ready", created_at: new Date().toISOString() }
+    const body = { ...args, task_id: taskId, parent_agent: args.agent, same_role_shard: true, no_downstream_handoff: true, spawn_required: true, status: "ready", created_at: new Date().toISOString() }
     const path = `${dir}/task.json`
     await Bun.write(path, JSON.stringify(body, null, 2))
     return JSON.stringify({ path, task: shardTask }, null, 2)
@@ -519,13 +549,14 @@ export const create_shard_and_start = tool({
     orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
-    requireOrchestrationReceipt(args.orchestration_receipt, "shard creation")
+    requireOrchestrationReceipt(args.orchestration_receipt, "shard creation", { task_id: args.parent_task_id, action: "assign_child_task", from_role: args.agent, to_role: args.agent })
     requireShardCapable(args.agent)
     if (args.merge_owner !== args.agent) throw new Error("cf_orchestrator denied shard: merge_owner must match same-role parent agent")
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     const parent = findTask(matrix, args.parent_task_id)
     if (parent && parent.agent !== args.agent) throw new Error(`cf_orchestrator denied shard: parent owner is ${parent.agent}, not ${args.agent}`)
+    if (args.agent === "developer") requireNoDeveloperShardOverlap(matrix, args.parent_task_id, args.edit_scope)
     const taskId = `${args.parent_task_id}::${args.shard_id}`
     if (findTask(matrix, taskId)) throw new Error("cf_orchestrator denied shard: shard already exists")
     const shardTask: MatrixTask = {
@@ -552,7 +583,7 @@ export const create_shard_and_start = tool({
     await writeMatrix(matrixPath, matrix)
     const dir = toRuntimePath(projectRoot, `.agent-runtime/current/shards/${args.parent_task_id}/${args.shard_id}`)
     await ensureDir(dir)
-    const body = { ...args, task_id: taskId, no_downstream_handoff: true, status: "running", created_at: new Date().toISOString(), started: true }
+    const body = { ...args, task_id: taskId, parent_agent: args.agent, same_role_shard: true, no_downstream_handoff: true, spawn_required: true, status: "running", created_at: new Date().toISOString(), started: true }
     const path = `${dir}/task.json`
     await Bun.write(path, JSON.stringify(body, null, 2))
     return JSON.stringify({ path, task: shardTask, started: true }, null, 2)
@@ -576,7 +607,7 @@ export const record_shard_result = tool({
     orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
-    requireOrchestrationReceipt(args.orchestration_receipt, "shard result")
+    requireOrchestrationReceipt(args.orchestration_receipt, "shard result", { task_id: args.parent_task_id, action: "record_review", from_role: args.agent, to_role: args.agent })
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrixPath, matrix } = await readMatrix(projectRoot)
     const taskId = `${args.parent_task_id}::${args.shard_id}`
@@ -590,7 +621,7 @@ export const record_shard_result = tool({
     const dir = toRuntimePath(projectRoot, `.agent-runtime/current/shards/${args.parent_task_id}/${args.shard_id}`)
     await ensureDir(dir)
     const path = `${dir}/receipt.json`
-    const body = { ...args, task_id: taskId, no_downstream_handoff: true, created_at: new Date().toISOString() }
+    const body = { ...args, task_id: taskId, validation_evidence: args.evidence, retry_metadata: { retry_count: 0, max_retries: 0 }, no_downstream_handoff: true, receipt_written: true, created_at: new Date().toISOString() }
     await Bun.write(path, JSON.stringify(body, null, 2))
     return JSON.stringify({ path, body }, null, 2)
   },
@@ -613,19 +644,25 @@ export const rollup_shards = tool({
     orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
-    requireOrchestrationReceipt(args.orchestration_receipt, "shard rollup")
+    requireOrchestrationReceipt(args.orchestration_receipt, "shard rollup", { task_id: args.parent_task_id, action: "record_handoff", from_role: args.agent, to_role: args.next_role })
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const { matrix } = await readMatrix(projectRoot)
     const parent = findTask(matrix, args.parent_task_id)
     if (parent && parent.agent !== args.agent) throw new Error(`cf_orchestrator denied shard rollup: parent owner is ${parent.agent}, not ${args.agent}`)
     requireHandoff(args.agent, args.next_role)
+    if (args.handoff_payload.from_agent !== args.agent) throw new Error("cf_orchestrator denied shard rollup: handoff_payload.from_agent must match rollup agent")
+    if (args.handoff_payload.to_agent !== args.next_role) throw new Error("cf_orchestrator denied shard rollup: handoff_payload.to_agent must match next_role")
+    if (args.handoff_payload.next_workflow_stage !== args.next_workflow_stage) throw new Error("cf_orchestrator denied shard rollup: handoff_payload.next_workflow_stage must match next_workflow_stage")
+    requireHandoffPayloadPaths(projectRoot, args.handoff_payload as Record<string, unknown>)
     const shards = matrix.tasks.filter((task) => task.parent_task_id === args.parent_task_id && task.is_shard)
+    if (shards.length === 0) throw new Error("cf_orchestrator denied shard rollup: no shard receipts exist for parent task")
     const unfinished = shards.filter((task) => !["done", "blocked", "failed"].includes(task.status))
     if (unfinished.length) throw new Error(`cf_orchestrator denied shard rollup: unfinished shards ${unfinished.map((task) => task.shard_id).join(", ")}`)
     const dir = toRuntimePath(projectRoot, `.agent-runtime/current/shards/${args.parent_task_id}`)
     await ensureDir(dir)
     const path = `${dir}/rollup.json`
-    const body = { ...args, shard_count: shards.length, shard_ids: shards.map((task) => task.shard_id), created_at: new Date().toISOString() }
+    const receiptPaths = shards.map((task) => `.agent-runtime/current/shards/${args.parent_task_id}/${task.shard_id}/receipt.json`)
+    const body = { ...args, shard_count: shards.length, shard_ids: shards.map((task) => task.shard_id), receipt_paths: receiptPaths, all_shards_terminal: true, parent_handoff_allowed: true, created_at: new Date().toISOString() }
     await Bun.write(path, JSON.stringify(body, null, 2))
     return JSON.stringify({ path, body }, null, 2)
   },
@@ -643,7 +680,7 @@ export const claim_handoff = tool({
     orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
-    requireOrchestrationReceipt(args.orchestration_receipt, "handoff claim")
+    requireOrchestrationReceipt(args.orchestration_receipt, "handoff claim", { task_id: args.task_id, action: "record_handoff", to_role: args.receiving_agent })
     const projectRoot = resolveProjectRoot(args.selected_folder)
     const handoffRelativePath = normalizeRuntimeArtifactPath(projectRoot, args.handoff_path)
     if (!isHandoffPath(handoffRelativePath)) throw new Error("cf_orchestrator denied handoff claim: handoff must be under handoffs/pending or a legacy root handoff json")
@@ -710,7 +747,7 @@ export const record_retry = tool({
     orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
-    requireOrchestrationReceipt(args.orchestration_receipt, "retry")
+    requireOrchestrationReceipt(args.orchestration_receipt, "retry", { task_id: args.task_id, action: "retry", from_role: args.failed_agent, to_role: args.failed_agent })
     if (args.actor_role !== args.immediate_parent_agent) throw new Error("cf_orchestrator denied retry: retry decision must be made by immediate parent role")
     if (args.retry_count >= args.max_retries) throw new Error("cf_orchestrator denied retry: retry count exceeds or equals max retries")
     requireTransition(args.from_status, "retrying", args.actor_role)

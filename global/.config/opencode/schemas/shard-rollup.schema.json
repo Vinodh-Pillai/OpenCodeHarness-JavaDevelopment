@@ -2,10 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CodeFactory Shard Rollup",
   "type": "object",
-  "required": ["parent_task_id", "agent", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "workflow_stage", "next_role", "next_workflow_stage", "handoff_payload"],
+  "required": ["parent_task_id", "agent", "shard_count", "shard_ids", "receipt_paths", "all_shards_terminal", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "workflow_stage", "next_role", "next_workflow_stage", "handoff_payload", "parent_handoff_allowed"],
   "properties": {
     "parent_task_id": { "type": "string" },
     "agent": { "type": "string", "description": "Must equal handoff_payload.from_agent." },
+    "shard_count": { "type": "integer", "minimum": 1 },
+    "shard_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "receipt_paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "all_shards_terminal": { "const": true },
     "accepted_findings": { "type": "array", "items": { "type": "string" } },
     "rejected_findings": { "type": "array", "items": { "type": "string" } },
     "conflicts": { "type": "array", "items": { "type": "string" } },
@@ -16,7 +20,7 @@
     "next_workflow_stage": { "type": "string", "description": "Must equal handoff_payload.next_workflow_stage." },
     "handoff_payload": {
       "type": "object",
-      "required": ["from_agent", "to_agent", "workflow_stage", "next_workflow_stage", "required_tool", "orchestrator_action", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason"],
+      "required": ["from_agent", "to_agent", "workflow_stage", "next_workflow_stage", "required_tool", "orchestrator_action", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason", "spawn_required", "validation_evidence", "retry_metadata"],
       "properties": {
         "from_agent": { "type": "string", "minLength": 1 },
         "to_agent": { "type": "string", "minLength": 1 },
@@ -32,9 +36,25 @@
         "contracts": { "type": "array", "items": { "type": "string" } },
         "happy_paths": { "type": "array", "items": { "type": "string" } },
         "edge_cases": { "type": "array", "items": { "type": "string" } },
-        "reinitiation_reason": { "type": "string" }
+        "reinitiation_reason": { "type": "string" },
+        "spawn_required": { "type": "boolean" },
+        "validation_evidence": { "type": "array", "items": { "type": "string" } },
+        "retry_metadata": {
+          "type": "object",
+          "required": ["retry_count", "max_retries", "immediate_parent_owner"],
+          "properties": {
+            "retry_count": { "type": "integer", "minimum": 0 },
+            "max_retries": { "type": "integer", "minimum": 0 },
+            "failure_class": { "type": "string" },
+            "immediate_parent_owner": { "type": "string", "minLength": 1 },
+            "recovery_artifact": { "type": "string" },
+            "siblings_continue": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
-    }
+    },
+    "parent_handoff_allowed": { "const": true }
   }
 }

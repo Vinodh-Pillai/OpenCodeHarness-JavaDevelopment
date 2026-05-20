@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CodeFactory Chain Of Command",
   "type": "object",
-  "required": ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "route_contracts", "state_transitions", "required_handoff_fields", "forbidden_actions", "completion_requirements", "model_responsibilities"],
+  "required": ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "route_contracts", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "same_role_sharding", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"],
   "properties": {
     "roles": {
       "type": "array",
@@ -55,6 +55,26 @@
       "items": {"type": "string"},
       "minItems": 1
     },
+    "suggested_handoff_fields": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "same_role_sharding": {
+      "type": "object",
+      "required": ["shard_capable_roles", "shard_forbidden_roles", "requires_parallel_first", "requires_same_role_child", "requires_no_downstream_handoff", "requires_parent_rollup_before_handoff", "required_shard_task_fields", "required_shard_receipt_fields", "required_rollup_fields"],
+      "properties": {
+        "shard_capable_roles": {"type": "array", "items": {"type": "string"}},
+        "shard_forbidden_roles": {"type": "array", "items": {"type": "string"}},
+        "requires_parallel_first": {"type": "boolean"},
+        "requires_same_role_child": {"type": "boolean"},
+        "requires_no_downstream_handoff": {"type": "boolean"},
+        "requires_parent_rollup_before_handoff": {"type": "boolean"},
+        "required_shard_task_fields": {"type": "array", "items": {"type": "string"}},
+        "required_shard_receipt_fields": {"type": "array", "items": {"type": "string"}},
+        "required_rollup_fields": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
     "forbidden_actions": {
       "type": "array",
       "items": {"type": "string"}
@@ -70,6 +90,22 @@
       "properties": {
         "planning_and_validation": {"type": "string"},
         "implementation": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "enforcement": {
+      "type": "object",
+      "required": ["orchestration_receipt_required_for", "raw_task_without_orchestration_receipt", "receiver_missing_handoff_failure_class", "policy_default", "postgres_is_authoritative", "planning_read_budget", "assumption_before_block", "denial_guides_handoff", "direct_parent_spawn_required"],
+      "properties": {
+        "orchestration_receipt_required_for": {"type": "array", "items": {"type": "string"}},
+        "raw_task_without_orchestration_receipt": {"type": "string"},
+        "receiver_missing_handoff_failure_class": {"type": "string"},
+        "policy_default": {"type": "string"},
+        "postgres_is_authoritative": {"type": "boolean"},
+        "planning_read_budget": {"type": "integer"},
+        "assumption_before_block": {"type": "boolean"},
+        "denial_guides_handoff": {"type": "boolean"},
+        "direct_parent_spawn_required": {"type": "boolean"}
       },
       "additionalProperties": false
     }

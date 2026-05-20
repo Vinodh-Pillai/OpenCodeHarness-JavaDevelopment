@@ -31,7 +31,15 @@
     "contracts": ["project/.opencode/schemas/task-packet.schema.json"],
     "happy_paths": ["Validator accepts matching route and handoff fields."],
     "edge_cases": ["Validator rejects mismatched route and handoff fields."],
-    "reinitiation_reason": ""
+    "reinitiation_reason": "",
+    "spawn_required": true,
+    "validation_evidence": ["project/.agent-runtime/current/validation/fixture-task.json"],
+    "retry_metadata": {
+      "retry_count": 0,
+      "max_retries": 2,
+      "immediate_parent_owner": "product-owner",
+      "siblings_continue": true
+    }
   },
   "review_owner": "staff-engineer",
   "risk_level": "low",

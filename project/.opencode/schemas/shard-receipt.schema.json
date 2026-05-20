@@ -2,18 +2,33 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CodeFactory Shard Receipt",
   "type": "object",
-  "required": ["parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "findings", "dependencies_discovered", "blockers", "recommended_parent_action", "no_downstream_handoff"],
+  "required": ["task_id", "parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "validation_evidence", "findings", "dependencies_discovered", "blockers", "retry_metadata", "recommended_parent_action", "no_downstream_handoff", "receipt_written", "created_at"],
   "properties": {
+    "task_id": { "type": "string", "minLength": 1 },
     "parent_task_id": { "type": "string" },
     "shard_id": { "type": "string" },
     "agent": { "type": "string" },
     "status": { "enum": ["completed", "blocked", "failed"] },
     "summary": { "type": "string" },
     "evidence": { "type": "array", "items": { "type": "string" } },
+    "validation_evidence": { "type": "array", "items": { "type": "string" } },
     "findings": { "type": "array", "items": { "type": "string" } },
     "dependencies_discovered": { "type": "array", "items": { "type": "string" } },
     "blockers": { "type": "array", "items": { "type": "string" } },
+    "retry_metadata": {
+      "type": "object",
+      "required": ["retry_count", "max_retries"],
+      "properties": {
+        "retry_count": { "type": "integer", "minimum": 0 },
+        "max_retries": { "type": "integer", "minimum": 0 },
+        "failure_class": { "type": "string" },
+        "recovery_artifact": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "recommended_parent_action": { "enum": ["continue", "split_more", "block", "handoff"] },
-    "no_downstream_handoff": { "const": true }
+    "no_downstream_handoff": { "const": true },
+    "receipt_written": { "const": true },
+    "created_at": { "type": "string", "minLength": 1 }
   }
 }

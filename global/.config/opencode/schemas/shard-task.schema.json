@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Shard Task",
+  "type": "object",
+  "required": ["selected_folder", "task_id", "parent_task_id", "shard_id", "parent_agent", "agent", "same_role_shard", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "merge_owner", "no_downstream_handoff", "spawn_required", "stop_condition", "orchestration_receipt"],
+  "properties": {
+    "selected_folder": { "type": "string", "minLength": 1 },
+    "task_id": { "type": "string", "minLength": 1 },
+    "parent_task_id": { "type": "string" },
+    "shard_id": { "type": "string" },
+    "parent_agent": { "type": "string", "minLength": 1 },
+    "agent": { "type": "string" },
+    "same_role_shard": { "const": true },
+    "objective": { "type": "string" },
+    "read_scope": { "type": "array", "items": { "type": "string" } },
+    "edit_scope": { "type": "array", "items": { "type": "string" } },
+    "execute_scope": { "type": "array", "items": { "type": "string" } },
+    "dependency_inputs": { "type": "array", "items": { "type": "string" } },
+    "expected_outputs": { "type": "array", "items": { "type": "string" } },
+    "merge_owner": { "type": "string" },
+    "no_downstream_handoff": { "const": true },
+    "spawn_required": { "const": true },
+    "stop_condition": { "type": "string" },
+    "orchestration_receipt": { "type": "string", "minLength": 1 }
+  }
+}
