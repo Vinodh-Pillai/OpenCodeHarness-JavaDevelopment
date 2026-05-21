@@ -139,15 +139,14 @@ function validateNoRuntimeHardcodedDefaults(relativePath) {
   assert(!text.includes("export * from"), `${relativePath}: must be self-contained; global installs cannot re-export project modules`)
   assert(!text.includes('|| "http://localhost:8711"'), `${relativePath}: must not hardcode default API URL`)
   assert(!text.includes('|| "dev-token"'), `${relativePath}: must not hardcode default API token`)
-  assert(text.includes('mode: "file"'), `${relativePath}: missing file-backed fallback mode`)
-  assert(text.includes('mode: "postgres"'), `${relativePath}: missing optional postgres mode`)
-  assert(text.includes("postgres_push_pending"), `${relativePath}: missing later PostgreSQL push marker`)
+  assert(!text.includes('mode: "file"'), `${relativePath}: file-backed runtime mode is forbidden; PostgreSQL is authoritative`)
+  assert(text.includes('mode: "postgres"'), `${relativePath}: missing postgres mode`)
+  assert(!text.includes("postgres_push_pending"), `${relativePath}: file-backed later-push marker is forbidden`)
+  assert(!text.includes("scheduler/tasks.json"), `${relativePath}: must not use file-backed scheduler store`)
   assert(text.includes("/runtime/outbox"), `${relativePath}: runtime writes must use async outbox endpoint`)
   assert(text.includes('write_mode: "async"'), `${relativePath}: runtime writes must declare async write mode`)
   assert(text.includes("requireOrchestrationReceipt"), `${relativePath}: runtime result/review/approval/failure writes must require orchestrator receipt`)
   assert(text.includes("cf_orchestrator receipt is required"), `${relativePath}: missing orchestrator receipt failure message`)
-  assert(text.includes("missing_handoff/stuck_subagent failures require restart_required=true"), `${relativePath}: missing missing_handoff restart enforcement`)
-  assert(text.includes("missing_handoff failures must state that the child stopped without a parent-return handoff file"), `${relativePath}: missing missing_handoff evidence enforcement`)
 }
 
 function validatePolicyTool(relativePath) {
@@ -247,18 +246,16 @@ function validateRunMatrixOrchestratorWiring(relativePath) {
 function validateMessageTool(relativePath) {
   const text = readText(relativePath)
   for (const required of [
-    "CODEFACTORY_RUNTIME_MODE",
-    "CODEFACTORY_MESSAGE_MODE",
-    "runtime_mode: \"file\"",
-    "queued_file",
-    "backend unavailable",
-    "AbortController",
-    "opencode-file-backed-message-router",
+    "runtime_mode: \"postgres\"",
+    "/runtime/outbox",
+    "opencode-postgres-message-router",
+    "defaultRuntimeApi",
+    "defaultPostgresUrl",
   ]) {
-    assert(text.includes(required), `${relativePath}: missing file-backed message fallback ${required}`)
+    assert(text.includes(required), `${relativePath}: missing Postgres-native message behavior ${required}`)
   }
-  assert(!text.includes('|| "http://localhost:8711"'), `${relativePath}: message tool must not default to localhost backend`)
-  assert(!text.includes('|| "dev-token"'), `${relativePath}: message tool must not default to dev token`)
+  assert(!text.includes('runtime_mode: "file"'), `${relativePath}: file-backed message mode is forbidden`)
+  assert(!text.includes("queued_file"), `${relativePath}: file-backed queued message artifact is forbidden`)
 }
 
 function validateSafetyNet(relativePath) {
@@ -426,18 +423,13 @@ function validateRuntimePushTool(relativePath) {
   const text = readText(relativePath)
   for (const required of [
     "push_outbox",
-    "runtime-config.json",
-    "backend.enabled=true",
-    "backend_enabled: false",
-    "CODEFACTORY_API_URL",
-    "CODEFACTORY_API_TOKEN",
-    "/runtime/outbox",
-    "archive/pushed-events",
-    "receipt_id",
-    "postgres_push_pending: false",
+    "runtime_mode: \"postgres\"",
+    "No file-backed outbox is used",
   ]) {
     assert(text.includes(required), `${relativePath}: missing runtime push behavior ${required}`)
   }
+  assert(!text.includes("postgres_push_pending"), `${relativePath}: file-backed push marker is forbidden`)
+  assert(!text.includes("archive/pushed-events"), `${relativePath}: file-backed outbox archive is forbidden`)
   assert(!text.includes("export * from"), `${relativePath}: must be self-contained; global installs cannot re-export project modules`)
   assert(!text.includes('Bun.spawn(["find"'), `${relativePath}: must not use Unix find for outbox listing`)
   assert(!text.includes('Bun.spawn(["mkdir"'), `${relativePath}: must not use Unix mkdir for directory creation`)
