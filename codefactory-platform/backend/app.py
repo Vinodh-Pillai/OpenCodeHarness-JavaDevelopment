@@ -90,13 +90,6 @@ def rows(cursor):
     return [dict(row) for row in cursor.fetchall()]
 
 
-def read_json(path, fallback):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return fallback
-
-
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
@@ -190,7 +183,8 @@ def enqueue_task(body):
     role = body.get("role") or body.get("to_agent") or body.get("agent_role")
     with connect() as conn:
         conn.execute("insert into runs(run_id, selected_folder, status, metadata) values (%s,%s,'active',%s::jsonb) on conflict (run_id) do update set resumed_at=now(), selected_folder=excluded.selected_folder", [run_id, body.get("selected_folder", "."), json.dumps(body.get("run_metadata", {}))])
-        task = conn.execute("insert into tasks(task_id, run_id, parent_task_id, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata) values (%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb) on conflict (task_id) do update set status='ready', role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, updated_at=now() returning *", [task_id, run_id, body.get("parent_task_id"), role, body.get("selected_folder", "."), body.get("workflow_stage"), body.get("next_workflow_stage"), json.dumps(body.get("read_scope", [])), json.dumps(body.get("edit_scope", [])), json.dumps(body.get("execute_scope", [])), body.get("required_action", ""), json.dumps(body.get("acceptance_criteria", [])), int(body.get("max_retries", 2)), json.dumps(body.get("metadata", {}))]).fetchone()
+        metadata = {**(body.get("metadata", {}) or {}), "source_of_truth": "postgres", "action_bias": {"execute_now": True, "enqueue_independent_tasks_immediately": True, "do_not_wait_for_full_plan": True}}
+        task = conn.execute("insert into tasks(task_id, run_id, parent_task_id, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata) values (%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb) on conflict (task_id) do update set status='ready', role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, updated_at=now() returning *", [task_id, run_id, body.get("parent_task_id"), role, body.get("selected_folder", "."), body.get("workflow_stage"), body.get("next_workflow_stage"), json.dumps(body.get("read_scope", [])), json.dumps(body.get("edit_scope", [])), json.dumps(body.get("execute_scope", [])), body.get("required_action", ""), json.dumps(body.get("acceptance_criteria", [])), int(body.get("max_retries", 2)), json.dumps(metadata)]).fetchone()
         if body.get("from_agent") and body.get("to_agent"):
             handoff_id = body.get("handoff_id") or f"handoff-{uuid.uuid4()}"
             conn.execute("insert into handoffs(handoff_id, run_id, task_id, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload) values (%s,%s,%s,%s,%s,'pending',%s,%s,%s::jsonb) on conflict (handoff_id) do update set payload=excluded.payload, lifecycle_status='pending'", [handoff_id, run_id, task_id, body["from_agent"], body["to_agent"], body.get("workflow_stage") or "unknown", body.get("next_workflow_stage") or "unknown", json.dumps(body)])
@@ -276,7 +270,7 @@ def scheduler_view():
             "ok": True,
             "source_of_truth": "postgres",
             "scheduler_state": scheduler[0] if scheduler else {},
-            "router_state": read_json(RUNTIME / "scheduler" / "router-state.json", {}),
+            "router_state": rows(conn.execute("select * from scheduler_state where scheduler_id='handoff-router' order by updated_at desc limit 1")),
             "runs": rows(conn.execute("select * from runs order by created_at desc limit 100")),
             "tasks": rows(conn.execute("select * from tasks order by updated_at desc limit 500")),
             "handoffs": rows(conn.execute("select * from handoffs order by created_at desc limit 500")),

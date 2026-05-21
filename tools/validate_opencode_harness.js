@@ -335,7 +335,7 @@ function validateChainOfCommand() {
     const agent = readText(agentPath)
     assert(agent.includes("cf_run_matrix_record_handoff_and_start") || agent.includes("cf_runtime_enqueue_task"), `${agentPath}: missing scheduler/direct handoff instruction`)
     assert(agent.includes("spawn_required: true|false"), `${agentPath}: missing explicit spawn_required route enforcement`)
-    assert(agent.includes("handoff_path") || agent.includes("DB-backed task"), `${agentPath}: missing handoff path or DB-backed task prompt requirement`)
+    assert(agent.includes("handoff_path") || agent.includes("DB-backed task") || agent.includes("DB enqueue"), `${agentPath}: missing handoff path or DB-backed task prompt requirement`)
     assert(agent.includes("do not claim handoff success") || agent.includes("receiver claim"), `${agentPath}: missing failed-spawn/receiver-claim requirement`)
   }
 
@@ -548,15 +548,21 @@ function validateSchedulerRuntime() {
     assert(readText("global/.config/opencode/tools/cf_runtime.ts").includes(required), `global/.config/opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
   }
   const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
-  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned", "source_of_truth: \"postgres\"", "select * from tasks where status in ('ready','retrying')"]) {
+  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned", "source_of_truth: \"postgres\"", "select * from tasks where status in ('ready','retrying')", "immediately enqueue it with cf_runtime_enqueue_task"]) {
     assert(scheduler.includes(required), `scheduler_daemon.js: missing scheduler behavior ${required}`)
   }
+  for (const forbidden of ["daemon-state.json", "scheduler.pid", "writeJson(statePath", "tasks.json"]) {
+    assert(!scheduler.includes(forbidden), `scheduler_daemon.js: forbidden file-backed scheduler state ${forbidden}`)
+  }
   const router = readText("codefactory-platform/backend/handoff_router.js")
-  for (const required of ["select * from handoffs", "opencode run --agent {role}", "router_spawned", "run-scheduler-worker", "source_of_truth: \"postgres\""]) {
+  for (const required of ["select * from handoffs", "handoff_route_ready", "scheduler_required", "source_of_truth: \"postgres\""]) {
     assert(router.includes(required), `handoff_router.js: missing intermediary routing behavior ${required}`)
   }
+  for (const forbidden of ["router-state.json", "router_spawned", "opencode run --agent {role}", "writeJson", "spawn("]) {
+    assert(!router.includes(forbidden), `handoff_router.js: router must not spawn workers or write file-backed state ${forbidden}`)
+  }
   const app = readText("codefactory-platform/backend/app.py")
-  for (const required of ["import psycopg", "source_of_truth\": \"postgres", "insert into tasks", "insert into handoffs", "select * from worker_processes", "runtime_outbox_events"]) {
+  for (const required of ["import psycopg", "source_of_truth\": \"postgres", "insert into tasks", "insert into handoffs", "select * from worker_processes", "runtime_outbox_events", "enqueue_independent_tasks_immediately", "do_not_wait_for_full_plan"]) {
     assert(app.includes(required), `app.py: missing Postgres-native backend behavior ${required}`)
   }
   const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
@@ -580,6 +586,8 @@ function validateSchedulerRuntime() {
   }
   const globalScheduler = readText("global/.config/opencode/scheduler/scheduler_daemon.js")
   assert(globalScheduler.includes("CODEFACTORY_SELECTED_FOLDER"), "global scheduler must support selected-folder runtime")
+  const globalRouter = readText("global/.config/opencode/scheduler/handoff_router.js")
+  assert(!globalRouter.includes("router_spawned"), "global router must not spawn workers directly")
   const globalRuntime = readJson("global/.config/opencode/config/runtime-config.json")
   assert(globalRuntime.postgres?.port === 55432, "global runtime-config.json must include local Postgres port")
   assert(globalRuntime.postgres?.default_url === "postgresql://codefactory@127.0.0.1:55432/codefactory", "global runtime-config.json must include local default Postgres URL")
@@ -771,9 +779,9 @@ function validateAgent(relativePath) {
   assert(text.includes("stop condition"), `${relativePath}: startup contract must name stop condition`)
   assert(text.includes("A handoff file is not delegation"), `${relativePath}: startup contract must forbid artifact-only handoff`)
   assert(text.includes("cf_run_matrix_record_handoff_and_start") || text.includes("cf_runtime_enqueue_task"), `${relativePath}: startup contract must require scheduler/direct handoff tool`)
-  assert(text.includes("cf_run_matrix_create_shard_and_start"), `${relativePath}: startup contract must require atomic shard/start tool`)
+  assert(text.includes("cf_run_matrix_create_shard_and_start") || text.includes("enqueue/create the shard as soon as the independent branch is identified"), `${relativePath}: startup contract must require immediate shard enqueue/create behavior`)
   assert(text.includes("spawn_required: true|false"), `${relativePath}: startup contract must require explicit spawn_required handoff flag`)
-  assert(text.includes("Never start agents outside your direct command"), `${relativePath}: startup contract must forbid out-of-chain starts`)
+  assert(text.includes("Never start agents outside your direct command") || text.includes("Do not call the OpenCode task tool as the handoff transport"), `${relativePath}: startup contract must forbid out-of-chain starts`)
   assert(text.includes("Parent agents own retries"), `${relativePath}: startup contract must enforce parent-owned retries`)
   assert(text.includes("classify the failure"), `${relativePath}: startup contract must classify child failure before retry`)
   assert(text.includes("spawn the replacement child itself"), `${relativePath}: startup contract must require parent to spawn replacement child`)

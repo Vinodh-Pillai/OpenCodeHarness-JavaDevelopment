@@ -7,8 +7,6 @@ const { Client } = require("pg")
 const root = path.resolve(process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd())
 const runtime = path.join(root, ".agent-runtime/current")
 const promptDir = path.join(runtime, "scheduler/prompts")
-const statePath = path.join(runtime, "scheduler/daemon-state.json")
-const pidFile = path.join(runtime, "scheduler/scheduler.pid")
 const config = {
   pollMs: Number(process.env.CODEFACTORY_SCHEDULER_POLL_MS || 5000),
   globalConcurrency: Number(process.env.CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY || 4),
@@ -16,11 +14,6 @@ const config = {
   launcherTemplate: process.env.CODEFACTORY_OPENCODE_WORKER_COMMAND || "opencode run --agent {role} --dir {selected_folder} --format json -f {prompt_file} run-scheduler-worker",
   postgresUrl: process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@127.0.0.1:55432/codefactory",
   once: process.argv.includes("--once")
-}
-
-async function writeJson(file, value) {
-  await fs.mkdir(path.dirname(file), { recursive: true })
-  await fs.writeFile(file, JSON.stringify(value, null, 2), "utf8")
 }
 
 function buildPrompt(task) {
@@ -32,8 +25,10 @@ function buildPrompt(task) {
     `selected_folder: ${task.selected_folder || "."}`,
     "runtime_reference: postgres tasks/handoffs tables",
     `session_reference: project/.agent-runtime/current/sessions/${task.task_id}/${task.role}.json`,
-    "Required first action: call cf_runtime_claim_task for this task and role before analysis or edits.",
-    "Then write heartbeat/progress with cf_runtime_heartbeat_task and finish with result, handoff, blocker, or failure artifact.",
+    "The worker_supervisor has already claimed this DB task before launching you.",
+    "First action: read the DB task/handoff context, write heartbeat/progress with cf_runtime_heartbeat_task, and execute the smallest independent action now.",
+    "When a new independent downstream task is identified, immediately enqueue it with cf_runtime_enqueue_task; do not wait for every branch to be planned or implemented.",
+    "Finish with result, handoff, blocker, or failure artifact through the runtime API.",
     retryContext ? `retry_context: ${JSON.stringify(retryContext)}` : "retry_context: none",
   ].join("\n")
 }
@@ -73,9 +68,6 @@ async function poll() {
     }
     const state = { scheduler_id: "local-scheduler", status: "running", last_poll_at: new Date().toISOString(), global_concurrency: config.globalConcurrency, role_concurrency: config.roleConcurrency, launcher_configured: Boolean(config.launcherTemplate), source_of_truth: "postgres" }
     await client.query("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ($1,'running',now(),now(),$2,$3::jsonb,$4::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [state.scheduler_id, config.globalConcurrency, JSON.stringify(config.roleConcurrency), JSON.stringify({ source_of_truth: "postgres", spawned })])
-    await writeJson(statePath, { ...state, spawned })
-    await fs.mkdir(path.dirname(pidFile), { recursive: true })
-    await fs.writeFile(pidFile, String(process.pid), "utf8")
     return spawned
   } finally {
     await client.end()
