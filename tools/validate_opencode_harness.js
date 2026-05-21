@@ -296,7 +296,8 @@ function validateBackendEnforcement() {
     "orchestrator denied transition",
     "/runtime/outbox",
     "/tasks/claim",
-    "CODEFACTORY_API_TOKEN is required",
+    "CODEFACTORY_API_TOKEN",
+    "local-dev",
   ]) {
     assert(app.includes(required), `backend/app.py: missing server-side enforcement ${required}`)
   }
@@ -555,12 +556,16 @@ function validateSchedulerRuntime() {
     assert(readText("global/.config/opencode/tools/cf_runtime.ts").includes(required), `global/.config/opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
   }
   const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
-  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "launcher_unconfigured", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned"]) {
+  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned", "source_of_truth: \"postgres\"", "select * from tasks where status in ('ready','retrying')"]) {
     assert(scheduler.includes(required), `scheduler_daemon.js: missing scheduler behavior ${required}`)
   }
   const router = readText("codefactory-platform/backend/handoff_router.js")
-  for (const required of ["handoffs/pending", "chain-of-command.json", "opencode run --agent {role}", "router_enqueued", "router_spawned", "run-scheduler-worker"]) {
+  for (const required of ["select * from handoffs", "opencode run --agent {role}", "router_spawned", "run-scheduler-worker", "source_of_truth: \"postgres\""]) {
     assert(router.includes(required), `handoff_router.js: missing intermediary routing behavior ${required}`)
+  }
+  const app = readText("codefactory-platform/backend/app.py")
+  for (const required of ["import psycopg", "source_of_truth\": \"postgres", "insert into tasks", "insert into handoffs", "select * from worker_processes", "runtime_outbox_events"]) {
+    assert(app.includes(required), `app.py: missing Postgres-native backend behavior ${required}`)
   }
   const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
   for (const required of ["postgresql://codefactory@127.0.0.1:55432/codefactory", "CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "setInterval", "update tasks set heartbeat_at", "update task_locks set heartbeat_at", "worker process exited without terminal result", "heartbeat_owner: \"worker_supervisor\""]) {
@@ -571,7 +576,7 @@ function validateSchedulerRuntime() {
     assert(bootstrap.includes(required), `runtime_bootstrap.py: missing bootstrap behavior ${required}`)
   }
   const docs = readText("docs/scheduler-runtime.md")
-  for (const required of ["python codefactory-platform/backend/runtime_bootstrap.py", "node codefactory-platform/backend/scheduler_daemon.js", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor.js", "heartbeats task, attempt, worker, and edit-lock leases on a timer"]) {
+  for (const required of ["python codefactory-platform/backend/runtime_bootstrap.py", "node codefactory-platform/backend/scheduler_daemon.js", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor.js", "heartbeats task, attempt, worker, and edit-lock leases on a timer", "PostgreSQL", "File artifacts are not authoritative"]) {
     assert(docs.includes(required), `docs/scheduler-runtime.md: missing operator note ${required}`)
   }
   const compose = readText("codefactory-platform/docker-compose.postgres.yml")

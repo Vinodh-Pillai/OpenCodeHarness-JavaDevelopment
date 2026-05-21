@@ -24,11 +24,8 @@ def main():
     compose = os.environ.get("CODEFACTORY_POSTGRES_COMPOSE")
     if compose:
         evidence["actions"].append(run(["docker", "compose", "-f", compose, "up", "-d", "postgres"]))
-    pg_url = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL")
-    if pg_url:
-        evidence["actions"].append(run(["psql", pg_url, "-v", "ON_ERROR_STOP=1", "-f", str(SCHEMA)]))
-    else:
-        evidence["actions"].append({"argv": ["psql", "<CODEFACTORY_PG_URL>", "-f", "codefactory-platform/backend/schema.sql"], "code": 0, "stdout_tail": "skipped: CODEFACTORY_PG_URL/DATABASE_URL not configured", "stderr_tail": ""})
+    pg_url = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@127.0.0.1:55432/codefactory"
+    evidence["actions"].append(run(["psql", pg_url, "-v", "ON_ERROR_STOP=1", "-f", str(SCHEMA)]))
     evidence["scheduler_configured"] = bool(os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND"))
     EVIDENCE.parent.mkdir(parents=True, exist_ok=True)
     EVIDENCE.write_text(__import__("json").dumps(evidence, indent=2), encoding="utf-8")

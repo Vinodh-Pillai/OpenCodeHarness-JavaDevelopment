@@ -1,6 +1,6 @@
 # Scheduler Runtime
 
-CodeFactory scheduler mode makes PostgreSQL the authoritative runtime state. Parent agents enqueue durable handoffs/tasks; receiver worker must claim and start its own task before analysis or edits.
+CodeFactory scheduler mode makes PostgreSQL the authoritative runtime state. Parent agents enqueue durable handoffs/tasks; receiver worker must claim and start its own task before analysis or edits. `.agent-runtime/current` is a mirror for prompts, logs, sessions, and dashboard evidence only.
 
 ## Runtime Setup
 
@@ -10,7 +10,7 @@ Run local Postgres from the harness Compose file:
 docker compose -f codefactory-platform/docker-compose.postgres.yml up -d postgres
 ```
 
-Run local setup after configuring `CODEFACTORY_PG_URL` or `DATABASE_URL`:
+Run local setup. If no database URL is configured, the bootstrap uses the local default `postgresql://codefactory@127.0.0.1:55432/codefactory`:
 
 ```text
 python codefactory-platform/backend/runtime_bootstrap.py
@@ -42,7 +42,9 @@ Run it continuously in a separate terminal before or during a factory run:
 node ~/.config/opencode/scheduler/scheduler_daemon.js
 ```
 
-Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template before spawning real workers. Supported placeholders are `{task_id}`, `{role}`, `{selected_folder}`, and `{prompt_file}`. If unset, the scheduler writes worker bootstrap prompts and records `launcher_unconfigured` instead of guessing an OpenCode CLI command.
+The scheduler and handoff router read `tasks`, `handoffs`, `worker_processes`, and `scheduler_state` from PostgreSQL. File artifacts are not authoritative.
+
+Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override the default worker launch command. Supported placeholders are `{task_id}`, `{role}`, `{selected_folder}`, and `{prompt_file}`. If unset, the scheduler uses `opencode run --agent {role} --dir {selected_folder} --format json -f {prompt_file} run-scheduler-worker`.
 
 ## Lifecycle
 

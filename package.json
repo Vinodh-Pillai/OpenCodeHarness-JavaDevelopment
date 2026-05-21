@@ -1,4 +1,7 @@
 {
+  "scripts": {
+    "validate": "node tools/validate_opencode_harness.js"
+  },
   "devDependencies": {
     "pg": "^8.21.0"
   }
