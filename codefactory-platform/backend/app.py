@@ -63,7 +63,7 @@ def required_token():
 
 
 def pg_url():
-    return os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@127.0.0.1:55432/codefactory"
+    return os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@192.168.4.102:30432/codefactory"
 
 
 def connect():

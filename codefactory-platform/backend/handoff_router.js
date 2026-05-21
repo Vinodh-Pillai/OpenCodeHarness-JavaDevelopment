@@ -6,7 +6,7 @@ const root = path.resolve(process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd
 const config = {
   once: process.argv.includes("--once"),
   pollMs: Number(process.env.CODEFACTORY_ROUTER_POLL_MS || 2000),
-  postgresUrl: process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@127.0.0.1:55432/codefactory",
+  postgresUrl: process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@192.168.4.102:30432/codefactory",
 }
 
 async function markRouteReady(client, task) {

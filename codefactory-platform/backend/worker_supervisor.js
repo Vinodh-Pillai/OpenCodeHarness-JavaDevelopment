@@ -6,7 +6,7 @@ const { Client } = require("pg")
 
 const root = path.resolve(process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd())
 const args = parseArgs(process.argv.slice(2))
-const connectionString = process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@127.0.0.1:55432/codefactory"
+const connectionString = process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@192.168.4.102:30432/codefactory"
 const heartbeatMs = Number(process.env.CODEFACTORY_WORKER_HEARTBEAT_MS || 30000)
 const leaseSeconds = Number(process.env.CODEFACTORY_WORKER_LEASE_SECONDS || 300)
 const launcherTemplate = process.env.CODEFACTORY_OPENCODE_WORKER_COMMAND || ""

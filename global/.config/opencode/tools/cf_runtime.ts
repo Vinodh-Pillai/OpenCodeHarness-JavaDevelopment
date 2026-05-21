@@ -5,7 +5,7 @@ type RuntimeConfig = { api: string; auth: string; mode: "postgres" }
 const runtimeRoot = "project/.agent-runtime/current"
 const defaultRuntimeApi = "http://127.0.0.1:8711"
 const defaultRuntimeAuth = "local-dev"
-const defaultPostgresUrl = "postgresql://codefactory@127.0.0.1:55432/codefactory"
+const defaultPostgresUrl = "postgresql://codefactory@192.168.4.102:30432/codefactory"
 
 function getConfig(): RuntimeConfig {
   process.env.CODEFACTORY_PG_URL ||= defaultPostgresUrl

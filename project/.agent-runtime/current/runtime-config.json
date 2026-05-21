@@ -1,15 +1,30 @@
 {
   "project_name": "codefactory-opencode-100x",
   "run_id": "RUN-LOCAL-001",
-  "runtime_mode": "file",
-  "force_file_mode": true,
+  "runtime_mode": "postgres",
+  "force_file_mode": false,
   "message_mode": "file",
   "backend": {
-    "enabled": false,
-    "source": "file-backed runtime is active until this is set true and CODEFACTORY_API_URL/CODEFACTORY_API_TOKEN are configured"
+    "enabled": true,
+    "source": "local Kubernetes Postgres NodePort is active; API URL/token remain environment-provided"
   },
   "postgres": {
-    "enabled": false,
-    "push_later": true
+    "enabled": true,
+    "host": "192.168.4.102",
+    "port": 30432,
+    "database": "codefactory",
+    "user": "codefactory",
+    "url_env": "CODEFACTORY_PG_URL",
+    "kubernetes_manifest": "codefactory-platform/kubernetes/postgres-dev.yaml",
+    "kubernetes_namespace": "codefactory-dev",
+    "kubernetes_service": "codefactory-postgres",
+    "local_auth": "trust",
+    "secret_values_redacted": true,
+    "push_later": false
+  },
+  "scheduler": {
+    "execution_transport": "scheduler",
+    "receiver_claim_required_for_started": true,
+    "launcher_template_env": "CODEFACTORY_OPENCODE_WORKER_COMMAND"
   }
 }

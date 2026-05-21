@@ -24,7 +24,7 @@ def main():
     compose = os.environ.get("CODEFACTORY_POSTGRES_COMPOSE")
     if compose:
         evidence["actions"].append(run(["docker", "compose", "-f", compose, "up", "-d", "postgres"]))
-    pg_url = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@127.0.0.1:55432/codefactory"
+    pg_url = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@192.168.4.102:30432/codefactory"
     evidence["actions"].append(run(["psql", pg_url, "-v", "ON_ERROR_STOP=1", "-f", str(SCHEMA)]))
     evidence["scheduler_configured"] = bool(os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND"))
     EVIDENCE.parent.mkdir(parents=True, exist_ok=True)

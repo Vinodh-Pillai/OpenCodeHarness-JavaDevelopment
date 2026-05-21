@@ -2,13 +2,15 @@
   "runtime_mode": "postgres",
   "postgres": {
     "enabled": true,
-    "host": "127.0.0.1",
-    "port": 55432,
+    "host": "192.168.4.102",
+    "port": 30432,
     "database": "codefactory",
     "user": "codefactory",
     "url_env": "CODEFACTORY_PG_URL",
-    "default_url": "postgresql://codefactory@127.0.0.1:55432/codefactory",
+    "default_url": "postgresql://codefactory@192.168.4.102:30432/codefactory",
     "local_auth": "trust",
+    "kubernetes_namespace": "codefactory-dev",
+    "kubernetes_service": "codefactory-postgres",
     "secret_values_redacted": true
   },
   "scheduler": {

@@ -1,0 +1,103 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: codefactory-dev
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: codefactory-postgres
+  namespace: codefactory-dev
+  labels:
+    app: codefactory-postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: codefactory-postgres
+  template:
+    metadata:
+      labels:
+        app: codefactory-postgres
+    spec:
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: codefactory
+            - name: POSTGRES_USER
+              value: codefactory
+            - name: POSTGRES_HOST_AUTH_METHOD
+              value: trust
+            - name: POSTGRES_INITDB_ARGS
+              value: --nosync
+          args:
+            - -c
+            - shared_buffers=16MB
+            - -c
+            - max_connections=40
+            - -c
+            - fsync=off
+            - -c
+            - synchronous_commit=off
+            - -c
+            - full_page_writes=off
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+              ephemeral-storage: 512Mi
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - codefactory
+                - -d
+                - codefactory
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - codefactory
+                - -d
+                - codefactory
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: postgres-data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: codefactory-postgres
+  namespace: codefactory-dev
+  labels:
+    app: codefactory-postgres
+spec:
+  type: NodePort
+  selector:
+    app: codefactory-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      nodePort: 30432

@@ -141,6 +141,7 @@ function validateNoRuntimeHardcodedDefaults(relativePath) {
   assert(!text.includes('|| "dev-token"'), `${relativePath}: must not hardcode default API token`)
   assert(!text.includes('mode: "file"'), `${relativePath}: file-backed runtime mode is forbidden; PostgreSQL is authoritative`)
   assert(text.includes('mode: "postgres"'), `${relativePath}: missing postgres mode`)
+  assert(text.includes("postgresql://codefactory@192.168.4.102:30432/codefactory"), `${relativePath}: runtime default must point to Kubernetes Postgres NodePort`)
   assert(!text.includes("postgres_push_pending"), `${relativePath}: file-backed later-push marker is forbidden`)
   assert(!text.includes("scheduler/tasks.json"), `${relativePath}: must not use file-backed scheduler store`)
   assert(text.includes("/runtime/outbox"), `${relativePath}: runtime writes must use async outbox endpoint`)
@@ -566,7 +567,7 @@ function validateSchedulerRuntime() {
     assert(app.includes(required), `app.py: missing Postgres-native backend behavior ${required}`)
   }
   const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
-  for (const required of ["postgresql://codefactory@127.0.0.1:55432/codefactory", "CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "setInterval", "update tasks set heartbeat_at", "update task_locks set heartbeat_at", "worker process exited without terminal result", "heartbeat_owner: \"worker_supervisor\""]) {
+  for (const required of ["postgresql://codefactory@192.168.4.102:30432/codefactory", "CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "setInterval", "update tasks set heartbeat_at", "update task_locks set heartbeat_at", "worker process exited without terminal result", "heartbeat_owner: \"worker_supervisor\""]) {
     assert(supervisor.includes(required), `worker_supervisor.js: missing non-LLM heartbeat behavior ${required}`)
   }
   const bootstrap = readText("codefactory-platform/backend/runtime_bootstrap.py")
@@ -574,8 +575,12 @@ function validateSchedulerRuntime() {
     assert(bootstrap.includes(required), `runtime_bootstrap.py: missing bootstrap behavior ${required}`)
   }
   const docs = readText("docs/scheduler-runtime.md")
-  for (const required of ["python codefactory-platform/backend/runtime_bootstrap.py", "node codefactory-platform/backend/scheduler_daemon.js", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor.js", "heartbeats task, attempt, worker, and edit-lock leases on a timer", "PostgreSQL", "File artifacts are not authoritative"]) {
+  for (const required of ["kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml", "postgresql://codefactory@192.168.4.102:30432/codefactory", "python codefactory-platform/backend/runtime_bootstrap.py", "node codefactory-platform/backend/scheduler_daemon.js", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor.js", "heartbeats task, attempt, worker, and edit-lock leases on a timer", "PostgreSQL", "File artifacts are not authoritative"]) {
     assert(docs.includes(required), `docs/scheduler-runtime.md: missing operator note ${required}`)
+  }
+  const k8s = readText("codefactory-platform/kubernetes/postgres-dev.yaml")
+  for (const required of ["namespace: codefactory-dev", "name: codefactory-postgres", "postgres:16-alpine", "POSTGRES_HOST_AUTH_METHOD", "nodePort: 30432", "emptyDir", "ephemeral-storage"]) {
+    assert(k8s.includes(required), `postgres-dev.yaml: missing Kubernetes Postgres behavior ${required}`)
   }
   const compose = readText("codefactory-platform/docker-compose.postgres.yml")
   for (const required of ["postgres:16-alpine", "container_name: codefactory-postgres", "55432", "POSTGRES_HOST_AUTH_METHOD: trust", "pg_isready"]) {
@@ -589,8 +594,9 @@ function validateSchedulerRuntime() {
   const globalRouter = readText("global/.config/opencode/scheduler/handoff_router.js")
   assert(!globalRouter.includes("router_spawned"), "global router must not spawn workers directly")
   const globalRuntime = readJson("global/.config/opencode/config/runtime-config.json")
-  assert(globalRuntime.postgres?.port === 55432, "global runtime-config.json must include local Postgres port")
-  assert(globalRuntime.postgres?.default_url === "postgresql://codefactory@127.0.0.1:55432/codefactory", "global runtime-config.json must include local default Postgres URL")
+  assert(globalRuntime.postgres?.host === "192.168.4.102", "global runtime-config.json must include Kubernetes Postgres host")
+  assert(globalRuntime.postgres?.port === 30432, "global runtime-config.json must include Kubernetes Postgres NodePort")
+  assert(globalRuntime.postgres?.default_url === "postgresql://codefactory@192.168.4.102:30432/codefactory", "global runtime-config.json must include Kubernetes default Postgres URL")
   assert(globalRuntime.scheduler?.worker_supervisor_script === "scheduler/worker_supervisor.js", "global runtime-config.json must include worker supervisor script")
   assert(globalRuntime.scheduler?.continuous_start_command === "node ~/.config/opencode/scheduler/handoff_router.js", "global runtime-config.json must include continuous router start command")
 }

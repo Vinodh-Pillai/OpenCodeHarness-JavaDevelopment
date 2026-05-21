@@ -4,13 +4,21 @@ CodeFactory scheduler mode makes PostgreSQL the authoritative runtime state. Par
 
 ## Runtime Setup
 
-Run local Postgres from the harness Compose file:
+Run local/dev Postgres in the connected Kubernetes cluster:
+
+```text
+kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml
+```
+
+The default database URL is `postgresql://codefactory@192.168.4.102:30432/codefactory`, exposed by the `codefactory-postgres` NodePort service in the `codefactory-dev` namespace.
+
+For isolated offline development, you can explicitly override `CODEFACTORY_PG_URL` and start the legacy local Compose service yourself:
 
 ```text
 docker compose -f codefactory-platform/docker-compose.postgres.yml up -d postgres
 ```
 
-Run local setup. If no database URL is configured, the bootstrap uses the local default `postgresql://codefactory@127.0.0.1:55432/codefactory`:
+Run local setup. If no database URL is configured, the bootstrap uses the Kubernetes default `postgresql://codefactory@192.168.4.102:30432/codefactory`:
 
 ```text
 python codefactory-platform/backend/runtime_bootstrap.py
@@ -18,7 +26,7 @@ python codefactory-platform/backend/runtime_bootstrap.py
 
 If `CODEFACTORY_POSTGRES_COMPOSE=codefactory-platform/docker-compose.postgres.yml`, setup starts its `postgres` service before applying `codefactory-platform/backend/schema.sql`.
 
-The committed Compose file is local-only and uses Postgres trust auth on the exposed dev port. Use a locked-down override for shared machines.
+The committed Kubernetes manifest is local/dev-only and uses Postgres trust auth on the exposed dev NodePort. Use a locked-down override for shared machines.
 
 ## Scheduler
 
@@ -34,7 +42,7 @@ For a global OpenCode install, use the mirrored scheduler script and point it at
 CODEFACTORY_SELECTED_FOLDER=. node ~/.config/opencode/scheduler/scheduler_daemon.js
 ```
 
-The global scheduler has a local default database URL of `postgresql://codefactory@127.0.0.1:55432/codefactory`, matching the committed local Postgres Compose service. Override `CODEFACTORY_PG_URL` only when using a different database.
+The global scheduler has a local/dev default database URL of `postgresql://codefactory@192.168.4.102:30432/codefactory`, matching the committed Kubernetes Postgres service. Override `CODEFACTORY_PG_URL` only when using a different database.
 
 Run it continuously in a separate terminal before or during a factory run:
 
