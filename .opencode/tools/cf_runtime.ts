@@ -3,17 +3,20 @@ import { mkdir } from "node:fs/promises"
 
 type RuntimeConfig = {
   api?: string
-  token?: string
+  auth?: string
   mode: "file" | "postgres"
 }
 
 const runtimeRoot = "project/.agent-runtime/current"
+const defaultRuntimeApi = "http://127.0.0.1:8080"
+const defaultRuntimeAuth = "local-dev"
+const defaultPostgresUrl = "postgresql://codefactory@127.0.0.1:55432/codefactory"
 
 function getConfig(): RuntimeConfig {
-  const api = process.env.CODEFACTORY_API_URL
-  const token = process.env.CODEFACTORY_API_TOKEN
-  if (!api || !token) return { mode: "file" }
-  return { api, token, mode: "postgres" }
+  process.env.CODEFACTORY_PG_URL ||= defaultPostgresUrl
+  const api = process.env.CODEFACTORY_API_URL || defaultRuntimeApi
+  const auth = process.env.CODEFACTORY_API_TOKEN || defaultRuntimeAuth
+  return { api, auth, mode: "postgres" }
 }
 
 async function request(path: string, body?: unknown) {
@@ -23,7 +26,7 @@ async function request(path: string, body?: unknown) {
     method: body ? "POST" : "GET",
     headers: {
       "content-type": "application/json",
-      "authorization": `Bearer ${config.token}`,
+      "authorization": `Bearer ${config.auth}`,
     },
     body: body ? JSON.stringify(body) : undefined,
   })
@@ -115,21 +118,82 @@ export const list_ready_tasks = tool({
 })
 
 export const claim_task = tool({
-  description: "Claim one ready task. Backend prevents duplicate claims when configured; file mode records a local claim artifact.",
+  description: "Claim one ready task. Backend prevents duplicate claims and sets started/running only after receiver claim; file mode records a local claim artifact.",
   args: {
     task_id: tool.schema.string().describe("Task id to claim."),
     agent_role: tool.schema.string().describe("Role claiming the task."),
     session_id: tool.schema.string().optional().describe("Optional OpenCode session id."),
+    worker_id: tool.schema.string().optional().describe("Scheduler worker id."),
+    claim_id: tool.schema.string().optional().describe("Claim id."),
+    lease_expires_at: tool.schema.string().optional().describe("Lease expiration timestamp."),
   },
   async execute(args, context) {
-    const body = { task_id: args.task_id, agent_role: args.agent_role, session_id: args.session_id || context.sessionID }
+    const body = { task_id: args.task_id, agent_role: args.agent_role, session_id: args.session_id || context.sessionID, worker_id: args.worker_id, claim_id: args.claim_id, lease_expires_at: args.lease_expires_at }
     const remote = await request("/tasks/claim", body)
     if (remote) return JSON.stringify({ ...runtimeModeSummary(), claim: remote }, null, 2)
 
     const path = `${runtimeRoot}/claims/${args.task_id}.json`
-    const claim = { ...body, status: "claimed", claimed_at: new Date().toISOString(), postgres_push_pending: true }
+    const sessionPath = `${runtimeRoot}/sessions/${args.task_id}/${args.agent_role}.json`
+    const claim = { ...body, status: "running", started: true, attempt: 1, claimed_at: new Date().toISOString(), heartbeat_at: new Date().toISOString(), postgres_push_pending: true }
     await writeJson(path, claim)
-    return JSON.stringify({ ...runtimeModeSummary(), claim_file: path, claim }, null, 2)
+    await writeJson(sessionPath, { task_id: args.task_id, role: args.agent_role, status: "running", claim_id: claim.claim_id, worker_id: claim.worker_id, session_id: claim.session_id, started_at: claim.claimed_at, db_backed: false })
+    return JSON.stringify({ ...runtimeModeSummary(), claim_file: path, session_artifact: sessionPath, claim }, null, 2)
+  },
+})
+
+export const enqueue_task = tool({
+  description: "Enqueue durable scheduler work. Parent writes ready/pending state only; receiver worker must claim before started/running evidence exists.",
+  args: {
+    run_id: tool.schema.string().optional(), task_id: tool.schema.string(), parent_task_id: tool.schema.string().optional(), from_agent: tool.schema.string(), to_agent: tool.schema.string(), selected_folder: tool.schema.string().default("."), workflow_stage: tool.schema.string(), next_workflow_stage: tool.schema.string(), required_action: tool.schema.string(), read_scope: tool.schema.array(tool.schema.string()).default([]), edit_scope: tool.schema.array(tool.schema.string()).default([]), execute_scope: tool.schema.array(tool.schema.string()).default([]), acceptance_criteria: tool.schema.array(tool.schema.string()).default([]), max_retries: tool.schema.number().default(2), orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition."),
+  },
+  async execute(args, context) {
+    requireOrchestrationReceipt(args)
+    const body = { ...args, role: args.to_agent, session_id: context.sessionID }
+    const remote = await request("/tasks/enqueue", body)
+    if (remote) return JSON.stringify({ ...runtimeModeSummary(), enqueue: remote, started: false }, null, 2)
+    const storePath = `${runtimeRoot}/scheduler/tasks.json`
+    const store = await readJson(storePath, { runs: {}, tasks: {}, handoffs: {}, attempts: {}, events: [], workers: {}, scheduler_state: {} }) as Record<string, any>
+    const now = new Date().toISOString()
+    store.runs[args.run_id || "local-run"] = store.runs[args.run_id || "local-run"] || { run_id: args.run_id || "local-run", selected_folder: args.selected_folder, status: "active", created_at: now }
+    store.tasks[args.task_id] = { task_id: args.task_id, run_id: args.run_id || "local-run", parent_task_id: args.parent_task_id, role: args.to_agent, selected_folder: args.selected_folder, status: "ready", workflow_stage: args.workflow_stage, next_workflow_stage: args.next_workflow_stage, read_scope: args.read_scope, edit_scope: args.edit_scope, execute_scope: args.execute_scope, required_action: args.required_action, acceptance_criteria: args.acceptance_criteria, attempt: 0, max_retries: args.max_retries, created_at: now, updated_at: now }
+    store.events.push({ event_id: `${Date.now()}-task_enqueued`, task_id: args.task_id, event_type: "task_enqueued", created_at: now })
+    await writeJson(storePath, store)
+    return JSON.stringify({ ...runtimeModeSummary(), queued_file: storePath, task: store.tasks[args.task_id], started: false, postgres_push_pending: true }, null, 2)
+  },
+})
+
+export const heartbeat_task = tool({
+  description: "Record receiver-owned task heartbeat/progress for scheduler leases.",
+  args: { task_id: tool.schema.string(), claim_id: tool.schema.string(), lease_expires_at: tool.schema.string().optional(), progress_step: tool.schema.string().optional(), files_touched: tool.schema.array(tool.schema.string()).default([]), commands_run: tool.schema.array(tool.schema.string()).default([]), bounded_logs: tool.schema.string().optional(), artifacts: tool.schema.array(tool.schema.string()).default([]) },
+  async execute(args, context) {
+    const body = { ...args, session_id: context.sessionID }
+    const remote = await request("/tasks/heartbeat", body)
+    if (remote) return JSON.stringify({ ...runtimeModeSummary(), heartbeat: remote }, null, 2)
+    const path = `${runtimeRoot}/progress/${args.task_id}-${Date.now()}.json`
+    await writeJson(path, { ...body, heartbeat_at: new Date().toISOString(), postgres_push_pending: true })
+    return JSON.stringify({ ...runtimeModeSummary(), progress_artifact: path, postgres_push_pending: true }, null, 2)
+  },
+})
+
+export const complete_task = tool({
+  description: "Complete receiver-owned scheduler work with terminal result evidence.",
+  args: { task_id: tool.schema.string(), claim_id: tool.schema.string(), status: tool.schema.enum(["completed", "blocked", "failed"]), summary: tool.schema.string(), files_changed: tool.schema.array(tool.schema.string()).default([]), commands_run: tool.schema.array(tool.schema.string()).default([]), artifacts: tool.schema.array(tool.schema.string()).default([]), bounded_logs: tool.schema.string().optional() },
+  async execute(args, context) {
+    const remote = await request("/tasks/complete", { ...args, session_id: context.sessionID })
+    if (remote) return JSON.stringify({ ...runtimeModeSummary(), result: remote }, null, 2)
+    return JSON.stringify(await enqueueRuntimeEvent({ event_type: "scheduler_task_complete", ...args }, context), null, 2)
+  },
+})
+
+export const reap_stale_tasks = tool({
+  description: "Scheduler stale/stuck recovery. Requeues work with retry context or blocks when retry budget is exhausted.",
+  args: { task_id: tool.schema.string().optional(), failure_class: tool.schema.enum(["stuck_subagent", "missing_handoff", "timeout", "model_failure", "unknown"]).default("stuck_subagent"), reason: tool.schema.string().default("lease expired or worker produced no terminal artifact"), recommended_strategy: tool.schema.string().default("restart with prior attempt context") },
+  async execute(args) {
+    const remote = await request("/scheduler/reap-stale", args)
+    if (remote) return JSON.stringify({ ...runtimeModeSummary(), recovery: remote }, null, 2)
+    const path = `${runtimeRoot}/scheduler/reap-${Date.now()}.json`
+    await writeJson(path, { ...args, status: "queued_for_backend_recovery", postgres_push_pending: true })
+    return JSON.stringify({ ...runtimeModeSummary(), recovery_artifact: path, postgres_push_pending: true }, null, 2)
   },
 })
 
@@ -221,6 +285,15 @@ export const record_failure = tool({
   },
   async execute(args, context) {
     requireOrchestrationReceipt(args)
+    if ((args.failure_class === "missing_handoff" || args.failure_class === "stuck_subagent") && !args.restart_required) {
+      throw new Error("missing_handoff/stuck_subagent failures require restart_required=true so the immediate parent respawns the child")
+    }
+    if (args.failure_class === "missing_handoff" && !String(args.restart_reason || "").match(/handoff/i)) {
+      throw new Error("missing_handoff failures must state that the child stopped without a parent-return handoff file")
+    }
+    if ((args.failure_class === "missing_handoff" || args.failure_class === "stuck_subagent") && !args.new_session_id) {
+      throw new Error("missing_handoff/stuck_subagent failures require new_session_id for the replacement child session")
+    }
     return JSON.stringify(await enqueueRuntimeEvent({ event_type: "failure", ...args }, context), null, 2)
   },
 })

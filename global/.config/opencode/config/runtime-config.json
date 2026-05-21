@@ -1,0 +1,28 @@
+{
+  "runtime_mode": "postgres",
+  "postgres": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 55432,
+    "database": "codefactory",
+    "user": "codefactory",
+    "url_env": "CODEFACTORY_PG_URL",
+    "default_url": "postgresql://codefactory@127.0.0.1:55432/codefactory",
+    "local_auth": "trust",
+    "secret_values_redacted": true
+  },
+  "scheduler": {
+    "execution_transport": "scheduler",
+    "receiver_claim_required_for_started": true,
+    "scheduler_script": "scheduler/scheduler_daemon.js",
+    "handoff_router_script": "scheduler/handoff_router.js",
+    "worker_supervisor_script": "scheduler/worker_supervisor.js",
+    "compose_file": "scheduler/docker-compose.postgres.yml",
+    "selected_folder_env": "CODEFACTORY_SELECTED_FOLDER",
+    "launcher_template_env": "CODEFACTORY_OPENCODE_WORKER_COMMAND",
+    "poll_ms_default": 5000,
+    "heartbeat_ms_default": 30000,
+    "lease_seconds_default": 300,
+    "continuous_start_command": "node ~/.config/opencode/scheduler/handoff_router.js"
+  }
+}

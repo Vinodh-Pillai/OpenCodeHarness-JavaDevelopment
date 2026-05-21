@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: codefactory-postgres
+    environment:
+      POSTGRES_DB: ${CODEFACTORY_POSTGRES_DB:-codefactory}
+      POSTGRES_USER: ${CODEFACTORY_POSTGRES_USER:-codefactory}
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "${CODEFACTORY_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - codefactory-postgres-data:/var/lib/postgresql/data
+
+volumes:
+  codefactory-postgres-data:

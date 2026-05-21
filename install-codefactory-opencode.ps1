@@ -52,4 +52,5 @@ foreach ($p in $allProjects) {
 }
 
 Write-Host "Done. Backup created at $backupRoot"
-Write-Host "Set CODEFACTORY_API_URL and CODEFACTORY_API_TOKEN before starting OpenCode."
+Write-Host "Runtime defaults are hardcoded for local dev: http://127.0.0.1:8080 and PostgreSQL 127.0.0.1:55432/codefactory."
+Write-Host "Restart OpenCode after installation so global agent, tool, and runtime defaults reload."

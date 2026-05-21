@@ -54,7 +54,7 @@ function validateConfig(relativePath) {
   assert(config.small_model === "local-llm/Qwen/Qwen3.6-27B-FP8", `${relativePath}: small_model must route to reachable local LLM`)
   assert(config.provider?.["local-llm"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local-llm endpoint mismatch`)
   assert(config.provider?.["local-llm"]?.options?.timeout === 900000, `${relativePath}: local-llm timeout missing`)
-  assert(config.provider?.["local-llm"]?.options?.chunkTimeout === 120000, `${relativePath}: local-llm chunkTimeout missing`)
+  assert(config.provider?.["local-llm"]?.options?.chunkTimeout === 600000, `${relativePath}: local-llm chunkTimeout missing`)
   const localLlmModel = config.provider?.["local-llm"]?.models?.["Qwen/Qwen3.6-27B-FP8"]
   assert(localLlmModel?.name === "Qwen/Qwen3.6-27B-FP8", `${relativePath}: local-llm model missing`)
   assert(localLlmModel.tool_call === true, `${relativePath}: local-llm model must advertise tool calls`)
@@ -69,7 +69,7 @@ function validateConfig(relativePath) {
   if (config.provider?.["qwen-text"]) {
     assert(config.provider["qwen-text"].options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: qwen-text endpoint mismatch`)
     assert(config.provider["qwen-text"].options?.timeout === 900000, `${relativePath}: qwen-text timeout missing`)
-    assert(config.provider["qwen-text"].options?.chunkTimeout === 120000, `${relativePath}: qwen-text chunkTimeout missing`)
+    assert(config.provider["qwen-text"].options?.chunkTimeout === 600000, `${relativePath}: qwen-text chunkTimeout missing`)
     const qwenTextModel = config.provider["qwen-text"].models?.["Qwen/Qwen3.6-27B-FP8"]
     assert(qwenTextModel?.name === "Huihui Qwen3.6 27B Abliterated NVFP4 MTP", `${relativePath}: Qwen3.6 text model missing from qwen-text provider`)
     assert(qwenTextModel.tool_call === true, `${relativePath}: Qwen3.6 text model must advertise tool calls`)
@@ -79,7 +79,7 @@ function validateConfig(relativePath) {
   }
   assert(config.provider?.["local-implementation"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local implementation model endpoint mismatch`)
   assert(config.provider?.["local-implementation"]?.options?.timeout === 900000, `${relativePath}: local implementation timeout missing`)
-  assert(config.provider?.["local-implementation"]?.options?.chunkTimeout === 120000, `${relativePath}: local implementation chunkTimeout missing`)
+  assert(config.provider?.["local-implementation"]?.options?.chunkTimeout === 600000, `${relativePath}: local implementation chunkTimeout missing`)
   assert(config.provider?.["local-implementation"]?.name === "Local Implementation Model", `${relativePath}: local implementation provider display name missing`)
   const localModel = config.provider?.["local-implementation"]?.models?.["Qwen/Qwen3.6-27B-FP8"]
   assert(localModel, `${relativePath}: local implementation model missing`)
@@ -146,6 +146,8 @@ function validateNoRuntimeHardcodedDefaults(relativePath) {
   assert(text.includes('write_mode: "async"'), `${relativePath}: runtime writes must declare async write mode`)
   assert(text.includes("requireOrchestrationReceipt"), `${relativePath}: runtime result/review/approval/failure writes must require orchestrator receipt`)
   assert(text.includes("cf_orchestrator receipt is required"), `${relativePath}: missing orchestrator receipt failure message`)
+  assert(text.includes("missing_handoff/stuck_subagent failures require restart_required=true"), `${relativePath}: missing missing_handoff restart enforcement`)
+  assert(text.includes("missing_handoff failures must state that the child stopped without a parent-return handoff file"), `${relativePath}: missing missing_handoff evidence enforcement`)
 }
 
 function validatePolicyTool(relativePath) {
@@ -263,7 +265,6 @@ function validateSafetyNet(relativePath) {
   const text = readText(relativePath)
   for (const required of [
     "cf_orchestrator_evaluate_transition",
-    "cf_run_matrix_record_handoff",
     "cf_run_matrix_record_handoff_and_start",
     "blocked invalid handoff route",
     "may hand off only to",
@@ -271,6 +272,15 @@ function validateSafetyNet(relativePath) {
     "cf_run_matrix_record_shard_result",
     "cf_run_matrix_create_shard_and_start",
     "may not create same-role shards",
+    "toolName(input)",
+    "assertProjectRelativeArgs",
+    "spawn_required: true|false",
+    "tool.execute.after",
+    "blocked shell wrapper command",
+    "blocked shell composition/cd command",
+    "blocked platform utility command",
+    "assertChildHandoffInstruction",
+    "parent-return handoff file before stopping",
   ]) {
     assert(text.includes(required), `${relativePath}: missing handoff route safety-net check ${required}`)
   }
@@ -292,14 +302,21 @@ function validateBackendEnforcement() {
   }
 
   const schema = readText("codefactory-platform/backend/schema.sql")
-  for (const table of ["runtime_outbox_events", "orchestration_events", "task_claims", "edit_locks", "evidence_receipts"]) {
+  for (const table of ["runtime_outbox_events", "orchestration_events", "task_claims", "edit_locks", "evidence_receipts", "runs", "tasks", "handoffs", "task_attempts", "task_events", "task_artifacts", "task_failures", "task_locks", "worker_processes", "scheduler_state"]) {
     assert(schema.includes(table), `backend/schema.sql: missing ${table}`)
+  }
+  for (const required of ["status in ('ready', 'retrying')", "returning *", "claim_id", "worker_id", "lease_expires_at", "heartbeat_at", "started_at"]) {
+    assert(schema.includes(required), `backend/schema.sql: missing scheduler claim contract ${required}`)
+  }
+
+  for (const required of ["/tasks/enqueue", "/tasks/heartbeat", "/tasks/complete", "/scheduler/reap-stale", "write_session_artifact", "CLAIMABLE_STATUSES", "task_stale_recovered"]) {
+    assert(app.includes(required), `backend/app.py: missing scheduler API ${required}`)
   }
 }
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_run_matrix_record_handoff_and_start", "cf_run_matrix_create_shard_and_start", "actual OpenCode `task` spawn", "subagent_type` equal to the handoff `to_agent`", "processed `handoff_path`", "Agents must not rely on a passive receiver polling pending handoffs", "subagents are not assumed to be running", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "After the pending handoff is recorded", "only the immediate parent may start the allowed direct child role", "otherwise the handoff is incomplete", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Large scope is never a blocker", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_runtime_enqueue_task", "cf_run_matrix_record_handoff_and_start", "cf_run_matrix_create_shard_and_start", "scheduler polls role inboxes", "deterministic worker bootstrap prompt", "receiver claim/session startup", "durable DB tasks are the continuation mechanism", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
@@ -318,13 +335,13 @@ function validateChainOfCommand() {
   }
   for (const agentPath of ["project/.opencode/agents/primary-planner.md", "project/.opencode/agents/principal-product-owner.md", "project/.opencode/agents/principal-planner.md", "project/.opencode/agents/principal-engineer.md", "project/.opencode/agents/product-owner.md", "project/.opencode/agents/staff-engineer.md", "project/.opencode/agents/developer.md", "project/.opencode/agents/tester.md"]) {
     const agent = readText(agentPath)
-    assert(agent.includes("immediately spawn the receiver with the OpenCode task tool"), `${agentPath}: missing required subagent spawn instruction`)
-    assert(agent.includes("subagent_type equal to to_agent"), `${agentPath}: missing subagent_type route enforcement`)
-    assert(agent.includes("processed handoff_path"), `${agentPath}: missing processed handoff path prompt requirement`)
-    assert(agent.includes("do not claim handoff success"), `${agentPath}: missing failed-spawn blocker requirement`)
+    assert(agent.includes("cf_run_matrix_record_handoff_and_start") || agent.includes("cf_runtime_enqueue_task"), `${agentPath}: missing scheduler/direct handoff instruction`)
+    assert(agent.includes("spawn_required: true|false"), `${agentPath}: missing explicit spawn_required route enforcement`)
+    assert(agent.includes("handoff_path") || agent.includes("DB-backed task"), `${agentPath}: missing handoff path or DB-backed task prompt requirement`)
+    assert(agent.includes("do not claim handoff success") || agent.includes("receiver claim"), `${agentPath}: missing failed-spawn/receiver-claim requirement`)
   }
 
-  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"])
+  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "same_role_sharding", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"])
   for (const role of ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer", "developer", "code-reviewer", "tester", "ui-tester"]) {
     assert(config.roles.includes(role), `chain-of-command.json: missing role ${role}`)
   }
@@ -347,15 +364,22 @@ function validateChainOfCommand() {
   assert(config.enforcement.planning_read_budget === 8, "chain-of-command.json: planning_read_budget must be 8")
   assert(config.enforcement.assumption_before_block === true, "chain-of-command.json: assumption_before_block must be true")
   assert(config.enforcement.denial_guides_handoff === true, "chain-of-command.json: denial_guides_handoff must be true")
-  assert(config.enforcement.direct_parent_spawn_required === true, "chain-of-command.json: direct_parent_spawn_required must be true")
-  for (const field of ["workflow_stage", "next_workflow_stage", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria"]) {
+  assert(config.enforcement.execution_transport === "scheduler", "chain-of-command.json: execution_transport must be scheduler")
+  assert(config.enforcement.direct_parent_spawn_required === false, "chain-of-command.json: direct_parent_spawn_required must be false in scheduler mode")
+  assert(config.enforcement.receiver_claim_required_for_started === true, "chain-of-command.json: receiver_claim_required_for_started must be true")
+  for (const field of ["workflow_stage", "next_workflow_stage", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "spawn_required"]) {
     assert(config.required_handoff_fields.includes(field), `chain-of-command.json: missing required handoff field ${field}`)
   }
-  for (const field of ["contracts", "happy_paths", "edge_cases", "reinitiation_reason"]) {
+  for (const field of ["contracts", "happy_paths", "edge_cases", "reinitiation_reason", "evidence", "blockers", "validation_evidence", "retry_metadata"]) {
     assert(config.suggested_handoff_fields.includes(field), `chain-of-command.json: missing suggested handoff field ${field}`)
+    assert(!config.required_handoff_fields.includes(field), `chain-of-command.json: ${field} must remain suggested, not required`)
   }
-  for (const field of ["contracts", "happy_paths", "edge_cases", "reinitiation_reason"]) {
-    assert(!config.required_handoff_fields.includes(field), `chain-of-command.json: ${field} must not be in required_handoff_fields (move to suggested_handoff_fields)`)
+  const shardAllowed = ["primary-planner","principal-product-owner","principal-planner","principal-engineer","product-owner","staff-engineer","developer","code-reviewer","tester","ui-tester","test-lead","security-reviewer","database-reviewer","integration-agent","runtime-maintainer","release-agent"]
+  const shardDenied = ["visioner", "pir-initiator", "interactive-agent"]
+  for (const role of shardAllowed) assert(config.same_role_sharding.shard_capable_roles.includes(role), `chain-of-command.json: missing shard-capable role ${role}`)
+  for (const role of shardDenied) assert(config.same_role_sharding.shard_forbidden_roles.includes(role), `chain-of-command.json: missing shard-forbidden role ${role}`)
+  for (const flag of ["requires_parallel_first", "requires_same_role_child", "requires_no_downstream_handoff", "requires_parent_rollup_before_handoff"]) {
+    assert(config.same_role_sharding[flag] === true, `chain-of-command.json: same_role_sharding.${flag} must be true`)
   }
   assert(config.allowed_handoffs.developer.includes("tester"), "chain-of-command.json: developer must hand off to tester")
   assert(!config.allowed_handoffs.developer.includes("release-agent"), "chain-of-command.json: developer must not hand off directly to release-agent")
@@ -436,7 +460,7 @@ function validateNoShellMkdirInTools() {
 function validatePlatformAgnosticTools() {
   for (const rulePath of ["project/.opencode/rules/platform-agnostic-tools.md", "global/.config/opencode/rules/platform-agnostic-tools.md"]) {
     const text = readText(rulePath)
-    for (const required of ["direct argument-vector execution", "Bun.spawn([executable, ...args])", "node:fs/promises", "Dashboard updates must use `cf_run_matrix_*`", "bash -lc", "There is no standalone `list` tool", "use `glob` for file discovery", "invalid-tool failures must be recorded once"]) {
+    for (const required of ["direct argument-vector execution", "Bun.spawn([executable, ...args])", "node:fs/promises", "Dashboard updates must use `cf_run_matrix_*`", "Runtime and handoff tools must receive project-relative paths only", "`selected_folder: \".\"`", "never pass the absolute project directory", "Passing absolute filesystem paths from tool output", "Safety-net hooks must reject absolute Windows", "Shell composition such as", "Gradle and module build tools must run with an explicit project-relative module working directory", "Do not invoke `gradlew.bat` or `gradlew` by absolute path", "A non-zero build exit, `BUILD FAILED`, or `FAILURE: Build failed` is terminal", "not waited on", "Running Gradle from the selected project root when the Gradle build files live in a submodule", "bash -lc", "There is no standalone `list` tool", "use `glob` for file discovery", "invalid-tool failures must be recorded once"]) {
       assert(text.includes(required), `${rulePath}: missing platform-agnostic tooling rule ${required}`)
     }
   }
@@ -469,10 +493,10 @@ function validateSchemaCatalog() {
     "project/.opencode/schemas/recovery-receipt.schema.json": ["receipt_id", "run_id", "task_id", "failure_class", "retry_count", "max_retries", "immediate_parent_owner", "escalation_owner", "restart_required", "restart_reason", "summary", "created_at"],
     "project/.opencode/schemas/lock-record.schema.json": ["lock_id", "run_id", "task_id", "agent_role", "session_id", "selected_folder", "canonical_scope", "lease_expires_at", "heartbeat_at", "recovery_owner", "status"],
     "project/.opencode/schemas/edge-case-test-matrix.schema.json": ["matrix_id", "updated_at", "cases"],
-    "project/.opencode/schemas/chain-of-command.schema.json": ["roles", "allowed_handoffs", "route_contracts", "state_transitions", "forbidden_actions", "completion_requirements"],
-    "project/.opencode/schemas/shard-task.schema.json": ["parent_task_id", "shard_id", "agent", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "merge_owner", "no_downstream_handoff", "stop_condition"],
-    "project/.opencode/schemas/shard-receipt.schema.json": ["parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "findings", "dependencies_discovered", "blockers", "recommended_parent_action", "no_downstream_handoff"],
-    "project/.opencode/schemas/shard-rollup.schema.json": ["parent_task_id", "agent", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "workflow_stage", "next_role", "next_workflow_stage", "handoff_payload"],
+    "project/.opencode/schemas/chain-of-command.schema.json": ["roles", "allowed_handoffs", "route_contracts", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "same_role_sharding", "forbidden_actions", "completion_requirements", "enforcement"],
+    "project/.opencode/schemas/shard-task.schema.json": ["selected_folder", "task_id", "parent_task_id", "shard_id", "parent_agent", "agent", "same_role_shard", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "merge_owner", "no_downstream_handoff", "spawn_required", "stop_condition", "orchestration_receipt"],
+    "project/.opencode/schemas/shard-receipt.schema.json": ["task_id", "parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "validation_evidence", "findings", "dependencies_discovered", "blockers", "retry_metadata", "recommended_parent_action", "no_downstream_handoff", "receipt_written", "created_at"],
+    "project/.opencode/schemas/shard-rollup.schema.json": ["parent_task_id", "agent", "shard_count", "shard_ids", "receipt_paths", "all_shards_terminal", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "workflow_stage", "next_role", "next_workflow_stage", "handoff_payload", "parent_handoff_allowed"],
   }
   for (const [schemaPath, required] of Object.entries(schemas)) {
     const schema = validateJsonFile(schemaPath, ["$schema", "title", "type", "required", "properties"])
@@ -482,8 +506,12 @@ function validateSchemaCatalog() {
     }
     if (schemaPath.endsWith("task-packet.schema.json")) {
       const handoff = schema.properties?.handoff_contract
-      assert(handoff?.properties?.required_tool?.const === "cf_run_matrix_record_handoff_and_start", `${schemaPath}: handoff_contract must require atomic handoff-and-start tool`)
+      assert(handoff?.properties?.required_tool?.enum?.includes("cf_runtime_enqueue_task"), `${schemaPath}: handoff_contract must allow scheduler enqueue tool`)
+      assert(handoff?.properties?.execution_transport?.const === "scheduler", `${schemaPath}: handoff_contract must declare scheduler transport`)
       assert(handoff?.properties?.orchestrator_action?.const === "record_handoff", `${schemaPath}: handoff_contract must require record_handoff orchestration action`)
+      assert(handoff?.required?.includes("spawn_required"), `${schemaPath}: handoff_contract must require spawn_required`)
+      assert(handoff?.required?.includes("validation_evidence"), `${schemaPath}: handoff_contract must require validation_evidence`)
+      assert(handoff?.required?.includes("retry_metadata"), `${schemaPath}: handoff_contract must require retry_metadata`)
       assert(schema.properties?.agent?.description?.includes("handoff_contract.from_agent"), `${schemaPath}: agent must document equality with handoff_contract.from_agent`)
       assert(schema.properties?.next_role?.description?.includes("handoff_contract.to_agent"), `${schemaPath}: next_role must document equality with handoff_contract.to_agent`)
       assert(schema.properties?.workflow_stage?.description?.includes("handoff_contract.workflow_stage"), `${schemaPath}: workflow_stage must document equality with handoff_contract.workflow_stage`)
@@ -494,11 +522,93 @@ function validateSchemaCatalog() {
       assert(payload?.required?.includes("required_tool"), `${schemaPath}: handoff_payload must require required_tool`)
       assert(payload?.properties?.required_tool?.const === "cf_run_matrix_record_handoff_and_start", `${schemaPath}: handoff_payload must require atomic handoff-and-start tool`)
       assert(payload?.properties?.orchestrator_action?.const === "record_handoff", `${schemaPath}: handoff_payload must require record_handoff orchestration action`)
+      assert(payload?.required?.includes("spawn_required"), `${schemaPath}: handoff_payload must require spawn_required`)
+      assert(payload?.required?.includes("validation_evidence"), `${schemaPath}: handoff_payload must require validation_evidence`)
+      assert(payload?.required?.includes("retry_metadata"), `${schemaPath}: handoff_payload must require retry_metadata`)
       assert(schema.properties?.agent?.description?.includes("handoff_payload.from_agent"), `${schemaPath}: agent must document equality with handoff_payload.from_agent`)
       assert(schema.properties?.workflow_stage?.description?.includes("handoff_payload.workflow_stage"), `${schemaPath}: workflow_stage must document equality with handoff_payload.workflow_stage`)
       assert(schema.properties?.next_role?.description?.includes("handoff_payload.to_agent"), `${schemaPath}: next_role must document equality with handoff_payload.to_agent`)
       assert(schema.properties?.next_workflow_stage?.description?.includes("handoff_payload.next_workflow_stage"), `${schemaPath}: next_workflow_stage must document equality with handoff_payload.next_workflow_stage`)
     }
+  }
+  for (const helperPath of ["project/.opencode/tools/lib/cf_path.ts", "global/.config/opencode/tools/lib/cf_path.ts"]) {
+    const text = readText(helperPath)
+    for (const required of ["hidden_secret_path_denied", "unsafe_path_segment", "requireSafePathSegment", "requireProjectRelativePaths"]) {
+      assert(text.includes(required), `${helperPath}: missing path hardening ${required}`)
+    }
+  }
+  for (const processPath of ["project/.opencode/tools/lib/cf_process.ts", "global/.config/opencode/tools/lib/cf_process.ts"]) {
+    const text = readText(processPath)
+    for (const required of ["rejectShellWrapper", "Shell wrapper execution is forbidden", "cmd.exe /c execution is forbidden", "PowerShell command-wrapper execution is forbidden"]) {
+      assert(text.includes(required), `${processPath}: missing process hardening ${required}`)
+    }
+    for (const required of ["runBackgroundProcess", "running", "log_tail", "proc.kill()", "pid"]) {
+      assert(text.includes(required), `${processPath}: missing background process harness ${required}`)
+    }
+  }
+}
+
+function validateSchedulerRuntime() {
+  const runtimeTool = readText("project/.opencode/tools/cf_runtime.ts")
+  for (const required of ["enqueue_task", "heartbeat_task", "complete_task", "reap_stale_tasks", "/tasks/enqueue", "/tasks/heartbeat", "/tasks/complete", "/scheduler/reap-stale", "started: false", "receiver worker must claim before started/running evidence exists"]) {
+    assert(runtimeTool.includes(required), `project/.opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
+    assert(readText("global/.config/opencode/tools/cf_runtime.ts").includes(required), `global/.config/opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
+  }
+  const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
+  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "launcher_unconfigured", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned"]) {
+    assert(scheduler.includes(required), `scheduler_daemon.js: missing scheduler behavior ${required}`)
+  }
+  const router = readText("codefactory-platform/backend/handoff_router.js")
+  for (const required of ["handoffs/pending", "chain-of-command.json", "opencode run --agent {role}", "router_enqueued", "router_spawned", "run-scheduler-worker"]) {
+    assert(router.includes(required), `handoff_router.js: missing intermediary routing behavior ${required}`)
+  }
+  const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
+  for (const required of ["postgresql://codefactory@127.0.0.1:55432/codefactory", "CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "setInterval", "update tasks set heartbeat_at", "update task_locks set heartbeat_at", "worker process exited without terminal result", "heartbeat_owner: \"worker_supervisor\""]) {
+    assert(supervisor.includes(required), `worker_supervisor.js: missing non-LLM heartbeat behavior ${required}`)
+  }
+  const bootstrap = readText("codefactory-platform/backend/runtime_bootstrap.py")
+  for (const required of ["CODEFACTORY_POSTGRES_COMPOSE", "CODEFACTORY_PG_URL", "schema.sql", "runtime-setup.json"]) {
+    assert(bootstrap.includes(required), `runtime_bootstrap.py: missing bootstrap behavior ${required}`)
+  }
+  const docs = readText("docs/scheduler-runtime.md")
+  for (const required of ["python codefactory-platform/backend/runtime_bootstrap.py", "node codefactory-platform/backend/scheduler_daemon.js", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor.js", "heartbeats task, attempt, worker, and edit-lock leases on a timer"]) {
+    assert(docs.includes(required), `docs/scheduler-runtime.md: missing operator note ${required}`)
+  }
+  const compose = readText("codefactory-platform/docker-compose.postgres.yml")
+  for (const required of ["postgres:16-alpine", "container_name: codefactory-postgres", "55432", "POSTGRES_HOST_AUTH_METHOD: trust", "pg_isready"]) {
+    assert(compose.includes(required), `docker-compose.postgres.yml: missing local Postgres behavior ${required}`)
+  }
+  for (const file of ["global/.config/opencode/scheduler/scheduler_daemon.js", "global/.config/opencode/scheduler/handoff_router.js", "global/.config/opencode/scheduler/worker_supervisor.js", "global/.config/opencode/scheduler/docker-compose.postgres.yml", "global/.config/opencode/config/runtime-config.json"]) {
+    assert(exists(file), `${file}: missing global scheduler runtime asset`)
+  }
+  const globalScheduler = readText("global/.config/opencode/scheduler/scheduler_daemon.js")
+  assert(globalScheduler.includes("CODEFACTORY_SELECTED_FOLDER"), "global scheduler must support selected-folder runtime")
+  const globalRuntime = readJson("global/.config/opencode/config/runtime-config.json")
+  assert(globalRuntime.postgres?.port === 55432, "global runtime-config.json must include local Postgres port")
+  assert(globalRuntime.postgres?.default_url === "postgresql://codefactory@127.0.0.1:55432/codefactory", "global runtime-config.json must include local default Postgres URL")
+  assert(globalRuntime.scheduler?.worker_supervisor_script === "scheduler/worker_supervisor.js", "global runtime-config.json must include worker supervisor script")
+  assert(globalRuntime.scheduler?.continuous_start_command === "node ~/.config/opencode/scheduler/handoff_router.js", "global runtime-config.json must include continuous router start command")
+}
+
+function validateBuildFailureHandling() {
+  for (const base of [".opencode/agents", "project/.opencode/agents", "global/.config/opencode/agents"]) {
+    for (const role of ["developer", "build-error-resolver", "java-build-resolver"]) {
+      const file = `${base}/${role}.md`
+      if (!exists(file)) continue
+      const text = readText(file)
+      for (const required of ["## Build Failure Handling", "project-relative workdir/module_path", "do not invoke a module wrapper from the repository root", "A non-zero build exit is terminal", "BUILD FAILED", "FAILURE: Build failed", "Do not wait, poll, or continue", "classify the branch as `validation_failed`", "Record command, project-relative workdir/module_path, exit code", "correct the workdir/module_path first and rerun once", "spawn or hand off to `build-error-resolver` or `java-build-resolver` with `spawn_required: true` instead of waiting"]) {
+        assert(text.includes(required), `${file}: missing build failure handling rule ${required}`)
+      }
+    }
+  }
+
+  const gradleTool = readText(".opencode/tools/cf_gradle.ts")
+  for (const required of ["moduleDir", "runBackgroundProcess([await gradleWrapperCommand(cwd), ...args]", "{ cwd, timeoutMs: 120000, trimOutput: 12000 }"]) {
+    assert(gradleTool.includes(required), `.opencode/tools/cf_gradle.ts: missing module cwd Gradle execution ${required}`)
+  }
+  const processTool = readText(".opencode/tools/lib/cf_process.ts")
+  for (const required of ["cwd?: string", "Bun.spawn(args, { stdout: \"pipe\", stderr: \"pipe\", cwd: options.cwd })", "gradleWrapperCommand(cwd = \".\")", "Bun.file(`${cwd}/gradlew.bat`)", "runBackgroundProcess", "log_tail"]) {
+    assert(processTool.includes(required), `.opencode/tools/lib/cf_process.ts: missing cwd-aware process/Gradle helper ${required}`)
   }
 }
 
@@ -560,6 +670,9 @@ function assertTaskPacketRouteEquality(packet, label) {
   assert(packet.next_role === packet.handoff_contract?.to_agent, `${label}: next_role must equal handoff_contract.to_agent`)
   assert(packet.workflow_stage === packet.handoff_contract?.workflow_stage, `${label}: workflow_stage must equal handoff_contract.workflow_stage`)
   assert(packet.next_workflow_stage === packet.handoff_contract?.next_workflow_stage, `${label}: next_workflow_stage must equal handoff_contract.next_workflow_stage`)
+  assert(typeof packet.handoff_contract?.spawn_required === "boolean", `${label}: handoff_contract.spawn_required must be explicit boolean`)
+  assert(Array.isArray(packet.handoff_contract?.validation_evidence), `${label}: handoff_contract.validation_evidence must be an array`)
+  assert(packet.handoff_contract?.retry_metadata?.immediate_parent_owner, `${label}: handoff_contract.retry_metadata.immediate_parent_owner is required`)
 }
 
 function assertShardRollupRouteEquality(rollup, label) {
@@ -567,6 +680,13 @@ function assertShardRollupRouteEquality(rollup, label) {
   assert(rollup.workflow_stage === rollup.handoff_payload?.workflow_stage, `${label}: workflow_stage must equal handoff_payload.workflow_stage`)
   assert(rollup.next_role === rollup.handoff_payload?.to_agent, `${label}: next_role must equal handoff_payload.to_agent`)
   assert(rollup.next_workflow_stage === rollup.handoff_payload?.next_workflow_stage, `${label}: next_workflow_stage must equal handoff_payload.next_workflow_stage`)
+  assert(rollup.shard_count >= 1, `${label}: shard_count must be at least 1`)
+  assert(Array.isArray(rollup.receipt_paths) && rollup.receipt_paths.length >= 1, `${label}: receipt_paths must be present`)
+  assert(rollup.all_shards_terminal === true, `${label}: all_shards_terminal must be true`)
+  assert(rollup.parent_handoff_allowed === true, `${label}: parent_handoff_allowed must be true`)
+  assert(typeof rollup.handoff_payload?.spawn_required === "boolean", `${label}: handoff_payload.spawn_required must be explicit boolean`)
+  assert(Array.isArray(rollup.handoff_payload?.validation_evidence), `${label}: handoff_payload.validation_evidence must be an array`)
+  assert(rollup.handoff_payload?.retry_metadata?.immediate_parent_owner, `${label}: handoff_payload.retry_metadata.immediate_parent_owner is required`)
 }
 
 function assertRouteLegality(fromAgent, toAgent, workflowStage, nextWorkflowStage, chain, label) {
@@ -621,8 +741,11 @@ function validateOperationalAndBoundaryRules() {
   }
 
   const roles = readText("project/.opencode/rules/role-owned-folders-and-sessions.md")
-  for (const required of ["sync_pending", "sync_failed", "Task claims and edit locks must be atomic in PostgreSQL", "Failures must be classified before retry or handoff", "Stuck Subagent Restart Contract", "stuck_subagent", "missing_handoff", "immediate parent agent owns the restart decision"]) {
+  for (const required of ["sync_pending", "sync_failed", "Task claims and edit locks must be atomic in PostgreSQL", "Failures must be classified before retry or handoff", "Stuck Subagent Restart Contract", "stuck_subagent", "missing_handoff", "immediate parent agent owns the restart decision", "restart or reinitiate the failed child branch itself", "must not hand the failure upward", "while retry budget remains", "Replacement children must receive project-relative paths"]) {
     assert(roles.includes(required), `role-owned-folders-and-sessions.md: missing dashboard/lock/failure contract ${required}`)
+  }
+  for (const required of ["Subagents run inside the same selected project workspace", "Parent agents must pass only project-relative paths to subagents", "`selected_folder: \".\"`", "Absolute paths are not valid subagent context", "Every handoff must use project-relative paths only", "Do not put Windows drive paths"]) {
+    assert(roles.includes(required), `role-owned-folders-and-sessions.md: missing relative-path subsession rule ${required}`)
   }
   assert(roles.includes("Visioner One-Shot Rule"), "role-owned-folders-and-sessions.md: must use one-shot Visioner rule")
   assert(!roles.includes("Visioner Long-Running Rule"), "role-owned-folders-and-sessions.md: must not describe Visioner as long-running")
@@ -650,11 +773,40 @@ function validateAgent(relativePath) {
   assert(text.includes("downstream next_role"), `${relativePath}: startup contract must force known downstream next_role`)
   assert(text.includes("stop condition"), `${relativePath}: startup contract must name stop condition`)
   assert(text.includes("A handoff file is not delegation"), `${relativePath}: startup contract must forbid artifact-only handoff`)
-  assert(text.includes("cf_run_matrix_record_handoff_and_start"), `${relativePath}: startup contract must require atomic handoff/start tool`)
+  assert(text.includes("cf_run_matrix_record_handoff_and_start") || text.includes("cf_runtime_enqueue_task"), `${relativePath}: startup contract must require scheduler/direct handoff tool`)
   assert(text.includes("cf_run_matrix_create_shard_and_start"), `${relativePath}: startup contract must require atomic shard/start tool`)
+  assert(text.includes("spawn_required: true|false"), `${relativePath}: startup contract must require explicit spawn_required handoff flag`)
   assert(text.includes("Never start agents outside your direct command"), `${relativePath}: startup contract must forbid out-of-chain starts`)
   assert(text.includes("Parent agents own retries"), `${relativePath}: startup contract must enforce parent-owned retries`)
-  assert(text.includes("continue from there instead of starting from scratch"), `${relativePath}: restarted child must continue from previous artifacts`)
+  assert(text.includes("classify the failure"), `${relativePath}: startup contract must classify child failure before retry`)
+  assert(text.includes("spawn the replacement child itself"), `${relativePath}: startup contract must require parent to spawn replacement child`)
+  assert(text.includes("Do not hand the failed child branch upward while retry budget remains"), `${relativePath}: startup contract must forbid upward handoff before retry exhaustion`)
+  assert(text.includes("retry_count and max_retries"), `${relativePath}: startup contract must require bounded retry metadata`)
+  assert(text.includes("continue from those artifacts instead of starting from scratch"), `${relativePath}: restarted child must continue from previous artifacts`)
+}
+
+function validateParentOwnedRetryRules() {
+  for (const rulePath of [".opencode/rules/chain-of-command.md", "project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]) {
+    const text = readText(rulePath)
+    for (const required of ["Retries are parent-owned", "record the failure classification", "start the replacement child itself", "must not hand the failed child branch upward", "while retries remain", "Escalation upward is allowed only after bounded retries are exhausted", "Replacement subagents must factor previous work"]) {
+      assert(text.includes(required), `${rulePath}: missing parent-owned retry rule ${required}`)
+    }
+  }
+}
+
+function validateSelectedFolderPathRules() {
+  for (const rulePath of ["project/.opencode/rules/autonomous-selected-folder.md", "global/.config/opencode/rules/autonomous-selected-folder.md", ".opencode/rules/autonomous-selected-folder.md"]) {
+    const text = readText(rulePath)
+    for (const required of ["active OpenCode process must run from inside the selected project workspace", "agents and subagents must treat the current working directory as the project root", "`selected_folder: \".\"`", "project-relative only", "must not pass absolute filesystem paths to `cf_run_matrix_*`", "Absolute paths returned by filesystem/search tools are display-only context", "convert it to a project-relative path"]) {
+      assert(text.includes(required), `${rulePath}: missing selected-folder relative-path rule ${required}`)
+    }
+  }
+  for (const rulePath of ["project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md", ".opencode/rules/chain-of-command.md"]) {
+    const text = readText(rulePath)
+    for (const required of ["Every agent and subagent runs inside the selected project workspace", "prompts to spawned agents must use project-relative paths only", "Use `selected_folder: \".\"`", "Absolute paths from tool output are display-only", "Handoff fields must use project-relative paths only", "Do not pass absolute project paths"]) {
+      assert(text.includes(required), `${rulePath}: missing chain relative-path handoff rule ${required}`)
+    }
+  }
 }
 
 function validateNoUserClarificationPrompts() {
@@ -701,8 +853,19 @@ function validateSameRoleShardingPrompts() {
       assert(text.includes("cf_run_matrix_create_shard_and_start"), `${file}: shard-capable agent must use atomic create_shard_and_start tool`)
       assert(text.includes("cf_run_matrix_record_shard_result"), `${file}: shard-capable agent must use shard result tool`)
       assert(text.includes("cf_run_matrix_rollup_shards"), `${file}: shard-capable parent must roll up shards`)
-      assert(text.includes("orchestrator/merge-owner"), `${file}: shard-capable agent must become orchestrator/merge-owner for large scope`)
-      assert(text.includes("Large scope is not a blocker"), `${file}: large scope must not block; agent must shard`)
+      assert(text.includes("Any task that can be split into two or more safe, independent, non-overlapping branches must be sharded"), `${file}: shard-capable agent must shard any shardable task`)
+      assert(text.includes("Sharding is not limited to PIIs, DAG nodes, implementation work, or large tasks"), `${file}: shard-capable agent must not limit sharding to PIIs/DAGs/implementation`)
+      assert(text.includes("Use parallel-first execution"), `${file}: shard-capable agent must use parallel-first execution`)
+      assert(text.includes("actively identify independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches"), `${file}: shard-capable agent must identify independent branches at startup`)
+      assert(text.includes("cf_run_matrix_create_shard_and_start"), `${file}: shard-capable agent must start shards atomically`)
+      assert(text.includes("do not personally serialize independent work in one context"), `${file}: shard-capable agent must not serialize independent branches`)
+      assert(text.includes("orchestrator/merge-owner"), `${file}: shard-capable agent must become orchestrator/merge-owner for independent branches`)
+      assert(text.includes("Scope size is not the trigger; safe non-overlap and independence are the trigger"), `${file}: shard-capable agent must not wait for large scope`)
+      assert(text.includes("Continue as the parent orchestrator while shards run"), `${file}: shard-capable parent must continue orchestration while shards run`)
+      assert(text.includes("start the next non-overlapping related shard"), `${file}: shard-capable parent must start safe related follow-up shards`)
+      assert(text.includes("files/directories to inspect"), `${file}: shard-capable agent must shard independent file/directory analysis`)
+      assert(text.includes("review surfaces"), `${file}: shard-capable agent must shard independent review surfaces`)
+      assert(text.includes("validation commands"), `${file}: shard-capable agent must shard independent validation branches`)
       assert(text.includes("create bounded same-role secondary agents"), `${file}: shard-capable agent must create secondary same-role agents`)
       assert(text.includes("exactly one valid downstream handoff"), `${file}: shard-capable parent must own one downstream handoff`)
     }
@@ -711,6 +874,16 @@ function validateSameRoleShardingPrompts() {
       if (!exists(file)) continue
       const text = readText(file)
       assert(text.includes("Do not create same-role shards"), `${file}: role must explicitly forbid sharding`)
+      assert(text.includes("next shard-capable owner can create parallel same-role shards"), `${file}: shard-forbidden role must route parallelization downstream`)
+    }
+  }
+}
+
+function validateParallelFirstRules() {
+  for (const rulePath of [".opencode/rules/chain-of-command.md", "project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]) {
+    const text = readText(rulePath)
+    for (const required of ["Every shard-capable role must use a parallel-first operating mode", "At startup and after reading the task packet", "actively look for independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches", "without dependency conflict, edit-scope overlap, or shared mutable test/runtime state", "creates bounded same-role shards immediately", "This applies to exploration, analysis, and planning work", "parent remains active as orchestrator/merge-owner while shards run", "starts the next non-overlapping related shard", "Same-role sharding is mandatory for any task that can be split into two or more safe, independent, non-overlapping branches", "Sharding is not limited to PIIs, DAG nodes, implementation work, or large tasks", "files/directories to inspect", "review surfaces", "validation commands", "must not serialize independent analysis or execution branches", "Scope size is not the trigger; safe non-overlap and independence are the trigger"]) {
+      assert(text.includes(required), `${rulePath}: missing parallel-first sharding rule ${required}`)
     }
   }
 }
@@ -762,6 +935,10 @@ for (const required of [
   "project/.opencode/tools/cf_policy.ts",
   "project/.opencode/tools/cf_runtime_push.ts",
   "global/.config/opencode/tools/cf_runtime_push.ts",
+  "global/.config/opencode/scheduler/scheduler_daemon.js",
+  "global/.config/opencode/scheduler/worker_supervisor.js",
+  "global/.config/opencode/scheduler/docker-compose.postgres.yml",
+  "global/.config/opencode/config/runtime-config.json",
   "project/.opencode/tools/cf_orchestrator.ts",
   "project/.opencode/rules/chain-of-command.md",
   "project/.opencode/config/chain-of-command.json",
@@ -772,7 +949,15 @@ for (const required of [
   "project/.agent-runtime/current/tests/edge-case-test-matrix.json",
   "codefactory-platform/backend/app.py",
   "codefactory-platform/backend/schema.sql",
+  "codefactory-platform/backend/runtime_bootstrap.py",
+  "codefactory-platform/backend/scheduler_daemon.js",
+  "codefactory-platform/backend/worker_supervisor.js",
+  "codefactory-platform/docker-compose.postgres.yml",
   "codefactory-platform/backend/README.md",
+  "docs/scheduler-runtime.md",
+  "tools/smoke_scheduler_runtime.js",
+  "tools/smoke_worker_supervisor_heartbeat.js",
+  "tools/supervisor_child_smoke.js",
 ]) {
   assert(exists(required), `${required}: required harness file missing`)
 }
@@ -781,6 +966,7 @@ validateNoRuntimeHardcodedDefaults("project/.opencode/tools/cf_runtime.ts")
 validateNoRuntimeHardcodedDefaults("global/.config/opencode/tools/cf_runtime.ts")
 validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
 validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
+validateSchedulerRuntime()
 validateNoShellMkdirInTools()
 validatePlatformAgnosticTools()
 validatePolicyTool("project/.opencode/tools/cf_policy.ts")
@@ -802,6 +988,10 @@ validateEdgeCaseMatrix("project/.agent-runtime/current/tests/edge-case-test-matr
 validateAgentMetadataCompleteness()
 validateOperationalAndBoundaryRules()
 validateSandboxAutonomyNoSecretHardStop()
+validateSelectedFolderPathRules()
+validateParentOwnedRetryRules()
+validateParallelFirstRules()
+validateBuildFailureHandling()
 validateNoUserClarificationPrompts()
 validateSameRoleShardingPrompts()
 validateToolAvailabilityPrompts()
