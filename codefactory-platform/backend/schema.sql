@@ -35,6 +35,15 @@ create table if not exists task_claims (
   created_at timestamptz not null default now()
 );
 
+-- Receiver-owned claim/start. Parent enqueue never sets started/running evidence.
+-- Atomic PostgreSQL implementation pattern:
+-- update tasks
+-- set status = 'running', claim_id = $claim_id, worker_id = $worker_id,
+--     session_id = $session_id, attempt = attempt + 1,
+--     lease_expires_at = $lease_expires_at, heartbeat_at = now(), started_at = now()
+-- where task_id = $task_id and role = $role and status in ('ready', 'retrying')
+-- returning *;
+
 create table if not exists edit_locks (
   lock_id text primary key,
   run_id text not null,
@@ -57,4 +66,210 @@ create table if not exists evidence_receipts (
   evidence jsonb not null,
   configuration_sources jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
+);
+
+create table if not exists runs (
+  run_id text primary key,
+  selected_folder text not null,
+  root_task_id text,
+  iteration integer not null default 1,
+  visioner_task_id text,
+  previous_run_id text,
+  status text not null default 'active',
+  created_at timestamptz not null default now(),
+  resumed_at timestamptz,
+  metadata jsonb not null default '{}'::jsonb
+);
+
+alter table runs alter column selected_folder drop default;
+alter table runs add column if not exists root_task_id text;
+alter table runs add column if not exists iteration integer not null default 1;
+alter table runs add column if not exists visioner_task_id text;
+alter table runs add column if not exists previous_run_id text;
+create index if not exists idx_runs_visioner_iteration on runs(visioner_task_id, iteration);
+
+create table if not exists tasks (
+  task_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  parent_task_id text,
+  role text not null,
+  selected_folder text not null default '.',
+  status text not null default 'ready',
+  workflow_stage text,
+  next_workflow_stage text,
+  read_scope jsonb not null default '[]'::jsonb,
+  edit_scope jsonb not null default '[]'::jsonb,
+  execute_scope jsonb not null default '[]'::jsonb,
+  required_action text not null default '',
+  acceptance_criteria jsonb not null default '[]'::jsonb,
+  attempt integer not null default 0,
+  max_retries integer not null default 2,
+  claim_id text,
+  worker_id text,
+  session_id text,
+  lease_expires_at timestamptz,
+  heartbeat_at timestamptz,
+  started_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+alter table tasks add column if not exists visioner_task_id text;
+alter table tasks add column if not exists iteration integer not null default 1;
+alter table tasks add column if not exists spawn_required boolean not null default true;
+alter table tasks add column if not exists spawned_at timestamptz;
+
+create index if not exists idx_tasks_role_status on tasks(role, status);
+create index if not exists idx_tasks_lease on tasks(lease_expires_at) where status in ('claimed', 'running');
+create index if not exists idx_tasks_visioner_iteration on tasks(visioner_task_id, iteration);
+
+create table if not exists handoffs (
+  handoff_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  task_id text not null references tasks(task_id) on delete cascade,
+  from_agent text not null,
+  to_agent text not null,
+  lifecycle_status text not null default 'pending',
+  workflow_stage text not null,
+  next_workflow_stage text not null,
+  payload jsonb not null,
+  spawn_required boolean not null default true,
+  created_at timestamptz not null default now(),
+  claimed_at timestamptz,
+  completed_at timestamptz
+);
+
+alter table handoffs add column if not exists visioner_task_id text;
+alter table handoffs add column if not exists iteration integer not null default 1;
+alter table handoffs add column if not exists spawn_required boolean not null default true;
+
+create table if not exists task_attempts (
+  attempt_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  task_id text not null references tasks(task_id) on delete cascade,
+  attempt integer not null,
+  claim_id text not null,
+  worker_id text,
+  session_id text,
+  status text not null default 'claimed',
+  started_at timestamptz not null default now(),
+  heartbeat_at timestamptz,
+  finished_at timestamptz,
+  last_progress_at timestamptz,
+  files_touched jsonb not null default '[]'::jsonb,
+  commands_run jsonb not null default '[]'::jsonb,
+  bounded_logs text,
+  recommended_strategy text,
+  artifacts jsonb not null default '[]'::jsonb,
+  previous_attempt_id text,
+  visioner_task_id text,
+  iteration integer not null default 1
+);
+
+alter table task_attempts add column if not exists previous_attempt_id text;
+alter table task_attempts add column if not exists visioner_task_id text;
+alter table task_attempts add column if not exists iteration integer not null default 1;
+create index if not exists idx_task_attempts_visioner_iteration on task_attempts(visioner_task_id, iteration);
+
+create unique index if not exists idx_task_attempts_task_attempt on task_attempts(task_id, attempt);
+
+create table if not exists task_events (
+  event_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  task_id text not null references tasks(task_id) on delete cascade,
+  event_type text not null,
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists task_artifacts (
+  artifact_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  task_id text not null references tasks(task_id) on delete cascade,
+  attempt integer,
+  artifact_type text not null,
+  path text not null,
+  summary text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists task_failures (
+  failure_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  task_id text not null references tasks(task_id) on delete cascade,
+  attempt integer not null,
+  failure_class text not null,
+  summary text not null,
+  last_heartbeat_at timestamptz,
+  last_progress_at timestamptz,
+  files_touched jsonb not null default '[]'::jsonb,
+  commands_run jsonb not null default '[]'::jsonb,
+  bounded_logs text,
+  recommended_strategy text not null default '',
+  artifacts jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists task_locks (
+  lock_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  task_id text not null references tasks(task_id) on delete cascade,
+  agent_role text not null,
+  session_id text,
+  worker_id text,
+  claim_id text,
+  selected_folder text not null default '.',
+  canonical_scope jsonb not null default '[]'::jsonb,
+  status text not null default 'active',
+  lease_expires_at timestamptz,
+  heartbeat_at timestamptz,
+  recovery_owner text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists parent_return_locks (
+  lock_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  parent_task_id text not null,
+  child_task_id text not null,
+  role text not null,
+  workflow_stage text not null,
+  artifact_path text not null,
+  owner_worker_id text,
+  owner_session_id text,
+  status text not null default 'active',
+  lease_expires_at timestamptz,
+  heartbeat_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+create unique index if not exists idx_parent_return_active_scope on parent_return_locks(parent_task_id, workflow_stage, artifact_path) where status = 'active';
+
+create table if not exists worker_processes (
+  worker_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  task_id text,
+  role text not null,
+  selected_folder text not null default '.',
+  pid integer,
+  command jsonb not null default '[]'::jsonb,
+  status text not null default 'starting',
+  started_at timestamptz not null default now(),
+  heartbeat_at timestamptz,
+  stopped_at timestamptz,
+  exit_code integer,
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists scheduler_state (
+  scheduler_id text primary key,
+  run_id text,
+  status text not null default 'starting',
+  last_poll_at timestamptz,
+  heartbeat_at timestamptz,
+  global_concurrency integer not null default 4,
+  role_concurrency jsonb not null default '{}'::jsonb,
+  metadata jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
 );

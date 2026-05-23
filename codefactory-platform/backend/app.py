@@ -11,9 +11,12 @@ from psycopg.rows import dict_row
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME = ROOT / "project" / ".agent-runtime" / "current"
+DEFAULT_SELECTED_FOLDER = Path(os.environ.get("CODEFACTORY_SELECTED_FOLDER") or r"C:\Users\vinog\Documents\projects\StickAnimation").resolve()
+RUNTIME = DEFAULT_SELECTED_FOLDER / ".agent-runtime" / "current"
 DASHBOARD = RUNTIME / "dashboard" / "task-matrix.json"
 LOG_DIR = RUNTIME / "scheduler" / "logs"
+HANDOFF_DIR = RUNTIME / "handoffs"
+PROJECT_REGISTRY = RUNTIME / "project-registry.json"
 SCHEMA = ROOT / "codefactory-platform" / "backend" / "schema.sql"
 CLAIMABLE_STATUSES = {"ready", "retrying"}
 
@@ -25,7 +28,7 @@ ALLOWED_HANDOFFS = {
     "principal-planner": ["principal-engineer"],
     "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
     "pir-initiator": ["product-owner", "runtime-maintainer"],
-    "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer"],
+    "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer", "visioner"],
     "staff-engineer": ["product-owner", "principal-engineer", "developer", "code-reviewer"],
     "developer": ["staff-engineer", "code-reviewer", "tester", "ui-tester"],
     "code-reviewer": ["developer", "staff-engineer"],
@@ -95,6 +98,88 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
 
 
+def selected_runtime_root(selected_folder=None):
+    folder = Path(selected_folder or DEFAULT_SELECTED_FOLDER).resolve()
+    return folder / ".agent-runtime" / "current"
+
+
+def runtime_path_for(selected_folder, *parts):
+    return selected_runtime_root(selected_folder).joinpath(*parts)
+
+
+def selected_relative(path, selected_folder=None):
+    folder = Path(selected_folder or DEFAULT_SELECTED_FOLDER).resolve()
+    try:
+        return str(Path(path).resolve().relative_to(folder)).replace("\\", "/")
+    except Exception:
+        return str(path).replace("\\", "/")
+
+
+def load_project_registry():
+    try:
+        return json.loads(PROJECT_REGISTRY.read_text(encoding="utf-8"))
+    except Exception:
+        return {"projects": {}}
+
+
+def normalize_selected_folder(value):
+    if not value:
+        raise ValueError("selected_folder absolute path is required")
+    selected = str(value)
+    registry = load_project_registry()
+    projects = registry.get("projects", {}) if isinstance(registry, dict) else {}
+    if selected in projects:
+        return selected
+    candidate = Path(selected)
+    if candidate.is_absolute():
+        resolved = candidate.resolve()
+        if not resolved.exists() or not resolved.is_dir():
+            raise ValueError(f"selected_folder does not exist or is not a directory: {resolved}")
+        return str(resolved)
+    raise ValueError("selected_folder must be an absolute path")
+
+
+def resolve_selected_folder(value):
+    selected = normalize_selected_folder(value)
+    projects = load_project_registry().get("projects", {})
+    if selected in projects:
+        return str(Path(projects[selected].get("path", selected)).resolve())
+    return str(Path(selected).resolve())
+
+
+def run_iteration(conn, run_id, body):
+    requested = body.get("iteration")
+    if requested:
+        return int(requested)
+    visioner_task_id = body.get("visioner_task_id") or body.get("parent_task_id") or f"{run_id}-visioner"
+    row = conn.execute("select coalesce(max(iteration), 0) as max_iteration from runs where visioner_task_id=%s", [visioner_task_id]).fetchone()
+    if body.get("from_agent") == "visioner" and body.get("to_agent") == "primary-planner":
+        return int(row["max_iteration"] or 0) + 1
+    current = conn.execute("select iteration from runs where run_id=%s", [run_id]).fetchone()
+    return int(current["iteration"] if current else (row["max_iteration"] or 1))
+
+
+def decorate_runtime_row(item):
+    if item and "selected_folder" in item:
+        item["resolved_selected_folder"] = resolve_selected_folder(item.get("selected_folder"))
+    if item and item.get("created_at"):
+        try:
+            item["age_seconds"] = int(time.time() - item["created_at"].timestamp())
+        except Exception:
+            pass
+    if item and item.get("started_at"):
+        try:
+            item["running_seconds"] = int(time.time() - item["started_at"].timestamp())
+        except Exception:
+            pass
+    if item and item.get("heartbeat_at"):
+        try:
+            item["heartbeat_age_seconds"] = int(time.time() - item["heartbeat_at"].timestamp())
+        except Exception:
+            pass
+    return item
+
+
 def deny(message, status=400):
     return status, {"ok": False, "error": message}
 
@@ -123,6 +208,36 @@ def validate_orchestration(event):
     return 200, {"ok": True}
 
 
+def validate_scheduler_enqueue(body):
+    from_agent = body.get("from_agent")
+    to_agent = body.get("to_agent") or body.get("role") or body.get("agent_role")
+    if from_agent and to_agent and to_agent not in ALLOWED_HANDOFFS.get(from_agent, []):
+        return deny(f"scheduler enqueue denied handoff {from_agent} -> {to_agent}")
+    if from_agent and to_agent and from_agent != to_agent:
+        text = f"{body.get('summary', '')}\n{body.get('required_action', '')}"
+        if not any(token in text.lower() for token in ["spawn_required: true", "spawn_required:true"]):
+            return deny("scheduler enqueue requires spawn_required: true for non-parent-return handoff")
+    if from_agent == "visioner":
+        if to_agent != "primary-planner":
+            return deny("visioner may enqueue only primary-planner")
+        if body.get("workflow_stage") != "intake" or body.get("next_workflow_stage") != "delegated_to_primary_planner":
+            return deny("visioner enqueue must use intake -> delegated_to_primary_planner")
+        if not body.get("visioner_task_id"):
+            return deny("visioner enqueue requires visioner_task_id for idempotent retry")
+        if not body.get("orchestration_receipt"):
+            return deny("visioner enqueue requires orchestration_receipt")
+    if body.get("started") is True or body.get("to_status") == "running":
+        return deny("scheduler enqueue cannot mark receiver started/running")
+    return 200, {"ok": True}
+
+
+def spawn_required_from(body):
+    if "spawn_required" in body:
+        return bool(body.get("spawn_required"))
+    text = f"{body.get('summary', '')}\n{body.get('required_action', '')}".lower()
+    return "spawn_required: false" not in text
+
+
 def tail_text(path, limit=40000):
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -131,24 +246,135 @@ def tail_text(path, limit=40000):
     return text[-limit:]
 
 
+def log_payload_text(path):
+    text = tail_text(path)
+    payload = "\n".join(line for line in text.splitlines() if not line.startswith("--- worker ")).strip()
+    return text, payload
+
+
+def chat_log_text(path):
+    _, payload = log_payload_text(path)
+    lines = []
+    for raw in payload.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        ts = ""
+        body = line
+        try:
+            event = json.loads(line)
+            timestamp = event.get("timestamp")
+            if timestamp:
+                ts = time.strftime("%H:%M:%S", time.localtime(int(timestamp) / 1000))
+            event_type = event.get("type", "event")
+            part = event.get("part") or {}
+            if event_type == "tool_use":
+                state = part.get("state") or {}
+                status = state.get("status", "")
+                tool = part.get("tool", "tool")
+                if status == "error":
+                    body = f"tool {tool} error: {state.get('error', '')}"
+                else:
+                    input_value = state.get("input") or {}
+                    target = input_value.get("filePath") or input_value.get("command") or input_value.get("url") or ""
+                    if target:
+                        target = str(target).replace(str(ROOT), ".")
+                        if len(target) > 140:
+                            target = target[:137] + "..."
+                    body = f"tool {tool} {status} {target}".strip()
+            elif event_type == "text":
+                body = (part.get("text") or "").strip() or "assistant text"
+                if not body or body == "assistant text":
+                    continue
+                if len(body) > 500:
+                    body = body[:497] + "..."
+            elif event_type in {"step_start", "step_finish"}:
+                continue
+            else:
+                body = event_type
+        except Exception:
+            pass
+        lines.append(f"[{ts or '--:--:--'}] {body}")
+    return "\n".join(lines)
+
+
+def log_empty_reason(worker, stream, payload):
+    if payload:
+        return "has output"
+    if not worker:
+        return "worker row not found"
+    metadata = to_json(worker.get("metadata")) or {}
+    if worker.get("status") == "spawn_failed":
+        return metadata.get("spawn_error") or "spawn failed"
+    if worker.get("status") in {"stale", "exited_without_terminal_result"}:
+        return "stale heartbeat or child exited without terminal result"
+    if worker.get("status") == "blocked":
+        return "blocked"
+    if stream == "stdout" and worker.get("status") in {"supervisor_spawned", "running"}:
+        return "no child output yet; supervisor lifecycle logs are on stderr"
+    if worker.get("status") == "supervisor_spawned":
+        return "waiting for supervisor claim/spawn lifecycle"
+    return "waiting for output"
+
+
+POSITIVE_WORK_WORDS = ["bright", "steady", "clear", "lucky", "kind", "fresh", "brave", "sunny", "nimble", "golden"]
+POSITIVE_WORK_NOUNS = ["spark", "stride", "craft", "flow", "lift", "bloom", "quest", "harbor", "summit", "orbit"]
+
+
+def positive_work_label(run_id):
+    seed = sum((index + 1) * ord(char) for index, char in enumerate(run_id or "run"))
+    return f"{POSITIVE_WORK_WORDS[seed % len(POSITIVE_WORK_WORDS)]}-{POSITIVE_WORK_NOUNS[(seed // len(POSITIVE_WORK_WORDS)) % len(POSITIVE_WORK_NOUNS)]}"
+
+
+def acquire_parent_return_lock(body):
+    required = ["run_id", "parent_task_id", "child_task_id", "role", "workflow_stage", "artifact_path"]
+    missing = [key for key in required if not body.get(key)]
+    if missing:
+        raise ValueError(f"missing parent-return lock fields: {', '.join(missing)}")
+    lock_id = body.get("lock_id") or f"parent-return-{uuid.uuid4()}"
+    lease_seconds = int(body.get("lease_seconds") or 300)
+    with connect() as conn:
+        row = conn.execute(
+            "insert into parent_return_locks(lock_id, run_id, parent_task_id, child_task_id, role, workflow_stage, artifact_path, owner_worker_id, owner_session_id, lease_expires_at) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,now()+(%s::text || ' seconds')::interval) on conflict (parent_task_id, workflow_stage, artifact_path) where status='active' do nothing returning *",
+            [lock_id, body["run_id"], body["parent_task_id"], body["child_task_id"], body["role"], body["workflow_stage"], body["artifact_path"], body.get("worker_id"), body.get("session_id"), str(lease_seconds)]
+        ).fetchone()
+        if row:
+            return dict(row), None
+        existing = conn.execute("select * from parent_return_locks where parent_task_id=%s and workflow_stage=%s and artifact_path=%s and status='active' order by created_at limit 1", [body["parent_task_id"], body["workflow_stage"], body["artifact_path"]]).fetchone()
+        return dict(existing) if existing else None, "parent return merge already locked"
+
+
 def mirror_dashboard(conn):
     tasks = rows(conn.execute("select task_id, run_id, parent_task_id, role as owner_role, status, selected_folder, workflow_stage, next_workflow_stage, retry_count from (select *, attempt as retry_count from tasks) t order by updated_at desc limit 500"))
-    body = {"source_of_truth": "postgres", "sync_status": "synced", "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tasks": tasks}
-    write_json(DASHBOARD, body)
+    body = {
+        "project_name": "codefactory-opencode-100x",
+        "run_id": tasks[0]["run_id"] if tasks else None,
+        "source_of_truth": "postgres",
+        "sync_status": "synced",
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "tasks": tasks,
+        "orchestration": {
+            "loop": ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer", "developer"],
+            "handoff_lifecycle": ["pending", "claimed", "processed", "failed"],
+        },
+    }
+    target = runtime_path_for(tasks[0]["selected_folder"] if tasks else None, "dashboard", "task-matrix.json")
+    write_json(target, body)
     return body
 
 
-def session_artifact_path(task_id, role):
-    return RUNTIME / "sessions" / task_id / f"{role}.json"
+def session_artifact_path(task_id, role, selected_folder=None):
+    return runtime_path_for(selected_folder, "sessions", task_id, f"{role}.json")
 
 
 def write_session_artifact(task):
-    path = session_artifact_path(task["task_id"], task["role"])
+    path = session_artifact_path(task["task_id"], task["role"], task.get("selected_folder"))
     write_json(path, {
         "task_id": task["task_id"],
         "run_id": task.get("run_id"),
         "role": task["role"],
-        "selected_folder": task.get("selected_folder", "."),
+        "selected_folder": task.get("selected_folder"),
+        "resolved_selected_folder": resolve_selected_folder(task.get("selected_folder")),
         "status": "running",
         "claim_id": task.get("claim_id"),
         "worker_id": task.get("worker_id"),
@@ -158,14 +384,45 @@ def write_session_artifact(task):
         "db_backed": True,
         "next_handoff": "record result, handoff, blocker, or failure through runtime APIs"
     })
-    return str(path.relative_to(ROOT)).replace("\\", "/")
+    return selected_relative(path, task.get("selected_folder"))
+
+
+def write_handoff_mirror(handoff_id, body):
+    task_id = body["task_id"]
+    selected_folder = body.get("selected_folder")
+    path = runtime_path_for(selected_folder, "handoffs", f"{task_id}.json")
+    payload = {
+        "source_of_truth": "postgres",
+        "mirror_only": True,
+        "handoff_id": handoff_id,
+        "run_id": body.get("run_id"),
+        "task_id": task_id,
+        "from_agent": body.get("from_agent"),
+        "to_agent": body.get("to_agent"),
+        "status": "ready",
+        "workflow_stage": body.get("workflow_stage"),
+        "next_workflow_stage": body.get("next_workflow_stage"),
+        "selected_folder": body.get("selected_folder"),
+        "resolved_selected_folder": resolve_selected_folder(body.get("selected_folder")),
+        "required_action": body.get("required_action", ""),
+        "acceptance_criteria": body.get("acceptance_criteria", []),
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    write_json(path, payload)
+    return selected_relative(path, selected_folder)
 
 
 def load_sessions(conn):
-    sessions = rows(conn.execute("select task_id, run_id, role, selected_folder, status, claim_id, worker_id, session_id, attempt, started_at, updated_at from tasks where session_id is not null order by updated_at desc limit 500"))
+    sessions = rows(conn.execute("select task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, claim_id, worker_id, session_id, attempt, created_at, started_at, heartbeat_at, lease_expires_at, updated_at from tasks where session_id is not null order by updated_at desc limit 500"))
     for item in sessions:
-        item["artifact_path"] = str(session_artifact_path(item["task_id"], item["role"]).relative_to(ROOT)).replace("\\", "/")
+        decorate_runtime_row(item)
+        item["artifact_path"] = selected_relative(session_artifact_path(item["task_id"], item["role"], item.get("selected_folder")), item.get("selected_folder"))
     return sessions
+
+
+def load_task_queue(conn):
+    tasks = rows(conn.execute("select task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, claim_id, worker_id, session_id, attempt, max_retries, created_at, started_at, heartbeat_at, lease_expires_at, updated_at from tasks order by updated_at desc limit 500"))
+    return [decorate_runtime_row(task) for task in tasks]
 
 
 def append_outbox(event):
@@ -178,19 +435,38 @@ def append_outbox(event):
 
 
 def enqueue_task(body):
-    run_id = body.get("run_id") or "local-run"
+    if not body.get("run_id"):
+        raise ValueError("run_id is required for scheduler enqueue")
+    status, validation = validate_scheduler_enqueue(body)
+    if status != 200:
+        raise ValueError(validation["error"])
+    run_id = body["run_id"]
     task_id = body["task_id"]
     role = body.get("role") or body.get("to_agent") or body.get("agent_role")
+    parent_task_id = body.get("parent_task_id")
+    selected_folder = normalize_selected_folder(body.get("selected_folder"))
     with connect() as conn:
-        conn.execute("insert into runs(run_id, selected_folder, status, metadata) values (%s,%s,'active',%s::jsonb) on conflict (run_id) do update set resumed_at=now(), selected_folder=excluded.selected_folder", [run_id, body.get("selected_folder", "."), json.dumps(body.get("run_metadata", {}))])
+        visioner_task_id = body.get("visioner_task_id") or parent_task_id or f"{run_id}-visioner"
+        iteration = run_iteration(conn, run_id, {**body, "visioner_task_id": visioner_task_id})
+        previous = conn.execute("select run_id from runs where visioner_task_id=%s and iteration < %s order by iteration desc limit 1", [visioner_task_id, iteration]).fetchone()
         metadata = {**(body.get("metadata", {}) or {}), "source_of_truth": "postgres", "action_bias": {"execute_now": True, "enqueue_independent_tasks_immediately": True, "do_not_wait_for_full_plan": True}}
-        task = conn.execute("insert into tasks(task_id, run_id, parent_task_id, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata) values (%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb) on conflict (task_id) do update set status='ready', role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, updated_at=now() returning *", [task_id, run_id, body.get("parent_task_id"), role, body.get("selected_folder", "."), body.get("workflow_stage"), body.get("next_workflow_stage"), json.dumps(body.get("read_scope", [])), json.dumps(body.get("edit_scope", [])), json.dumps(body.get("execute_scope", [])), body.get("required_action", ""), json.dumps(body.get("acceptance_criteria", [])), int(body.get("max_retries", 2)), json.dumps(metadata)]).fetchone()
+        metadata.setdefault("work_label", positive_work_label(run_id))
+        metadata.setdefault("display_name", f"{run_id} · {metadata['work_label']}")
+        conn.execute("insert into runs(run_id, selected_folder, root_task_id, iteration, visioner_task_id, previous_run_id, status, metadata) values (%s,%s,%s,%s,%s,%s,'active',%s::jsonb) on conflict (run_id) do update set resumed_at=now(), selected_folder=excluded.selected_folder, root_task_id=coalesce(runs.root_task_id, excluded.root_task_id), iteration=excluded.iteration, visioner_task_id=excluded.visioner_task_id, previous_run_id=excluded.previous_run_id, metadata=runs.metadata || excluded.metadata", [run_id, selected_folder, body.get("root_task_id") or parent_task_id, iteration, visioner_task_id, previous["run_id"] if previous else body.get("previous_run_id"), json.dumps(metadata)])
+        if body.get("from_agent") == "visioner" and body.get("to_agent") == "primary-planner" and not parent_task_id:
+            parent_task_id = visioner_task_id
+            conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, required_action, acceptance_criteria, metadata) values (%s,%s,null,%s,%s,'visioner',%s,'done','intake','delegated_to_primary_planner','Intake captured and delegated to primary-planner','[]'::jsonb,%s::jsonb) on conflict (task_id) do update set status='done', updated_at=now()", [parent_task_id, run_id, visioner_task_id, iteration, selected_folder, json.dumps({"source_of_truth": "postgres", "intake_parent": True})])
+        spawn_required = spawn_required_from(body)
+        task = conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,%s) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, visioner_task_id=excluded.visioner_task_id, iteration=excluded.iteration, role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, spawn_required=excluded.spawn_required, updated_at=now() returning *", [task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, body.get("workflow_stage"), body.get("next_workflow_stage"), json.dumps(body.get("read_scope", [])), json.dumps(body.get("edit_scope", [])), json.dumps(body.get("execute_scope", [])), body.get("required_action", ""), json.dumps(body.get("acceptance_criteria", [])), int(body.get("max_retries", 2)), json.dumps(metadata), spawn_required]).fetchone()
+        task = decorate_runtime_row(dict(task))
         if body.get("from_agent") and body.get("to_agent"):
             handoff_id = body.get("handoff_id") or f"handoff-{uuid.uuid4()}"
-            conn.execute("insert into handoffs(handoff_id, run_id, task_id, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload) values (%s,%s,%s,%s,%s,'pending',%s,%s,%s::jsonb) on conflict (handoff_id) do update set payload=excluded.payload, lifecycle_status='pending'", [handoff_id, run_id, task_id, body["from_agent"], body["to_agent"], body.get("workflow_stage") or "unknown", body.get("next_workflow_stage") or "unknown", json.dumps(body)])
+            conn.execute("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s::jsonb,%s) on conflict (handoff_id) do update set payload=excluded.payload, lifecycle_status='pending', visioner_task_id=excluded.visioner_task_id, iteration=excluded.iteration, spawn_required=excluded.spawn_required", [handoff_id, run_id, task_id, visioner_task_id, iteration, body["from_agent"], body["to_agent"], body.get("workflow_stage") or "unknown", body.get("next_workflow_stage") or "unknown", json.dumps({**body, "visioner_task_id": visioner_task_id, "iteration": iteration, "spawn_required": spawn_required}), spawn_required])
+            mirror_path = write_handoff_mirror(handoff_id, {**body, "run_id": run_id})
+            conn.execute("insert into task_artifacts(artifact_id, run_id, task_id, artifact_type, path, summary) values (%s,%s,%s,'handoff_mirror',%s,%s) on conflict (artifact_id) do nothing", [f"artifact-{handoff_id}", run_id, task_id, mirror_path, "PostgreSQL handoff mirror for human inspection"])
         conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_enqueued',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, task_id, json.dumps({"role": role, "status": "ready"})])
         mirror_dashboard(conn)
-        return dict(task)
+        return task
 
 
 def claim_task(body):
@@ -202,7 +478,8 @@ def claim_task(body):
         task = conn.execute("update tasks set status='running', claim_id=%s, worker_id=%s, session_id=%s, attempt=attempt+1, lease_expires_at=coalesce(%s::timestamptz, now()+interval '300 seconds'), heartbeat_at=now(), started_at=now(), updated_at=now() where task_id=%s and role=%s and status in ('ready','retrying') returning *", [claim_id, worker_id, session_id, lease, body["task_id"], body.get("agent_role")]).fetchone()
         if not task:
             return None, "task not found, role mismatch, or task is not claimable"
-        conn.execute("insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at) values (%s,%s,%s,%s,%s,%s,%s,'running',now(),now()) on conflict (task_id, attempt) do update set heartbeat_at=now()", [f"{task['task_id']}-{task['attempt']}", task["run_id"], task["task_id"], task["attempt"], claim_id, worker_id, session_id])
+        previous_attempt = conn.execute("select attempt_id from task_attempts where task_id=%s and attempt < %s order by attempt desc limit 1", [task["task_id"], task["attempt"]]).fetchone()
+        conn.execute("insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at, previous_attempt_id, visioner_task_id, iteration) values (%s,%s,%s,%s,%s,%s,%s,'running',now(),now(),%s,%s,%s) on conflict (task_id, attempt) do update set heartbeat_at=now()", [f"{task['task_id']}-{task['attempt']}", task["run_id"], task["task_id"], task["attempt"], claim_id, worker_id, session_id, previous_attempt["attempt_id"] if previous_attempt else None, task.get("visioner_task_id"), task.get("iteration") or 1])
         session_path = write_session_artifact(dict(task))
         conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_claimed_started',%s::jsonb)", [f"evt-{uuid.uuid4()}", task["run_id"], task["task_id"], json.dumps({"claim_id": claim_id, "worker_id": worker_id, "session_id": session_id, "attempt": task["attempt"], "session_artifact": session_path})])
         mirror_dashboard(conn)
@@ -229,6 +506,8 @@ def complete_task(body):
         if not task:
             return None, "active claim not found"
         conn.execute("update task_attempts set status=%s, finished_at=now(), files_touched=%s::jsonb, commands_run=%s::jsonb, artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [status, json.dumps(body.get("files_changed", [])), json.dumps(body.get("commands_run", [])), json.dumps(body.get("artifacts", [])), body.get("bounded_logs", ""), body["task_id"], body.get("claim_id")])
+        conn.execute("update worker_processes set status='stopped', stopped_at=coalesce(stopped_at, now()) where task_id=%s and worker_id=%s and status in ('supervisor_spawned','running')", [body["task_id"], task.get("worker_id")])
+        conn.execute("update handoffs set lifecycle_status='processed', completed_at=coalesce(completed_at, now()) where task_id=%s and lifecycle_status='claimed'", [body["task_id"]])
         conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_terminal_result',%s::jsonb)", [f"evt-{uuid.uuid4()}", task["run_id"], task["task_id"], json.dumps({"status": status, "summary": body.get("summary", "")})])
         mirror_dashboard(conn)
         attempt = conn.execute("select * from task_attempts where task_id=%s and claim_id=%s", [body["task_id"], body.get("claim_id")]).fetchone()
@@ -262,9 +541,11 @@ def scheduler_view():
     with connect() as conn:
         workers = rows(conn.execute("select * from worker_processes order by started_at desc limit 500"))
         for worker in workers:
+            decorate_runtime_row(worker)
             metadata = to_json(worker.get("metadata")) or {}
-            worker["stdout_log"] = metadata.get("stdout_log") or f"project/.agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stdout.log"
-            worker["stderr_log"] = metadata.get("stderr_log") or f"project/.agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stderr.log"
+            worker["resolved_selected_folder"] = metadata.get("resolved_selected_folder") or worker.get("resolved_selected_folder")
+            worker["stdout_log"] = metadata.get("stdout_log") or f".agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stdout.log"
+            worker["stderr_log"] = metadata.get("stderr_log") or f".agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stderr.log"
         scheduler = rows(conn.execute("select * from scheduler_state order by updated_at desc limit 10"))
         return {
             "ok": True,
@@ -272,7 +553,7 @@ def scheduler_view():
             "scheduler_state": scheduler[0] if scheduler else {},
             "router_state": rows(conn.execute("select * from scheduler_state where scheduler_id='handoff-router' order by updated_at desc limit 1")),
             "runs": rows(conn.execute("select * from runs order by created_at desc limit 100")),
-            "tasks": rows(conn.execute("select * from tasks order by updated_at desc limit 500")),
+            "tasks": load_task_queue(conn),
             "handoffs": rows(conn.execute("select * from handoffs order by created_at desc limit 500")),
             "attempts": rows(conn.execute("select * from task_attempts order by started_at desc limit 500")),
             "workers": workers,
@@ -281,8 +562,47 @@ def scheduler_view():
         }
 
 
+DASHBOARD_HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CodeFactory Command Deck</title><style>:root{--bg:#070912;--panel:#101525cc;--text:#eef4ff;--muted:#8ea0c7;--cyan:#38f8ff;--pink:#ff3df2;--lime:#a8ff3e;--red:#ff4d6d;--blue:#6d7cff}*{box-sizing:border-box}body{margin:0;color:var(--text);font-family:Inter,Segoe UI,Arial,sans-serif;background:radial-gradient(circle at 12% 8%,#18295c 0,#070912 34%),radial-gradient(circle at 88% 18%,#43135f 0,#070912 32%),linear-gradient(135deg,#070912,#0c1022);min-height:100vh;overflow:hidden}body:before{content:"";position:fixed;inset:0;background:linear-gradient(#ffffff05 1px,transparent 1px),linear-gradient(90deg,#ffffff05 1px,transparent 1px);background-size:36px 36px;pointer-events:none}header{height:76px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;border-bottom:1px solid #ffffff18;background:#070912a8;backdrop-filter:blur(16px)}.brand{display:flex;gap:14px;align-items:center}.mark{width:42px;height:42px;border-radius:14px;background:conic-gradient(from 160deg,var(--cyan),var(--pink),var(--lime),var(--cyan));box-shadow:0 0 28px #38f8ff55}.brand h1{font-size:19px;margin:0}.brand p{margin:3px 0 0;color:var(--muted);font-size:12px}.status{display:flex;gap:10px;color:var(--muted);font-size:12px}.dot{width:9px;height:9px;border-radius:50%;background:var(--lime);box-shadow:0 0 16px var(--lime)}main{height:calc(100vh - 76px);display:grid;grid-template-columns:340px 1fr 440px;gap:16px;padding:16px}.panel{min-height:0;background:var(--panel);border:1px solid #ffffff18;border-radius:22px;box-shadow:0 18px 60px #0008,inset 0 1px #ffffff12;backdrop-filter:blur(18px);overflow:hidden}.panelHead{padding:16px;border-bottom:1px solid #ffffff14;display:flex;align-items:center;justify-content:space-between}.panelHead h2{font-size:14px;margin:0;text-transform:uppercase;letter-spacing:1.4px}.panelBody{height:calc(100% - 57px);overflow:auto;padding:12px}.stack{display:grid;gap:10px}select,button{background:#0a1021;color:var(--text);border:1px solid #ffffff1f;border-radius:12px;padding:9px 11px}button{cursor:pointer;background:linear-gradient(135deg,#1a2450,#2b1951);box-shadow:0 0 18px #6d7cff33}.runCard,.workerCard{padding:12px;border:1px solid #ffffff14;border-radius:16px;background:linear-gradient(135deg,#121a32cc,#0d1225cc);cursor:pointer;position:relative;overflow:hidden}.runCard:before,.workerCard:before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:linear-gradient(90deg,var(--cyan),var(--pink),var(--lime));opacity:.65}.runCard.active{border-color:var(--cyan);box-shadow:0 0 24px #38f8ff2d}.title{font-weight:700;font-size:13px;word-break:break-word}.meta{color:var(--muted);font-size:11px;margin-top:6px;line-height:1.45}.pill{display:inline-flex;border:1px solid #ffffff1d;border-radius:999px;padding:3px 8px;font-size:11px;margin:3px 4px 0 0;background:#ffffff08}.hero{display:grid;grid-template-rows:auto 1fr}.toolbar{display:flex;gap:10px;align-items:center}.graph{height:100%;padding:22px;overflow:auto}.lane{display:flex;align-items:center;gap:28px;min-width:max-content;padding:28px 10px}.node{width:180px;min-height:110px;border-radius:20px;background:linear-gradient(145deg,#16203c,#0c1226);border:1px solid #ffffff1d;box-shadow:0 12px 40px #0007,0 0 28px #38f8ff12;position:relative;padding:14px;cursor:pointer}.node:after{content:"";position:absolute;right:-32px;top:50%;width:32px;height:2px;background:linear-gradient(90deg,var(--cyan),transparent)}.node:last-child:after{display:none}.nodeRole{font-weight:800;font-size:13px;text-transform:uppercase;letter-spacing:.8px}.nodeTask{font-size:11px;color:var(--muted);margin-top:8px;word-break:break-word}.nodeStatus{position:absolute;right:12px;top:12px;width:10px;height:10px;border-radius:50%;background:var(--muted);box-shadow:0 0 16px currentColor}.node.running .nodeStatus{background:var(--lime);color:var(--lime)}.node.ready .nodeStatus{background:var(--cyan);color:var(--cyan)}.node.blocked .nodeStatus,.node.failed .nodeStatus{background:var(--red);color:var(--red)}.node.done .nodeStatus{background:var(--blue);color:var(--blue)}.detailsGrid{display:grid;grid-template-rows:auto auto 1fr;height:100%;min-height:0}.logBox{margin:0;padding:14px;background:#050814;border-top:1px solid #ffffff12;white-space:pre-wrap;word-break:break-word;overflow:auto;font-family:Consolas,monospace;font-size:12px;color:#dbe7ff}.sectionTitle{font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);margin:12px 0 8px}.empty{color:var(--muted);padding:18px;text-align:center;border:1px dashed #ffffff22;border-radius:14px}.small{font-size:11px;color:var(--muted)}@media(max-width:1100px){body{overflow:auto}main{height:auto;grid-template-columns:1fr}.panel{min-height:360px}}</style></head><body><header><div class="brand"><div class="mark"></div><div><h1>CodeFactory Command Deck</h1><p>Runs, agent graph flow, linked iterations, and live stdio logs</p></div></div><div class="status"><span class="dot"></span><span id="systemStatus">loading</span></div></header><main><section class="panel"><div class="panelHead"><h2>Runs</h2><button onclick="load()">Refresh</button></div><div class="panelBody"><div id="runs" class="stack"></div></div></section><section class="panel hero"><div class="panelHead"><h2>Agent Flow</h2><div class="toolbar"><select id="iterationSelect"></select><span id="runMeta" class="small"></span></div></div><div id="graph" class="graph"></div></section><section class="panel detailsGrid"><div class="panelHead"><h2>Agent Logs</h2><div class="toolbar"><select id="stream"><option value="stdout">stdout</option><option value="stderr">stderr</option></select></div></div><div class="panelBody"><div id="selection" class="small">Select a run, node, or worker.</div><div class="sectionTitle">Running Workers</div><div id="workers" class="stack"></div></div><pre id="log" class="logBox"></pre></section></main><script>let state={runs:[],tasks:[],handoffs:[],attempts:[],workers:[],events:[]},selectedRun=null,selectedIteration=null,selectedWorker=null;async function api(p){const r=await fetch(p);return await r.json()}function cls(s){return String(s||'').replace(/[^a-z0-9_-]/gi,'').toLowerCase()}function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function byRun(id){return state.tasks.filter(t=>t.run_id===id)}function iterations(id){const v=[...new Set(byRun(id).map(t=>t.iteration||1))].sort((a,b)=>a-b);return v.length?v:[1]}function renderRuns(){runs.innerHTML='';if(!state.runs.length){runs.innerHTML='<div class="empty">No runs yet</div>';return}state.runs.forEach(r=>{const tasks=byRun(r.run_id),active=tasks.filter(t=>['running','ready','retrying'].includes(t.status)).length,el=document.createElement('div');el.className='runCard '+(r.run_id===selectedRun?'active':'');el.innerHTML=`<div class="title">${esc(r.run_id)}</div><div class="meta">iteration ${r.iteration||1} · ${tasks.length} tasks · ${active} active<br>${esc(r.selected_folder||'')}</div><span class="pill">visioner ${esc(r.visioner_task_id||'n/a')}</span>`;el.onclick=()=>selectRun(r.run_id);runs.appendChild(el)})}function selectRun(id){selectedRun=id;const its=iterations(id);selectedIteration=selectedIteration&&its.includes(Number(selectedIteration))?Number(selectedIteration):its[its.length-1];renderAll()}function renderIterationSelect(){iterationSelect.innerHTML='';if(!selectedRun)return;iterations(selectedRun).forEach(it=>{const o=document.createElement('option');o.value=it;o.textContent='Iteration '+it;o.selected=Number(selectedIteration)===Number(it);iterationSelect.appendChild(o)});iterationSelect.onchange=()=>{selectedIteration=Number(iterationSelect.value);renderAll()}}function graphTasks(){return selectedRun?state.tasks.filter(t=>t.run_id===selectedRun&&Number(t.iteration||1)===Number(selectedIteration||1)).sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)):[]}function renderGraph(){const tasks=graphTasks(),run=state.runs.find(r=>r.run_id===selectedRun);runMeta.textContent=run?run.selected_folder||'':'';if(!selectedRun){graph.innerHTML='<div class="empty">Select a run to view the agent graph.</div>';return}if(!tasks.length){graph.innerHTML='<div class="empty">No tasks in this iteration.</div>';return}graph.innerHTML=`<div class="lane">${tasks.map(t=>`<div class="node ${cls(t.status)}" data-task="${esc(t.task_id)}"><span class="nodeStatus"></span><div class="nodeRole">${esc(t.role)}</div><div class="nodeTask">${esc(t.task_id)}</div><div class="meta">${esc(t.workflow_stage||'')} -> ${esc(t.next_workflow_stage||'')}<br>attempt ${esc(t.attempt||0)} · ${esc(t.status)}</div></div>`).join('')}</div>`;graph.querySelectorAll('.node').forEach(n=>n.onclick=()=>showTask(n.dataset.task))}function renderWorkers(){workers.innerHTML='';const visible=state.workers.filter(w=>!selectedRun||w.run_id===selectedRun);if(!visible.length){workers.innerHTML='<div class="empty">No workers</div>';return}visible.forEach(w=>{const el=document.createElement('div');el.className='workerCard';el.innerHTML=`<div class="title">${esc(w.role)} · ${esc(w.status)}</div><div class="meta">${esc(w.worker_id)}<br>pid ${esc(w.pid||'')} · heartbeat ${esc(w.heartbeat_age_seconds??'')}s<br>${esc(w.resolved_selected_folder||w.selected_folder||'')}</div>`;el.onclick=()=>showWorker(w.worker_id);workers.appendChild(el)})}function showTask(id){const t=state.tasks.find(x=>x.task_id===id),atts=state.attempts.filter(a=>a.task_id===id).sort((a,b)=>a.attempt-b.attempt),hs=state.handoffs.filter(h=>h.task_id===id);selection.innerHTML=`<div class="title">${esc(t.role)} · ${esc(t.task_id)}</div><div class="meta">status ${esc(t.status)} · run ${esc(t.run_id)} · iteration ${esc(t.iteration||1)}<br>parent ${esc(t.parent_task_id||'none')} · visioner ${esc(t.visioner_task_id||'none')}<br>${esc(t.selected_folder||'')}</div><div class="sectionTitle">Linked attempts</div>${atts.map(a=>`<span class="pill">#${esc(a.attempt)} ${esc(a.status)} prev ${esc(a.previous_attempt_id||'none')}</span>`).join('')||'<span class="small">none</span>'}<div class="sectionTitle">Handoffs</div>${hs.map(h=>`<span class="pill">${esc(h.from_agent)} -> ${esc(h.to_agent)} ${esc(h.lifecycle_status)}</span>`).join('')||'<span class="small">none</span>'}`;const w=state.workers.find(w=>w.task_id===id);if(w)showWorker(w.worker_id,false)}async function showWorker(id,update=true){selectedWorker=id;const w=state.workers.find(x=>x.worker_id===id);if(update&&w)selection.innerHTML=`<div class="title">${esc(w.role)} · ${esc(w.worker_id)}</div><div class="meta">${esc(w.status)} · pid ${esc(w.pid||'')} · task ${esc(w.task_id||'')}<br>${esc(w.resolved_selected_folder||w.selected_folder||'')}</div>`;await loadLog()}async function loadLog(){if(!selectedWorker){log.textContent='';return}const d=await api(`/api/logs?worker_id=${encodeURIComponent(selectedWorker)}&stream=${encodeURIComponent(stream.value)}`);log.textContent=d.log||'';log.scrollTop=log.scrollHeight}function renderAll(){renderRuns();renderIterationSelect();renderGraph();renderWorkers();systemStatus.textContent=`${state.runs.length} runs · ${state.tasks.filter(t=>t.status==='running').length} running agents`}async function load(){state=await api('/api/scheduler');if(!selectedRun&&state.runs?.length)selectedRun=state.runs[0].run_id;if(selectedRun&&!state.runs.find(r=>r.run_id===selectedRun))selectedRun=state.runs[0]?.run_id||null;renderAll();if(selectedWorker)loadLog()}stream.onchange=loadLog;load();setInterval(load,4000);</script></body></html>'''
+
+
 def dashboard_html():
-    return """<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>CodeFactory Sessions</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}header{padding:16px 20px;background:#111827;border-bottom:1px solid #334155}main{display:grid;grid-template-columns:360px 1fr;gap:16px;padding:16px}.card{background:#111827;border:1px solid #334155;border-radius:10px;padding:12px}.row{padding:10px;border-bottom:1px solid #1f2937;cursor:pointer}.row:hover{background:#1e293b}.muted{color:#94a3b8;font-size:12px}.pill{display:inline-block;border-radius:999px;padding:2px 8px;background:#334155;font-size:12px}pre{white-space:pre-wrap;word-break:break-word;background:#020617;border-radius:8px;padding:12px;min-height:320px;max-height:70vh;overflow:auto}button{background:#2563eb;color:white;border:0;border-radius:6px;padding:7px 10px}select{background:#020617;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:6px}@media(max-width:900px){main{grid-template-columns:1fr}}</style></head><body><header><strong>CodeFactory Sessions</strong> <span id=\"status\" class=\"muted\"></span></header><main><section class=\"card\"><button onclick=\"load()\">Refresh</button><h3>Agents / Workers</h3><div id=\"workers\"></div><h3>Sessions</h3><div id=\"sessions\"></div></section><section class=\"card\"><div><select id=\"stream\"><option value=\"stdout\">stdout</option><option value=\"stderr\">stderr</option></select> <span id=\"selected\" class=\"muted\">No worker selected</span></div><pre id=\"logs\"></pre></section></main><script>let selectedWorker=null;async function api(path){const res=await fetch(path);return await res.json()}function row(title,meta,onClick){const el=document.createElement('div');el.className='row';el.innerHTML=`<div>${title}</div><div class=\"muted\">${meta}</div>`;el.onclick=onClick;return el}async function showLogs(worker){selectedWorker=worker;document.getElementById('selected').textContent=worker.worker_id;const stream=document.getElementById('stream').value;const data=await api(`/api/logs?worker_id=${encodeURIComponent(worker.worker_id)}&stream=${stream}`);document.getElementById('logs').textContent=data.log||'(no log captured yet)'}document.getElementById('stream').onchange=()=>{if(selectedWorker)showLogs(selectedWorker)};async function load(){const data=await api('/api/scheduler');const router=data.router_state||{};document.getElementById('status').textContent=`${data.tasks.length} tasks, ${data.workers.length} workers, ${data.sessions.length} sessions, ${data.source_of_truth}`;const workers=document.getElementById('workers');workers.innerHTML='';data.workers.forEach(w=>workers.appendChild(row(`${w.role} <span class=\"pill\">${w.status}</span>`,`${w.task_id||''} / ${w.worker_id}`,()=>showLogs(w))));const sessions=document.getElementById('sessions');sessions.innerHTML='';data.sessions.forEach(s=>sessions.appendChild(row(`${s.role} <span class=\"pill\">${s.status}</span>`,`${s.task_id} / ${s.session_id||''}`,()=>{})))}load();setInterval(load,5000);</script></body></html>"""
+    html = DASHBOARD_HTML
+    html = html.replace("body{margin:0;color:var(--text);font-family:Inter,Segoe UI,Arial,sans-serif;", "body{margin:0;color:var(--text);font-family:Inter,Segoe UI,Arial,sans-serif;overflow-y:auto;")
+    html = html.replace("main{height:calc(100vh - 76px);display:grid;grid-template-columns:340px 1fr 440px;gap:16px;padding:16px}", "main{min-height:calc(100vh - 76px);display:grid;grid-template-columns:300px minmax(420px,520px) minmax(420px,1fr);grid-template-areas:'runs flow details';gap:16px;padding:16px}@media(max-width:1180px){main{grid-template-columns:1fr;grid-template-areas:'runs' 'flow' 'details'}}")
+    html = html.replace(".panelBody{height:calc(100% - 55px);overflow:auto;padding:14px}", ".panelBody{height:calc(100% - 55px);overflow:auto;padding:14px}.runsPanel{grid-area:runs}.flowPanel{grid-area:flow}.detailsPanel{grid-area:details}.detailsGrid .panelBody{height:auto;min-height:0;overflow:visible;padding-bottom:0}")
+    html = html.replace(".detailsGrid{display:grid;grid-template-rows:auto auto 1fr;height:100%;min-height:0}.logBox{margin:0;padding:14px;background:#050814;border-top:1px solid #ffffff12;white-space:pre-wrap;word-break:break-word;overflow:auto;font-family:Consolas,monospace;font-size:12px;color:#dbe7ff}", ".detailsGrid{display:block;height:calc(100vh - 108px);min-height:620px;overflow:visible}.logBox{margin:12px 0 0;padding:18px 20px;min-height:calc(100vh - 250px);border:1px solid #ffffff14;border-radius:20px;background:#050814;white-space:pre-wrap;word-break:break-word;overflow:visible;font-family:Consolas,monospace;font-size:13px;line-height:1.65;color:#dbe7ff}.flowPanel .panelBody{overflow-y:auto;overflow-x:hidden}.flowPanel .lane{display:flex;flex-direction:column;align-items:stretch;gap:10px;width:100%;min-width:0}.flowPanel .node{width:100%;min-width:0;min-height:unset;padding:12px}.flowPanel .nodeTask{overflow-wrap:anywhere}.logBox.empty{display:flex;align-items:center;justify-content:center;color:#8ea0c7;font-family:Inter,Segoe UI,Arial,sans-serif;font-style:italic}.logToolbar{display:flex;gap:8px;align-items:center}.logHint{color:#8ea0c7;font-size:11px}")
+    html = html.replace('<section class="panel">', '<section class="panel runsPanel">', 1)
+    html = html.replace('<section class="panel">', '<section class="panel flowPanel">', 1)
+    html = html.replace('<section class="panel detailsGrid">', '<section class="panel detailsGrid detailsPanel">')
+    html = html.replace("<select id=\"stream\"><option value=\"stdout\">stdout</option><option value=\"stderr\">stderr</option></select>", "<div class=\"logToolbar\"><select id=\"stream\"><option value=\"stdout\">stdout</option><option value=\"stderr\">stderr</option></select><span id=\"logHint\" class=\"logHint\">select a worker</span></div>")
+    html = html.replace("function esc(v){return String(v??'').replace", "function meta(o){if(!o)return {};if(typeof o==='object')return o;try{return JSON.parse(o)}catch{return {}}}function esc(v){return String(v??'').replace")
+    html = html.replace("el.innerHTML=`<div class=\"title\">${esc(r.run_id)}</div><div class=\"meta\">iteration ${r.iteration||1} · ${tasks.length} tasks · ${active} active<br>${esc(r.selected_folder||'')}</div><span class=\"pill\">visioner ${esc(r.visioner_task_id||'n/a')}</span>`;", "const m=meta(r.metadata);el.innerHTML=`<div class=\"title\">${esc(m.display_name||r.run_id)}</div><div class=\"meta\">iteration ${r.iteration||1} · ${tasks.length} tasks · ${active} active<br>${esc(r.selected_folder||'')}</div><span class=\"pill\">${esc(m.work_label||'positive work')}</span> <span class=\"pill\">visioner ${esc(r.visioner_task_id||'n/a')}</span>`;")
+    html = html.replace("</div><pre id=\"log\" class=\"logBox\"></pre></section>", "<div class=\"sectionTitle\">Live Output</div><pre id=\"log\" class=\"logBox empty\">Select a worker to view live stdout/stderr.</pre></div></section>")
+    html = html.replace("graph.innerHTML=`<div class=\"lane\">${tasks.map(t=>`<div class=\"node ${cls(t.status)}\" data-task=\"${esc(t.task_id)}\"><span class=\"nodeStatus\"></span><div class=\"nodeRole\">${esc(t.role)}</div><div class=\"nodeTask\">${esc(t.task_id)}</div><div class=\"meta\">${esc(t.workflow_stage||'')} -> ${esc(t.next_workflow_stage||'')}<br>attempt ${esc(t.attempt||0)} · ${esc(t.status)}</div></div>`).join('')}</div>`;", "const ordered=[...tasks].sort((a,b)=>((a.parent_task_id?1:0)-(b.parent_task_id?1:0))||String(a.created_at||'').localeCompare(String(b.created_at||'')));graph.innerHTML=`<div class=\"lane\">${ordered.map(t=>{const w=state.workers.find(x=>x.task_id===t.task_id);return `<div class=\"node ${cls(t.status)} ${selectedWorker&&w?.worker_id===selectedWorker?'selected':''}\" data-task=\"${esc(t.task_id)}\"><span class=\"nodeStatus\"></span><div class=\"nodeRole\">${esc(t.role)}</div><div class=\"nodeTask\">${esc(t.task_id)}</div><div class=\"meta\">${esc(t.workflow_stage||'')} -> ${esc(t.next_workflow_stage||'')}<br>attempt ${esc(t.attempt||0)} · ${esc(t.status)}</div></div>`}).join('')}</div>`;")
+    html = html.replace(".node.done .nodeStatus{background:var(--blue);color:var(--blue)}", ".node.done .nodeStatus{background:var(--blue);color:var(--blue)}.node.selected{outline:2px solid var(--pink);box-shadow:0 0 0 1px #ff3df266,0 18px 42px #ff3df222}")
+    html = html.replace("function renderWorkers(){workers.innerHTML='';const visible=state.workers.filter(w=>!selectedRun||w.run_id===selectedRun);if(!visible.length){workers.innerHTML='<div class=\"empty\">No workers</div>';return}visible.forEach(w=>{const el=document.createElement('div');el.className='workerCard';el.innerHTML=`<div class=\"title\">${esc(w.role)} · ${esc(w.status)}</div><div class=\"meta\">${esc(w.worker_id)}<br>pid ${esc(w.pid||'')} · heartbeat ${esc(w.heartbeat_age_seconds??'')}s<br>${esc(w.resolved_selected_folder||w.selected_folder||'')}</div>`;el.onclick=()=>showWorker(w.worker_id);workers.appendChild(el)})}", "function renderWorkers(){workers.innerHTML='';workers.style.display='none'}")
+    html = html.replace("<div class=\"sectionTitle\">Running Workers</div><div id=\"workers\" class=\"stack\"></div>", "<div id=\"workers\" class=\"stack\"></div>")
+    html = html.replace("async function showWorker(id,update=true){selectedWorker=id;const w=state.workers.find(x=>x.worker_id===id);if(update&&w)selection.innerHTML=`<div class=\"title\">${esc(w.role)} · ${esc(w.worker_id)}</div><div class=\"meta\">${esc(w.status)} · pid ${esc(w.pid||'')} · task ${esc(w.task_id||'')}<br>${esc(w.resolved_selected_folder||w.selected_folder||'')}</div>`;await loadLog()}", "async function showWorker(id,update=true){selectedWorker=id;const w=state.workers.find(x=>x.worker_id===id),t=state.tasks.find(x=>x.task_id===w?.task_id);if(update&&w)selection.innerHTML=`<div class=\"title\">${esc(w.role)} · ${esc(t?.task_id||w.task_id||'')}</div><div class=\"meta\">worker ${esc(w.status)} · pid ${esc(w.pid||'')} · heartbeat ${esc(w.heartbeat_age_seconds??'')}s<br>${esc(w.resolved_selected_folder||w.selected_folder||'')}</div>`;renderGraph();await loadLog()}")
+    html = html.replace("async function loadLog(){if(!selectedWorker){log.textContent='';return}const d=await api(`/api/logs?worker_id=${encodeURIComponent(selectedWorker)}&stream=${encodeURIComponent(stream.value)}`);log.textContent=d.log||'';log.scrollTop=log.scrollHeight}", "async function loadLog(){const hint=document.getElementById('logHint');if(!selectedWorker){log.textContent='Select a worker to view live stdout/stderr.';log.classList.add('empty');if(hint)hint.textContent='select a worker';return}const d=await api(`/api/logs?worker_id=${encodeURIComponent(selectedWorker)}&stream=${encodeURIComponent(stream.value)}`);const text=(d.chat_log||d.payload_log||'').trim();log.textContent=text||d.empty_reason||'waiting for output';log.classList.toggle('empty',!text);if(hint)hint.textContent=d.empty?d.empty_reason:`${stream.value} · ${text.split('\\n').length} lines · newest below`}")
+    return html
+
+
+def reset_runtime_mirror():
+    for child in RUNTIME.glob("scheduler/prompts/*.md"):
+        child.unlink(missing_ok=True)
+    for child in RUNTIME.glob("scheduler/logs/worker-*.stdout.log"):
+        child.unlink(missing_ok=True)
+    for child in RUNTIME.glob("scheduler/logs/worker-*.stderr.log"):
+        child.unlink(missing_ok=True)
+    for child in RUNTIME.glob("handoffs/*.json"):
+        child.unlink(missing_ok=True)
+    for child in RUNTIME.glob("sessions/*/*.json"):
+        child.unlink(missing_ok=True)
+    return {"ok": True, "cleared": ["scheduler/prompts/*.md", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log", "handoffs/*.json", "sessions/*/*.json"], "source_of_truth": "postgres_preserved"}
+
+
+def legacy_dashboard_html():
+    return """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CodeFactory Agent Orchestrator</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}header{padding:16px 20px;background:#111827;border-bottom:1px solid #334155}main{display:grid;grid-template-columns:420px 1fr;gap:16px;padding:16px}.card{background:#111827;border:1px solid #334155;border-radius:10px;padding:12px}.row{padding:10px;border-bottom:1px solid #1f2937;cursor:pointer}.row:hover{background:#1e293b}.muted{color:#94a3b8;font-size:12px}.pill{display:inline-block;border-radius:999px;padding:2px 8px;background:#334155;font-size:12px}pre{white-space:pre-wrap;word-break:break-word;background:#020617;border-radius:8px;padding:12px;min-height:320px;max-height:70vh;overflow:auto}button{background:#2563eb;color:white;border:0;border-radius:6px;padding:7px 10px}select{background:#020617;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:6px}@media(max-width:900px){main{grid-template-columns:1fr}}</style></head><body><header><strong>CodeFactory Agent Orchestrator</strong> <span id="status" class="muted"></span></header><main><section class="card"><button onclick="load()">Refresh</button><h3>Tasks / Handoffs / Sessions</h3><div id="tasks"></div><h3>Agents / Workers</h3><div id="workers"></div></section><section class="card"><div><select id="stream"><option value="stdout">stdout</option><option value="stderr">stderr</option></select> <span id="selected" class="muted">No worker selected</span></div><pre id="details"></pre></section></main><script>let selectedWorker=null;async function api(path){const res=await fetch(path);return await res.json()}function row(title,meta,onClick){const el=document.createElement('div');el.className='row';el.innerHTML=`<div>${title}</div><div class="muted">${meta}</div>`;el.onclick=onClick;return el}function taskMeta(t){return `run=${t.run_id} folder=${t.selected_folder} resolved=${t.resolved_selected_folder||''} age=${t.age_seconds??''}s running=${t.running_seconds??''}s hb=${t.heartbeat_age_seconds??''}s`}async function showLogs(worker){selectedWorker=worker;document.getElementById('selected').textContent=worker.worker_id;const stream=document.getElementById('stream').value;const data=await api(`/api/logs?worker_id=${encodeURIComponent(worker.worker_id)}&stream=${stream}`);document.getElementById('details').textContent=data.log||''}function showJson(value){selectedWorker=null;document.getElementById('selected').textContent='details';document.getElementById('details').textContent=JSON.stringify(value,null,2)}async function load(){const data=await api('/api/sessions');document.getElementById('status').textContent=new Date().toLocaleTimeString();const tasks=document.getElementById('tasks');tasks.innerHTML='';(data.tasks||[]).forEach(t=>tasks.appendChild(row(`${t.role} <span class="pill">${t.status}</span>`,`${t.task_id} ${taskMeta(t)}`,()=>showJson(t))));(data.handoffs||[]).forEach(h=>tasks.appendChild(row(`${h.from_agent}->${h.to_agent} <span class="pill">${h.lifecycle_status}</span>`,`${h.task_id} run=${h.run_id}`,()=>showJson(h))));const workers=document.getElementById('workers');workers.innerHTML='';(data.workers||[]).forEach(w=>workers.appendChild(row(`${w.role} <span class="pill">${w.status}</span>`,`${w.task_id} pid=${w.pid||''} folder=${w.selected_folder} resolved=${w.resolved_selected_folder||''}`,()=>showLogs(w))))}document.getElementById('stream').onchange=()=>selectedWorker&&showLogs(selectedWorker);load();setInterval(load,5000)</script></body></html>"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -314,14 +634,17 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(html)
             return
-        if not self._authorized():
-            self._send(401, {"ok": False, "error": "unauthorized"})
-            return
         if parsed.path == "/runtime/state":
+            if not self._authorized():
+                self._send(401, {"ok": False, "error": "unauthorized"})
+                return
             with connect() as conn:
                 self._send(200, {"ok": True, "dashboard": mirror_dashboard(conn), "query": parse_qs(parsed.query)})
             return
         if parsed.path == "/tasks/ready":
+            if not self._authorized():
+                self._send(401, {"ok": False, "error": "unauthorized"})
+                return
             role = parse_qs(parsed.query).get("role", [None])[0]
             with connect() as conn:
                 if role:
@@ -335,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/sessions":
             with connect() as conn:
-                self._send(200, {"ok": True, "sessions": load_sessions(conn)})
+                self._send(200, {"ok": True, "tasks": load_task_queue(conn), "handoffs": rows(conn.execute("select * from handoffs order by created_at desc limit 500")), "sessions": load_sessions(conn), "workers": scheduler_view().get("workers", [])})
             return
         if parsed.path == "/api/logs":
             query = parse_qs(parsed.query)
@@ -344,8 +667,17 @@ class Handler(BaseHTTPRequestHandler):
             if stream not in {"stdout", "stderr"} or not worker_id:
                 self._send(400, {"ok": False, "error": "worker_id and stream=stdout|stderr are required"})
                 return
-            path = LOG_DIR / f"{worker_id}.{stream}.log"
-            self._send(200, {"ok": True, "worker_id": worker_id, "stream": stream, "path": str(path.relative_to(ROOT)).replace("\\", "/"), "log": tail_text(path)})
+            with connect() as conn:
+                worker_rows = rows(conn.execute("select * from worker_processes where worker_id=%s limit 1", [worker_id]))
+            selected_folder = worker_rows[0].get("selected_folder") if worker_rows else None
+            path = runtime_path_for(selected_folder, "scheduler", "logs", f"{worker_id}.{stream}.log")
+            log, payload = log_payload_text(path)
+            chat_log = chat_log_text(path)
+            reason = log_empty_reason(worker_rows[0] if worker_rows else None, stream, payload)
+            self._send(200, {"ok": True, "worker_id": worker_id, "stream": stream, "path": selected_relative(path, selected_folder), "empty": not bool(payload), "empty_reason": reason, "log": log, "payload_log": payload, "chat_log": chat_log})
+            return
+        if parsed.path == "/api/runtime/reset-mirror":
+            self._send(200, reset_runtime_mirror())
             return
         self._send(404, {"ok": False, "error": "not found"})
 
@@ -384,6 +716,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/scheduler/reap-stale":
             self._send(200, {"ok": True, "recovery": reap_stale(body)})
+            return
+        if parsed.path == "/parent-return/lock":
+            try:
+                result, error = acquire_parent_return_lock(body)
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+                return
+            self._send(409 if error else 200, {"ok": not error, "lock": result, "error": error})
             return
         self._send(404, {"ok": False, "error": "not found"})
 
