@@ -1,6 +1,8 @@
 import json
+import logging
 import os
 import shutil
+import socket
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 
+logging.basicConfig(level=logging.INFO, format="[backend] %(asctime)s %(levelname)s %(message)s")
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SELECTED_FOLDER = Path(os.environ.get("CODEFACTORY_SELECTED_FOLDER") or r"C:\Users\vinog\Documents\projects\StickAnimation").resolve()
 RUNTIME = DEFAULT_SELECTED_FOLDER / ".agent-runtime" / "current"
@@ -35,6 +38,8 @@ ALLOWED_HANDOFFS = {
     "code-reviewer": ["developer", "staff-engineer"],
     "tester": ["developer", "ui-tester", "product-owner", "test-lead"],
     "ui-tester": ["developer", "product-owner", "test-lead"],
+    "e2e-runner": ["developer", "product-owner", "test-lead"],
+    "test-lead": ["tester", "ui-tester", "product-owner"],
     "security-reviewer": ["principal-engineer", "staff-engineer", "developer"],
     "database-reviewer": ["principal-engineer", "staff-engineer", "developer"],
     "integration-agent": ["principal-engineer", "staff-engineer", "developer"],
@@ -72,6 +77,84 @@ def pg_url():
 
 def connect():
     return psycopg.connect(pg_url(), row_factory=dict_row)
+
+
+def scheduler_wakeup_channel():
+    return os.environ.get("CODEFACTORY_SCHEDULER_WAKEUP_CHANNEL") or "codefactory_scheduler_wakeup"
+
+
+def redis_enabled():
+    return os.environ.get("CODEFACTORY_REDIS_ENABLED") == "1" or bool(os.environ.get("CODEFACTORY_REDIS_URL"))
+
+
+def redis_url():
+    return os.environ.get("CODEFACTORY_REDIS_URL") or "redis://192.168.4.102:30379"
+
+
+def parse_redis_url():
+    parsed = urlparse(redis_url())
+    if parsed.scheme != "redis":
+        raise ValueError(f"unsupported Redis URL protocol: {parsed.scheme}")
+    return {
+        "host": parsed.hostname or "127.0.0.1",
+        "port": parsed.port or 6379,
+        "password": parsed.password or "",
+        "db": int(parsed.path.strip("/") or 0),
+    }
+
+
+def encode_redis_command(parts):
+    chunks = [f"*{len(parts)}\r\n".encode("utf-8")]
+    for part in parts:
+        value = str(part).encode("utf-8")
+        chunks.append(f"${len(value)}\r\n".encode("utf-8"))
+        chunks.append(value + b"\r\n")
+    return b"".join(chunks)
+
+
+def redis_command(parts, timeout=0.25):
+    target = parse_redis_url()
+    commands = []
+    if target["password"]:
+        commands.append(["AUTH", target["password"]])
+    if target["db"]:
+        commands.append(["SELECT", target["db"]])
+    commands.append(parts)
+    with socket.create_connection((target["host"], target["port"]), timeout=timeout) as sock:
+        sock.settimeout(timeout)
+        sock.sendall(b"".join(encode_redis_command(command) for command in commands))
+        response = sock.recv(65536).decode("utf-8", errors="replace")
+    if response.startswith("-"):
+        raise RuntimeError(response.split("\r\n")[0][1:])
+    return response
+
+
+def publish_redis_runtime_event(event_type, payload):
+    if not redis_enabled():
+        return {"enabled": False, "published": False}
+    event = {"event_type": event_type, "ts": time.time(), **(payload or {})}
+    fields = []
+    for key, value in event.items():
+        fields.extend([key, value if isinstance(value, str) else json.dumps(value)])
+    stream = os.environ.get("CODEFACTORY_REDIS_STREAM") or "cf:runtime-events"
+    channel = os.environ.get("CODEFACTORY_REDIS_CHANNEL") or "cf:scheduler-wakeup"
+    try:
+        timeout = float(os.environ.get("CODEFACTORY_REDIS_TIMEOUT_SECONDS") or 0.25)
+        redis_command(["XADD", stream, "*", *fields], timeout=timeout)
+        redis_command(["PUBLISH", channel, json.dumps(event)], timeout=timeout)
+        return {"enabled": True, "published": True, "stream": stream, "channel": channel}
+    except Exception as error:
+        return {"enabled": True, "published": False, "stream": stream, "channel": channel, "error": str(error)}
+
+
+def notify_scheduler(conn, event_type, task_id=None, role=None):
+    redis_result = publish_redis_runtime_event(event_type, {"task_id": task_id, "role": role})
+    if redis_result.get("enabled") and not redis_result.get("published") and task_id:
+        conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) select %s, run_id, task_id, 'redis_acceleration_skipped', %s::jsonb from tasks where task_id=%s on conflict do nothing", [f"evt-{uuid.uuid4()}", json.dumps(redis_result), task_id])
+    if os.environ.get("CODEFACTORY_SCHEDULER_NOTIFY") == "0":
+        return
+    payload = json.dumps({"event_type": event_type, "task_id": task_id, "role": role, "ts": time.time()})
+    conn.execute("select pg_notify(%s, %s)", [scheduler_wakeup_channel(), payload])
 
 
 def setup_schema():
@@ -187,6 +270,45 @@ def decorate_runtime_row(item):
     return item
 
 
+def context_window_tokens(metadata=None):
+    metadata = to_json(metadata) or {}
+    for key in ("context_window_tokens", "context_window", "max_context_tokens"):
+        value = metadata.get(key)
+        if value:
+            return value
+    for env_key in ("OPENCODE_CONTEXT_WINDOW", "CODEFACTORY_CONTEXT_WINDOW_TOKENS", "MODEL_CONTEXT_WINDOW_TOKENS"):
+        value = os.environ.get(env_key)
+        if value:
+            return value
+    return None
+
+
+def compact_display_lines(lines, selected_folder=None):
+    compacted = []
+    previous = None
+    repeats = 0
+    selected = str(Path(selected_folder).resolve()) if selected_folder else str(DEFAULT_SELECTED_FOLDER)
+    for raw in lines:
+        line = str(raw).strip()
+        if not line or line.startswith("--- worker "):
+            continue
+        line = line.replace(str(ROOT), ".").replace(selected, ".")
+        line = line.replace("\\\\", "/").replace("\\", "/")
+        if len(line) > 900:
+            line = line[:897] + "..."
+        if line == previous:
+            repeats += 1
+            continue
+        if repeats:
+            compacted.append(f"[repeat x{repeats + 1}] {previous}")
+            repeats = 0
+        compacted.append(line)
+        previous = line
+    if repeats:
+        compacted.append(f"[repeat x{repeats + 1}] {previous}")
+    return compacted
+
+
 def deny(message, status=400):
     return status, {"ok": False, "error": message}
 
@@ -255,13 +377,14 @@ def tail_text(path, limit=40000):
 
 def log_payload_text(path):
     text = tail_text(path)
-    payload = "\n".join(line for line in text.splitlines() if not line.startswith("--- worker ")).strip()
+    payload = "\n".join(compact_display_lines(text.splitlines(), path.parents[2] if len(path.parents) > 2 else None)).strip()
     return text, payload
 
 
 def chat_log_text(path):
     _, payload = log_payload_text(path)
     lines = []
+    seen = set()
     for raw in payload.splitlines():
         line = raw.strip()
         if not line:
@@ -301,6 +424,12 @@ def chat_log_text(path):
                 body = event_type
         except Exception:
             pass
+        if body.startswith("[") and ("resolved_selected_folder" in body or "file_role" in body or "source_of_truth" in body):
+            continue
+        key = body.lower()
+        if key in seen:
+            continue
+        seen.add(key)
         lines.append(f"[{ts or '--:--:--'}] {body}")
     return "\n".join(lines)
 
@@ -352,7 +481,40 @@ def acquire_parent_return_lock(body):
 
 
 def mirror_dashboard(conn):
-    tasks = rows(conn.execute("select task_id, run_id, parent_task_id, role as owner_role, status, selected_folder, workflow_stage, next_workflow_stage, retry_count from (select *, attempt as retry_count from tasks) t order by updated_at desc limit 500"))
+    tasks = rows(conn.execute("select task_id, run_id, parent_task_id, role as owner_role, role, status, selected_folder, workflow_stage, next_workflow_stage, session_id, worker_id, attempt as retry_count, max_retries, metadata, created_at, started_at, heartbeat_at, updated_at from tasks order by updated_at desc limit 500"))
+    now = time.time()
+    for task in tasks:
+        metadata = to_json(task.get("metadata")) or {}
+        task["metadata"] = metadata
+        task["team_id"] = metadata.get("team_id") or task.get("owner_role") or task.get("role") or "unknown"
+        task["risk_level"] = metadata.get("risk_level", "medium")
+        task["sync_status"] = "synced"
+        task["current_loop_step"] = metadata.get("current_loop_step") or loop_step_for(task.get("owner_role"), task.get("workflow_stage"), task.get("status"))
+        task["allowed_next_roles"] = ALLOWED_HANDOFFS.get(task.get("owner_role"), [])
+        task["immediate_parent_role"] = metadata.get("immediate_parent_role") or "unknown"
+        task["retry_owner"] = metadata.get("retry_owner") or task["immediate_parent_role"]
+        task["review_owner"] = metadata.get("review_owner") or "staff-engineer"
+        task["approval_owner"] = metadata.get("approval_owner") or "product-owner"
+        task["escalation_owner"] = metadata.get("escalation_owner") or "principal-engineer"
+        task["blocker_context"] = metadata.get("blocked_context")
+        task["retry_context"] = metadata.get("retry_context")
+        decorate_runtime_row(task)
+    team_map = {}
+    for task in tasks:
+        team = team_map.setdefault(task.get("team_id") or "unknown", {"team_id": task.get("team_id") or "unknown", "active_task_count": 0, "blocked_task_count": 0, "roles": [], "current_stage": task.get("workflow_stage") or "unknown"})
+        if task.get("status") in {"ready", "retrying", "running", "claimed", "handoff"}:
+            team["active_task_count"] += 1
+        if task.get("status") == "blocked":
+            team["blocked_task_count"] += 1
+        role = task.get("owner_role") or task.get("role")
+        if role and role not in team["roles"]:
+            team["roles"].append(role)
+    scheduler_rows = rows(conn.execute("select * from scheduler_state order by updated_at desc limit 20"))
+    workers = rows(conn.execute("select * from worker_processes order by started_at desc limit 200"))
+    for worker in workers:
+        decorate_runtime_row(worker)
+    failures = rows(conn.execute("select failure_class, count(*)::int as count from task_failures group by failure_class"))
+    events = rows(conn.execute("select event_type, count(*)::int as count from task_events where created_at > now() - interval '1 hour' group by event_type"))
     body = {
         "project_name": "codefactory-opencode-100x",
         "run_id": tasks[0]["run_id"] if tasks else None,
@@ -360,6 +522,13 @@ def mirror_dashboard(conn):
         "sync_status": "synced",
         "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "tasks": tasks,
+        "compat_version": "dashboard-v2-additive",
+        "teams": list(team_map.values()),
+        "active_subagents": [worker for worker in workers if worker.get("status") in {"supervisor_spawned", "running"}],
+        "daemons": daemons_from_scheduler_state(scheduler_rows),
+        "retry_summary": {"by_failure_class": {item["failure_class"]: item["count"] for item in failures}, "total_retries": sum(item["count"] for item in failures)},
+        "blocker_summary": {"total_blocked": len([task for task in tasks if task.get("status") == "blocked"])},
+        "throughput": {item["event_type"]: item["count"] for item in events},
         "orchestration": {
             "loop": ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer", "developer"],
             "handoff_lifecycle": ["pending", "claimed", "processed", "failed"],
@@ -368,6 +537,76 @@ def mirror_dashboard(conn):
     target = runtime_path_for(tasks[0]["selected_folder"] if tasks else None, "dashboard", "task-matrix.json")
     write_json(target, body)
     return body
+
+
+def mark_dashboard_sync_pending(conn):
+    conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) select %s, run_id, task_id, 'dashboard_sync_pending', '{}'::jsonb from tasks order by updated_at desc limit 1 on conflict do nothing", [f"evt-{uuid.uuid4()}"])
+    target = runtime_path_for(None, "dashboard", "task-matrix.json")
+    current = {}
+    if target.exists():
+        try:
+            current = json.loads(target.read_text(encoding="utf-8"))
+        except Exception:
+            current = {}
+    current.update({
+        "sync_status": "sync_pending",
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "sync_diagnostics": {
+            **(current.get("sync_diagnostics") or {}),
+            "stale_reason": "postgres state changed after last mirror write",
+            "recovery_action": "call /runtime/state or cf_runtime_get_state to refresh the local mirror",
+        },
+    })
+    write_json(target, current)
+
+
+def loop_step_for(role, workflow_stage, status):
+    if status == "done":
+        return "done"
+    if role in {"visioner", "primary-planner", "principal-product-owner", "principal-planner", "product-owner"}:
+        return "planning" if role != "product-owner" else "product"
+    if role in {"principal-engineer", "staff-engineer"}:
+        return "architecture"
+    if role == "developer":
+        return "implementation"
+    if role in {"tester", "ui-tester", "test-lead", "e2e-runner"}:
+        return "testing"
+    if role in {"code-reviewer", "security-reviewer", "database-reviewer", "integration-agent"}:
+        return "review"
+    if role == "release-agent":
+        return "release"
+    return "planning"
+
+
+def daemons_from_scheduler_state(scheduler_rows):
+    daemons = {}
+    aliases = {
+        "agent-orchestrator": "agent_orchestrator",
+        "runtime-watchdog": "runtime_watchdog",
+        "handoff-router": "handoff_router",
+    }
+    for row in scheduler_rows:
+        name = aliases.get(row.get("scheduler_id"), row.get("scheduler_id") or "unknown")
+        heartbeat_age = None
+        if row.get("heartbeat_at"):
+            heartbeat_age = max(0, int(time.time() - row["heartbeat_at"].timestamp()))
+        if row.get("status") != "running":
+            health = "down" if row.get("status") in {"stopped", "failed"} else "stale"
+        elif heartbeat_age is None:
+            health = "unknown"
+        else:
+            health = "healthy" if heartbeat_age <= 60 else "stale"
+        daemons[name] = {
+            "status": row.get("status"),
+            "health": health,
+            "heartbeat_age_seconds": heartbeat_age,
+            "heartbeat_at": str(row.get("heartbeat_at")) if row.get("heartbeat_at") else None,
+            "updated_at": str(row.get("updated_at")) if row.get("updated_at") else None,
+            "global_concurrency": row.get("global_concurrency"),
+            "role_concurrency": to_json(row.get("role_concurrency")) or {},
+            "metadata": to_json(row.get("metadata")) or {},
+        }
+    return daemons
 
 
 def session_artifact_path(task_id, role, selected_folder=None):
@@ -437,7 +676,7 @@ def append_outbox(event):
     body = {**event, "event_id": event_id}
     with connect() as conn:
         conn.execute("insert into runtime_outbox_events(event_id, run_id, task_id, event_type, payload, status, persisted_at) values (%s,%s,%s,%s,%s::jsonb,'queued',now()) on conflict (event_id) do update set payload=excluded.payload, persisted_at=now()", [event_id, body.get("run_id"), body.get("task_id"), body.get("event_type", "runtime_outbox"), json.dumps(body)])
-        mirror_dashboard(conn)
+        mark_dashboard_sync_pending(conn)
     return body
 
 
@@ -456,7 +695,7 @@ def enqueue_task(body):
         visioner_task_id = body.get("visioner_task_id") or parent_task_id or f"{run_id}-visioner"
         iteration = run_iteration(conn, run_id, {**body, "visioner_task_id": visioner_task_id})
         previous = conn.execute("select run_id from runs where visioner_task_id=%s and iteration < %s order by iteration desc limit 1", [visioner_task_id, iteration]).fetchone()
-        metadata = {**(body.get("metadata", {}) or {}), "source_of_truth": "postgres", "action_bias": {"execute_now": True, "enqueue_independent_tasks_immediately": True, "do_not_wait_for_full_plan": True}}
+        metadata = {**(body.get("metadata", {}) or {}), "source_of_truth": "postgres", "redis_acceleration": {"enabled": redis_enabled(), "authoritative": False}, "action_bias": {"execute_now": True, "enqueue_independent_tasks_immediately": True, "do_not_wait_for_full_plan": True}}
         metadata.setdefault("work_label", positive_work_label(run_id))
         metadata.setdefault("display_name", f"{run_id} · {metadata['work_label']}")
         conn.execute("insert into runs(run_id, selected_folder, root_task_id, iteration, visioner_task_id, previous_run_id, status, metadata) values (%s,%s,%s,%s,%s,%s,'active',%s::jsonb) on conflict (run_id) do update set resumed_at=now(), selected_folder=excluded.selected_folder, root_task_id=coalesce(runs.root_task_id, excluded.root_task_id), iteration=excluded.iteration, visioner_task_id=excluded.visioner_task_id, previous_run_id=excluded.previous_run_id, metadata=runs.metadata || excluded.metadata", [run_id, selected_folder, body.get("root_task_id") or parent_task_id, iteration, visioner_task_id, previous["run_id"] if previous else body.get("previous_run_id"), json.dumps(metadata)])
@@ -472,7 +711,8 @@ def enqueue_task(body):
             mirror_path = write_handoff_mirror(handoff_id, {**body, "run_id": run_id})
             conn.execute("insert into task_artifacts(artifact_id, run_id, task_id, artifact_type, path, summary) values (%s,%s,%s,'handoff_mirror',%s,%s) on conflict (artifact_id) do nothing", [f"artifact-{handoff_id}", run_id, task_id, mirror_path, "PostgreSQL handoff mirror for human inspection"])
         conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_enqueued',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, task_id, json.dumps({"role": role, "status": "ready"})])
-        mirror_dashboard(conn)
+        notify_scheduler(conn, "task_enqueued", task_id, role)
+        mark_dashboard_sync_pending(conn)
         return task
 
 
@@ -489,7 +729,7 @@ def claim_task(body):
         conn.execute("insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at, previous_attempt_id, visioner_task_id, iteration) values (%s,%s,%s,%s,%s,%s,%s,'running',now(),now(),%s,%s,%s) on conflict (task_id, attempt) do update set heartbeat_at=now()", [f"{task['task_id']}-{task['attempt']}", task["run_id"], task["task_id"], task["attempt"], claim_id, worker_id, session_id, previous_attempt["attempt_id"] if previous_attempt else None, task.get("visioner_task_id"), task.get("iteration") or 1])
         session_path = write_session_artifact(dict(task))
         conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_claimed_started',%s::jsonb)", [f"evt-{uuid.uuid4()}", task["run_id"], task["task_id"], json.dumps({"claim_id": claim_id, "worker_id": worker_id, "session_id": session_id, "attempt": task["attempt"], "session_artifact": session_path})])
-        mirror_dashboard(conn)
+        mark_dashboard_sync_pending(conn)
         attempt = conn.execute("select * from task_attempts where task_id=%s and attempt=%s", [task["task_id"], task["attempt"]]).fetchone()
         return {"task": dict(task), "attempt": dict(attempt), "session_artifact": session_path}, None
 
@@ -516,7 +756,7 @@ def complete_task(body):
         conn.execute("update worker_processes set status='stopped', stopped_at=coalesce(stopped_at, now()) where task_id=%s and worker_id=%s and status in ('supervisor_spawned','running')", [body["task_id"], task.get("worker_id")])
         conn.execute("update handoffs set lifecycle_status='processed', completed_at=coalesce(completed_at, now()) where task_id=%s and lifecycle_status='claimed'", [body["task_id"]])
         conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_terminal_result',%s::jsonb)", [f"evt-{uuid.uuid4()}", task["run_id"], task["task_id"], json.dumps({"status": status, "summary": body.get("summary", "")})])
-        mirror_dashboard(conn)
+        mark_dashboard_sync_pending(conn)
         attempt = conn.execute("select * from task_attempts where task_id=%s and claim_id=%s", [body["task_id"], body.get("claim_id")]).fetchone()
         return {"task": dict(task), "attempt": dict(attempt) if attempt else None}, None
 
@@ -536,11 +776,12 @@ def reap_stale(body):
             if int(task.get("attempt") or 0) < int(task.get("max_retries") or 2):
                 conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(failure), task["task_id"]])
                 requeued.append(task["task_id"])
+                notify_scheduler(conn, "task_requeued", task["task_id"], task.get("role"))
             else:
                 conn.execute("update tasks set status='blocked', metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(failure), task["task_id"]])
                 blocked.append(task["task_id"])
             conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_stale_recovered',%s::jsonb)", [f"evt-{uuid.uuid4()}", task["run_id"], task["task_id"], json.dumps(failure)])
-        mirror_dashboard(conn)
+        mark_dashboard_sync_pending(conn)
         return {"requeued": requeued, "blocked": blocked}
 
 
@@ -553,8 +794,13 @@ def scheduler_view():
             worker["resolved_selected_folder"] = metadata.get("resolved_selected_folder") or worker.get("resolved_selected_folder")
             worker["stdout_log"] = metadata.get("stdout_log") or f".agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stdout.log"
             worker["stderr_log"] = metadata.get("stderr_log") or f".agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stderr.log"
+            worker["context_window_tokens"] = context_window_tokens(metadata)
         scheduler = rows(conn.execute("select * from scheduler_state order by updated_at desc limit 10"))
         run_rows = rows(conn.execute("select * from runs order by created_at desc limit 200"))
+        for run in run_rows:
+            decorate_runtime_row(run)
+            run["elapsed_seconds"] = run.get("running_seconds") or run.get("age_seconds")
+            run["context_window_tokens"] = context_window_tokens(run.get("metadata"))
         archives = rows(conn.execute("select * from run_archives order by created_at desc limit 200"))
         return {
             "ok": True,
@@ -574,6 +820,31 @@ def scheduler_view():
             "workers": workers,
             "sessions": load_sessions(conn),
             "events": rows(conn.execute("select * from task_events order by created_at desc limit 200")),
+        }
+
+
+def dashboard_summary():
+    with connect() as conn:
+        task_counts = {row["status"]: row["count"] for row in rows(conn.execute("select status, count(*)::int as count from tasks group by status"))}
+        active_workers = rows(conn.execute("select role, count(*)::int as count from worker_processes where status in ('supervisor_spawned','running') group by role"))
+        blocked_tasks = rows(conn.execute("select task_id, run_id, role as owner_role, status, metadata, updated_at from tasks where status='blocked' order by updated_at desc limit 25"))
+        for task in blocked_tasks:
+            task["metadata"] = to_json(task.get("metadata")) or {}
+            task["blocker_context"] = task["metadata"].get("blocked_context")
+            decorate_runtime_row(task)
+        retry_rows = rows(conn.execute("select failure_class, count(*)::int as count from task_failures group by failure_class"))
+        scheduler_rows = rows(conn.execute("select * from scheduler_state order by updated_at desc limit 20"))
+        return {
+            "ok": True,
+            "source_of_truth": "postgres",
+            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "task_counts_by_status": task_counts,
+            "active_runs": rows(conn.execute("select run_id, selected_folder, status, created_at, metadata from runs where status='active' order by created_at desc limit 25")),
+            "completed_runs": rows(conn.execute("select run_id, selected_folder, outcome, completed_at from runs where status='completed' order by completed_at desc limit 25")),
+            "active_workers": active_workers,
+            "blocked_tasks": blocked_tasks,
+            "retry_summary": {"by_failure_class": {row["failure_class"]: row["count"] for row in retry_rows}, "total_retries": sum(row["count"] for row in retry_rows)},
+            "daemon_health": daemons_from_scheduler_state(scheduler_rows),
         }
 
 
@@ -606,6 +877,13 @@ def dashboard_html():
     html = html.replace("<div class=\"sectionTitle\">Running Workers</div><div id=\"workers\" class=\"stack\"></div>", "<div id=\"workers\" class=\"stack\"></div>")
     html = html.replace("async function showWorker(id,update=true){selectedWorker=id;const w=state.workers.find(x=>x.worker_id===id);if(update&&w)selection.innerHTML=`<div class=\"title\">${esc(w.role)} · ${esc(w.worker_id)}</div><div class=\"meta\">${esc(w.status)} · pid ${esc(w.pid||'')} · task ${esc(w.task_id||'')}<br>${esc(w.resolved_selected_folder||w.selected_folder||'')}</div>`;await loadLog()}", "async function showWorker(id,update=true){selectedWorker=id;const w=state.workers.find(x=>x.worker_id===id),t=state.tasks.find(x=>x.task_id===w?.task_id);if(update&&w)selection.innerHTML=`<div class=\"title\">${esc(w.role)} · ${esc(t?.task_id||w.task_id||'')}</div><div class=\"meta\">worker ${esc(w.status)} · pid ${esc(w.pid||'')} · heartbeat ${esc(w.heartbeat_age_seconds??'')}s<br>${esc(w.resolved_selected_folder||w.selected_folder||'')}</div>`;renderGraph();await loadLog()}")
     html = html.replace("async function loadLog(){if(!selectedWorker){log.textContent='';return}const d=await api(`/api/logs?worker_id=${encodeURIComponent(selectedWorker)}&stream=${encodeURIComponent(stream.value)}`);log.textContent=d.log||'';log.scrollTop=log.scrollHeight}", "async function loadLog(){const hint=document.getElementById('logHint');if(!selectedWorker){log.textContent='Select a worker to view live stdout/stderr.';log.classList.add('empty');if(hint)hint.textContent='select a worker';return}const d=await api(`/api/logs?worker_id=${encodeURIComponent(selectedWorker)}&stream=${encodeURIComponent(stream.value)}`);const text=(d.chat_log||d.payload_log||'').trim();log.textContent=text||d.empty_reason||'waiting for output';log.classList.toggle('empty',!text);if(hint)hint.textContent=d.empty?d.empty_reason:`${stream.value} · ${text.split('\\n').length} lines · newest below`}")
+    html = html.replace(".flowPanel .lane{display:flex;flex-direction:column;align-items:stretch;gap:10px;width:100%;min-width:0}", ".flowPanel .lane{display:flex!important;flex-direction:column!important;align-items:stretch;gap:12px;width:100%;min-width:0}")
+    html = html.replace(".flowPanel .node{width:100%;min-width:0;min-height:unset;padding:12px}", ".flowPanel .node{position:relative;width:100%!important;min-width:0;min-height:unset;padding:13px 14px 14px}.flowPanel .node:not(:last-child)::after{content:\"\";position:absolute;left:24px;bottom:-12px;width:2px;height:12px;background:linear-gradient(var(--cyan),transparent);opacity:.55}.nodeMetrics{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid #ffffff18;border-radius:999px;padding:3px 7px;background:#ffffff09;color:#cbd8ff;font-size:11px}")
+    html = html.replace("<div class=\"meta\">${esc(t.workflow_stage||'')} -> ${esc(t.next_workflow_stage||'')}<br>attempt ${esc(t.attempt||0)} · ${esc(t.status)}</div>", "<div class=\"nodeMetrics\"><span class=\"chip\">timer ${dur(t.running_seconds||t.age_seconds)}</span><span class=\"chip\">age ${dur(t.age_seconds)}</span><span class=\"chip\">${esc(t.status)}</span></div>")
+    html = html.replace("<br>${esc(r.selected_folder||'')}</div><span class=\"pill\">${esc(m.work_label||'positive work')}</span> <span class=\"pill\">visioner ${esc(r.visioner_task_id||'n/a')}</span>", "</div><span class=\"chip\">timer ${dur(r.elapsed_seconds||r.age_seconds)}</span> <span class=\"chip\">context ${esc(r.context_window_tokens||'n/a')}</span>")
+    html = html.replace("worker ${esc(w.status)} · pid ${esc(w.pid||'')} · heartbeat ${esc(w.heartbeat_age_seconds??'')}s<br>${esc(w.resolved_selected_folder||w.selected_folder||'')}", "worker ${esc(w.status)} · pid ${esc(w.pid||'')} · running ${dur(w.running_seconds)} · heartbeat ${dur(w.heartbeat_age_seconds)}<br>context ${esc(w.context_window_tokens||'n/a')} · task ${esc(w.task_id||'')}")
+    html = html.replace("const text=(d.chat_log||d.payload_log||'').trim();", "const text=(d.display_log||d.chat_log||d.payload_log||'').trim();")
+    html = html.replace("`${stream.value} · ${text.split('\\n').length} lines · newest below`", "`${stream.value} · ${text.split('\\n').length} lines · runtime ${dur(d.running_seconds)} · context ${esc(d.context_window_tokens||'n/a')}`")
     return html
 
 
@@ -658,7 +936,7 @@ def archive_run(body):
         conn.execute("update runs set status='completed', outcome=%s, completed_at=coalesce(completed_at, now()), archived_at=now(), metadata=metadata || %s::jsonb where run_id=%s", [outcome, json.dumps({"archive_id": archive_id, "archive_outcome": outcome}), run_id])
         conn.execute("insert into run_archives(archive_id, run_id, outcome, selected_folder, archived_paths, summary, metadata) values (%s,%s,%s,%s,%s::jsonb,%s,%s::jsonb) on conflict (archive_id) do update set archived_paths=excluded.archived_paths, summary=excluded.summary, metadata=excluded.metadata", [archive_id, run_id, outcome, str(Path(selected_folder).resolve()), json.dumps(archived), summary, json.dumps(metadata)])
         conn.execute("insert into runtime_outbox_events(event_id, run_id, event_type, payload, status, persisted_at) values (%s,%s,'run_archive',%s::jsonb,'queued',now())", [f"evt-{uuid.uuid4()}", run_id, json.dumps({"run_id": run_id, "outcome": outcome, "archived_paths": archived, "summary": summary})])
-        mirror_dashboard(conn)
+        mark_dashboard_sync_pending(conn)
         archive = conn.execute("select * from run_archives where archive_id=%s", [archive_id]).fetchone()
         updated = conn.execute("select * from runs where run_id=%s", [run_id]).fetchone()
         return {"run": dict(updated), "archive": dict(archive), "archived_paths": archived}
@@ -719,6 +997,9 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path in {"/scheduler/state", "/api/scheduler"}:
             self._send(200, scheduler_view())
             return
+        if parsed.path == "/api/dashboard/summary":
+            self._send(200, dashboard_summary())
+            return
         if parsed.path == "/api/sessions":
             with connect() as conn:
                 self._send(200, {"ok": True, "tasks": load_task_queue(conn), "handoffs": rows(conn.execute("select * from handoffs order by created_at desc limit 500")), "sessions": load_sessions(conn), "workers": scheduler_view().get("workers", [])})
@@ -737,7 +1018,10 @@ class Handler(BaseHTTPRequestHandler):
             log, payload = log_payload_text(path)
             chat_log = chat_log_text(path)
             reason = log_empty_reason(worker_rows[0] if worker_rows else None, stream, payload)
-            self._send(200, {"ok": True, "worker_id": worker_id, "stream": stream, "path": selected_relative(path, selected_folder), "empty": not bool(payload), "empty_reason": reason, "log": log, "payload_log": payload, "chat_log": chat_log})
+            worker = decorate_runtime_row(worker_rows[0]) if worker_rows else {}
+            metadata = to_json(worker.get("metadata")) or {}
+            display_log = chat_log or payload
+            self._send(200, {"ok": True, "worker_id": worker_id, "stream": stream, "path": selected_relative(path, selected_folder), "empty": not bool(payload), "empty_reason": reason, "log": log, "payload_log": payload, "chat_log": chat_log, "display_log": display_log, "running_seconds": worker.get("running_seconds"), "age_seconds": worker.get("age_seconds"), "heartbeat_age_seconds": worker.get("heartbeat_age_seconds"), "context_window_tokens": context_window_tokens(metadata)})
             return
         if parsed.path == "/api/runtime/reset-mirror":
             self._send(200, reset_runtime_mirror())
@@ -755,7 +1039,11 @@ class Handler(BaseHTTPRequestHandler):
             if status != 200:
                 self._send(status, validation)
                 return
-            self._send(202, {"ok": True, "queued": append_outbox(body), "write_mode": "postgres"})
+            try:
+                self._send(202, {"ok": True, "queued": append_outbox(body), "write_mode": "postgres"})
+            except Exception as exc:
+                logging.exception("runtime outbox failed")
+                self._send(500, {"ok": False, "error": "runtime_outbox_failed", "detail": str(exc), "source_of_truth": "postgres"})
             return
         if parsed.path == "/tasks/enqueue":
             event = {"event_type": "task_enqueue", "to_status": "ready", **body}
@@ -763,7 +1051,13 @@ class Handler(BaseHTTPRequestHandler):
             if status != 200:
                 self._send(status, validation)
                 return
-            self._send(202, {"ok": True, "task": enqueue_task(body), "started": False, "source_of_truth": "postgres"})
+            try:
+                self._send(202, {"ok": True, "task": enqueue_task(body), "started": False, "source_of_truth": "postgres"})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": "task_enqueue_validation_failed", "detail": str(exc), "source_of_truth": "postgres"})
+            except Exception as exc:
+                logging.exception("task enqueue failed")
+                self._send(500, {"ok": False, "error": "task_enqueue_failed", "detail": str(exc), "source_of_truth": "postgres"})
             return
         if parsed.path == "/tasks/claim":
             result, error = claim_task(body)

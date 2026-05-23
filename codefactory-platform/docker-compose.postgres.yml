@@ -15,6 +15,5 @@ services:
       retries: 20
     volumes:
       - codefactory-postgres-data:/var/lib/postgresql/data
-
 volumes:
   codefactory-postgres-data:

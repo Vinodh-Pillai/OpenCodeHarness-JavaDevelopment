@@ -1,41 +1,156 @@
 #!/usr/bin/env node
 const fs = require("node:fs/promises")
 const path = require("node:path")
+const crypto = require("node:crypto")
 const { spawn } = require("node:child_process")
 const { Client } = require("pg")
 const { root, runtimeRoot, runtimeRelative, killProcessTree } = require("./runtime_paths")
+const { createPubSubListener, redisEnabled, redisUrl } = require("./redis_accelerator")
 
 const runtime = runtimeRoot()
 const promptDir = path.join(runtime, "scheduler/prompts")
 const workerOutboxDir = path.join(runtime, "worker-outbox")
 const projectRegistryPath = path.join(runtime, "project-registry.json")
 const config = {
-  pollMs: Number(process.env.CODEFACTORY_SCHEDULER_POLL_MS || 5000),
-  globalConcurrency: Number(process.env.CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY || 4),
-  roleConcurrency: JSON.parse(process.env.CODEFACTORY_SCHEDULER_ROLE_CONCURRENCY || "{}"),
+  pollMs: Number(process.env.CODEFACTORY_SCHEDULER_POLL_MS || 1000),
+  globalConcurrency: Number(process.env.CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY || 8),
+  roleConcurrency: {
+    "primary-planner": 2,
+    "principal-product-owner": 2,
+    "principal-planner": 3,
+    "principal-engineer": 3,
+    "product-owner": 2,
+    "staff-engineer": 3,
+    developer: 4,
+    "code-reviewer": 3,
+    tester: 3,
+    "ui-tester": 2,
+    "security-reviewer": 2,
+    "database-reviewer": 2,
+    "integration-agent": 2,
+    ...(JSON.parse(process.env.CODEFACTORY_SCHEDULER_ROLE_CONCURRENCY || "{}")),
+  },
+  maxSpawnPerPoll: Number(process.env.CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL || process.env.CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY || 8),
   launcherTemplate: process.env.CODEFACTORY_OPENCODE_WORKER_COMMAND || "opencode run --agent build --dir {resolved_selected_folder} --format json Read {prompt_file} and delegate to CodeFactory role {role} using the durable scheduler contract for Vision-loop handoffs; native OpenCode sub-agent delegation remains for prompt-scoped plan/build parallelism; follow the prompt exactly.",
   postgresUrl: process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@192.168.4.102:30432/codefactory",
+  wakeupChannel: process.env.CODEFACTORY_SCHEDULER_WAKEUP_CHANNEL || "codefactory_scheduler_wakeup",
+  notifyEnabled: process.env.CODEFACTORY_SCHEDULER_NOTIFY !== "0",
+  redisEnabled: redisEnabled(),
   once: process.argv.includes("--once")
 }
+const contextWindowTokens = process.env.OPENCODE_CONTEXT_WINDOW || process.env.CODEFACTORY_CONTEXT_WINDOW_TOKENS || process.env.MODEL_CONTEXT_WINDOW_TOKENS || null
 
 const schedulerId = "agent-orchestrator"
 const staleSchedulerSeconds = Number(process.env.CODEFACTORY_SCHEDULER_STALE_SECONDS || 300)
 
-async function buildPrompt(task) {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function safeListenChannel(value) {
+  const channel = String(value || "codefactory_scheduler_wakeup")
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(channel)) throw new Error(`invalid scheduler wakeup channel: ${channel}`)
+  return channel
+}
+
+async function createWakeupListener() {
+  const redis = createRedisWakeupListener()
+  if (!config.notifyEnabled) return redis
+  const channel = safeListenChannel(config.wakeupChannel)
+  const client = new Client({ connectionString: config.postgresUrl })
+  let pending = false
+  let resolver = null
+  client.on("notification", () => {
+    if (resolver) {
+      const resolve = resolver
+      resolver = null
+      resolve("notify")
+      return
+    }
+    pending = true
+  })
+  client.on("error", (error) => console.error(`scheduler wakeup listener error: ${error.message}`))
+  await client.connect()
+  await client.query(`listen ${channel}`)
+  return {
+    async wait(timeoutMs) {
+      if (pending) {
+        pending = false
+        return "notify"
+      }
+      if (redis?.pending()) return "redis"
+      return await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          resolver = null
+          resolve("poll_timeout")
+        }, timeoutMs)
+        resolver = (reason) => {
+          clearTimeout(timer)
+          resolve(reason)
+        }
+        redis?.setResolver((reason) => {
+          clearTimeout(timer)
+          resolver = null
+          resolve(reason)
+        })
+      })
+    },
+    async close() {
+      redis?.close()
+      await client.end().catch(() => {})
+    },
+  }
+}
+
+function createRedisWakeupListener() {
+  if (!config.redisEnabled) return null
+  let pending = false
+  let resolver = null
+  const listener = createPubSubListener((reason) => {
+    if (String(reason).startsWith("redis_error:")) {
+      console.error(`scheduler Redis wakeup disabled: ${String(reason).slice("redis_error:".length)}`)
+      return
+    }
+    if (resolver) {
+      const resolve = resolver
+      resolver = null
+      resolve("redis")
+      return
+    }
+    pending = true
+  })
+  if (listener) console.error(`scheduler Redis wakeup enabled: ${redisUrl()} channel=${listener.channel}`)
+  return {
+    pending() {
+      if (!pending) return false
+      pending = false
+      return true
+    },
+    setResolver(value) { resolver = value },
+    close() { listener?.close() },
+  }
+}
+
+async function buildPrompt(task, resolvedSelectedFolder) {
   const retryContext = task.metadata?.retry_context || null
-  const taskRuntime = runtimeRoot(task.selected_folder)
   const outboxPath = path.posix.join(".agent-runtime/current/worker-outbox", `${task.task_id}.json`)
+  const taskCategory = task.metadata?.task_category || inferTaskCategory(task.role)
   return [
     "CodeFactory scheduler worker bootstrap.",
+    "context_mode: slim",
+    `context_role_manifest: .opencode/context/roles/${task.role}.json when available.`,
+    "context_manifest_fallback: .opencode/context/manifest.json",
+    `task_category: ${taskCategory}`,
     `task_id: ${task.task_id}`,
     `role: ${task.role}`,
     "worker_runner_agent: build",
     `delegate_role: ${task.role}`,
     `selected_folder: ${task.selected_folder}`,
-    `resolved_selected_folder: ${await resolveSelectedFolder(task.selected_folder)}`,
+    `resolved_selected_folder: ${resolvedSelectedFolder}`,
     `run_id: ${task.run_id}`,
     `visioner_task_id: ${task.visioner_task_id || ""}`,
     `iteration: ${task.iteration || 1}`,
+    `context_window_tokens: ${contextWindowTokens || "unknown"}`,
     "runtime_reference: postgres tasks/handoffs tables",
     "artifact_mirror_root: .agent-runtime/current",
     "Artifact paths are relative to the selected application folder.",
@@ -44,6 +159,7 @@ async function buildPrompt(task) {
     "The worker_supervisor has already claimed this DB task before launching you.",
     "Supervisor owns heartbeat, lease extension, and output-based progress detection. Do not call heartbeat tools.",
     "Do not call cf_runtime_enqueue_task from this worker. Core delegation is handled by worker_supervisor after it reads your worker-outbox artifact.",
+    "Read only task-relevant rules, artifacts, and source files. Do not load unrelated agents, skills, or broad history unless the task packet requires it.",
     `worker_outbox_path: ${outboxPath}`,
     "Write exactly one worker-outbox JSON artifact before exit. Use type=handoff to continue to the next role, type=result for terminal evidence, or type=blocker for a safe stop.",
     "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, and artifacts.",
@@ -51,6 +167,16 @@ async function buildPrompt(task) {
     "Finish only after the worker-outbox artifact exists. The supervisor will mutate PostgreSQL and enqueue the next task deterministically.",
     retryContext ? `retry_context: ${JSON.stringify(retryContext)}` : "retry_context: none",
   ].join("\n")
+}
+
+function inferTaskCategory(role) {
+  if (["visioner", "primary-planner", "principal-product-owner", "principal-planner", "pir-initiator", "product-owner"].includes(role)) return "planning"
+  if (["principal-engineer", "staff-engineer"].includes(role)) return "architecture_review"
+  if (role === "developer") return "implementation"
+  if (["tester", "ui-tester", "test-lead", "e2e-runner"].includes(role)) return "functional_test"
+  if (["code-reviewer", "security-reviewer", "database-reviewer", "integration-agent"].includes(role)) return "review"
+  if (role === "release-agent") return "release_validation"
+  return "runtime_maintenance"
 }
 
 async function resolveSelectedFolder(selectedFolder) {
@@ -71,11 +197,20 @@ async function resolveSelectedFolder(selectedFolder) {
       return absolute
     }
   } catch {}
+  if (!path.isAbsolute(value) && !value.includes("..")) {
+    const absolute = path.resolve(root, value)
+    const stat = await fs.stat(absolute).catch(() => null)
+    if (stat?.isDirectory()) return absolute
+  }
   throw new Error(`selected_folder must be absolute or registered alias: ${value}`)
 }
 
 async function spawnWorker(client, task) {
-  const workerId = `worker-${Date.now()}-${task.role}`
+  const workerId = `worker-${task.task_id}-${crypto.randomUUID()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
+  const claimId = `claim-${task.task_id}-${crypto.randomUUID()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
+  const reserved = await client.query("update tasks set status='claimed', claim_id=$4, worker_id=$2, spawned_at=coalesce(spawned_at, now()), updated_at=now() where task_id=$1 and role=$3 and status in ('ready','retrying') and claim_id is null returning *", [task.task_id, workerId, task.role, claimId])
+  if (!reserved.rows[0]) return null
+  task = reserved.rows[0]
   const workerCwd = await resolveSelectedFolder(task.selected_folder)
   const taskRuntime = runtimeRoot(workerCwd)
   const taskPromptDir = path.join(taskRuntime, "scheduler/prompts")
@@ -87,11 +222,11 @@ async function spawnWorker(client, task) {
     if (file.endsWith(`-${task.role}.md`) && file !== path.basename(promptPath)) await fs.rm(path.join(taskPromptDir, file), { force: true })
   }
   await fs.rm(path.join(taskOutboxDir, `${task.task_id}.json`), { force: true })
-  await fs.writeFile(promptPath, await buildPrompt(task), "utf8")
+  await fs.writeFile(promptPath, await buildPrompt(task, workerCwd), "utf8")
   const promptRelative = runtimeRelative(promptPath, workerCwd)
   const supervisorScript = process.env.CODEFACTORY_WORKER_SUPERVISOR || path.join(__dirname, "worker_supervisor.js")
-  const supervisorArgv = [process.execPath, supervisorScript, "--task_id", task.task_id, "--role", task.role, "--worker_id", workerId, "--selected_folder", task.selected_folder, "--prompt_file", promptPath, "--worker_cwd", workerCwd]
-  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, command, status, metadata) values ($1,$2,$3,$4,$5,$6::jsonb,'supervisor_spawned',$7::jsonb) on conflict (worker_id) do update set status='supervisor_spawned', metadata=excluded.metadata", [workerId, task.run_id, task.task_id, task.role, task.selected_folder, JSON.stringify(supervisorArgv), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: null, prompt_path: promptRelative, prompt_file: promptPath, resolved_selected_folder: workerCwd, runtime_root: taskRuntime, visioner_task_id: task.visioner_task_id || null, iteration: task.iteration || 1 })])
+  const supervisorArgv = [process.execPath, supervisorScript, "--task_id", task.task_id, "--role", task.role, "--worker_id", workerId, "--claim_id", claimId, "--selected_folder", task.selected_folder, "--prompt_file", promptPath, "--worker_cwd", workerCwd]
+    await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, command, status, metadata) values ($1,$2,$3,$4,$5,$6::jsonb,'supervisor_spawned',$7::jsonb) on conflict (worker_id) do update set status='supervisor_spawned', metadata=excluded.metadata", [workerId, task.run_id, task.task_id, task.role, task.selected_folder, JSON.stringify(supervisorArgv), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: null, prompt_path: promptRelative, prompt_file: promptPath, resolved_selected_folder: workerCwd, runtime_root: taskRuntime, visioner_task_id: task.visioner_task_id || null, iteration: task.iteration || 1, context_window_tokens: contextWindowTokens })])
   const supervisorEnv = { ...process.env, CODEFACTORY_SELECTED_FOLDER: workerCwd }
   const proc = spawn(supervisorArgv[0], supervisorArgv.slice(1), { cwd: root, stdio: "ignore", detached: true, env: supervisorEnv })
   await client.query("update worker_processes set pid=$2, heartbeat_at=now() where worker_id=$1", [workerId, proc.pid])
@@ -100,7 +235,7 @@ async function spawnWorker(client, task) {
 }
 
 async function reapStale(client) {
-  const result = await client.query("select * from tasks where status in ('claimed','running') and lease_expires_at is not null and lease_expires_at < now()")
+  const result = await client.query("select * from tasks where (status in ('claimed','running') and lease_expires_at is not null and lease_expires_at < now()) or (status='claimed' and lease_expires_at is null and updated_at < now() - interval '60 seconds')")
   for (const task of result.rows) {
     const failure = { failure_class: "stuck_subagent", summary: "lease expired without recent heartbeat", recommended_strategy: "restart with prior attempt context" }
     const workerRows = (await client.query("select pid, metadata from worker_processes where task_id=$1 and status in ('supervisor_spawned','running')", [task.task_id])).rows
@@ -109,8 +244,11 @@ async function reapStale(client) {
       killProcessTree(metadata.child_pid || worker.pid)
       if (metadata.supervisor_pid) killProcessTree(metadata.supervisor_pid)
     }
-    await client.query("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values ($1,$2,$3,$4,'stuck_subagent',$5,$6,$7,'[]'::jsonb) on conflict do nothing", [`failure-${task.task_id}-${Date.now()}`, task.run_id, task.task_id, task.attempt, failure.summary, task.heartbeat_at, failure.recommended_strategy])
-    await client.query("update worker_processes set status='stale', stopped_at=coalesce(stopped_at, now()) where task_id=$1 and status in ('supervisor_spawned','running')", [task.task_id])
+      await client.query("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values ($1,$2,$3,$4,'stuck_subagent',$5,$6,$7,'[]'::jsonb) on conflict do nothing", [`failure-${task.task_id}-${Date.now()}`, task.run_id, task.task_id, task.attempt, failure.summary, task.heartbeat_at, failure.recommended_strategy])
+      await client.query("update worker_processes set status='stale', stopped_at=coalesce(stopped_at, now()) where task_id=$1 and status in ('supervisor_spawned','running')", [task.task_id])
+      await client.query("update task_locks set status='stale' where task_id=$1 and status='active'", [task.task_id])
+      await client.query("update edit_locks set status='stale' where task_id=$1 and status='active'", [task.task_id])
+      await client.query("update parent_return_locks set status='stale' where child_task_id=$1 and status='active'", [task.task_id])
     if (Number(task.attempt || 0) < Number(task.max_retries || 2)) {
       await client.query("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', $2::jsonb), updated_at=now() where task_id=$1", [task.task_id, JSON.stringify(failure)])
     } else {
@@ -123,37 +261,49 @@ async function reapStale(client) {
 async function poll() {
   const client = new Client({ connectionString: config.postgresUrl })
   await client.connect()
+  let schedulerLocked = false
   try {
+    const lockResult = await client.query("select pg_try_advisory_lock(hashtext('codefactory:scheduler:agent-orchestrator')) as locked")
+    schedulerLocked = Boolean(lockResult.rows[0]?.locked)
+    if (!schedulerLocked) return []
     await client.query("update scheduler_state set status='stale', updated_at=now() where scheduler_id <> $1 and status='running' and heartbeat_at < now() - ($2::text || ' seconds')::interval", [schedulerId, String(staleSchedulerSeconds)])
-    const activeResult = await client.query("select role, count(*)::int as count from worker_processes where status in ('supervisor_spawned','running') group by role")
     const reaped = await reapStale(client)
+    const activeResult = await client.query("select role, count(*)::int as count from worker_processes where status in ('supervisor_spawned','running') group by role")
     const roleActive = Object.fromEntries(activeResult.rows.map((row) => [row.role, row.count]))
     const totalActive = activeResult.rows.reduce((sum, row) => sum + row.count, 0)
     let available = Math.max(0, config.globalConcurrency - totalActive)
-    const tasks = (await client.query("select * from tasks where status in ('ready','retrying') and spawn_required = true order by created_at limit 100")).rows
+    const tasks = (await client.query("select t.* from tasks t where t.status in ('ready','retrying') and t.spawn_required = true and not exists (select 1 from task_locks l where l.task_id=t.task_id and l.status='active' and coalesce(l.lease_expires_at, now() + interval '1 second') > now()) order by t.created_at limit 100")).rows
     const spawned = []
     for (const task of tasks) {
       if (available <= 0) break
+      if (spawned.length >= config.maxSpawnPerPoll) break
       const roleLimit = Number(config.roleConcurrency[task.role] || 1)
       if ((roleActive[task.role] || 0) >= roleLimit) continue
-      spawned.push(await spawnWorker(client, task))
-      await client.query("update tasks set spawned_at=coalesce(spawned_at, now()), updated_at=now() where task_id=$1", [task.task_id])
+      const worker = await spawnWorker(client, task)
+      if (!worker) continue
+      spawned.push(worker)
       roleActive[task.role] = (roleActive[task.role] || 0) + 1
       available -= 1
     }
     const state = { scheduler_id: schedulerId, status: "running", last_poll_at: new Date().toISOString(), global_concurrency: config.globalConcurrency, role_concurrency: config.roleConcurrency, launcher_configured: Boolean(config.launcherTemplate), source_of_truth: "postgres" }
-    await client.query("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ($1,'running',now(),now(),$2,$3::jsonb,$4::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [state.scheduler_id, config.globalConcurrency, JSON.stringify(config.roleConcurrency), JSON.stringify({ source_of_truth: "postgres", spawned, reaped })])
+    await client.query("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ($1,'running',now(),now(),$2,$3::jsonb,$4::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [state.scheduler_id, config.globalConcurrency, JSON.stringify(config.roleConcurrency), JSON.stringify({ source_of_truth: "postgres", redis_acceleration: { enabled: config.redisEnabled, url_configured: Boolean(process.env.CODEFACTORY_REDIS_URL) }, spawned, reaped, max_spawn_per_poll: config.maxSpawnPerPoll, action_bias: "bounded_parallel" })])
     return spawned
   } finally {
+    if (schedulerLocked) await client.query("select pg_advisory_unlock(hashtext('codefactory:scheduler:agent-orchestrator'))").catch(() => {})
     await client.end()
   }
 }
 
 (async () => {
+  const wakeup = await createWakeupListener().catch((error) => {
+    console.error(`scheduler wakeup disabled: ${error.message}`)
+    return null
+  })
   do {
     await poll()
     if (config.once) break
-    await new Promise((resolve) => setTimeout(resolve, config.pollMs))
+    if (wakeup) await wakeup.wait(config.pollMs)
+    else await sleep(config.pollMs)
   } while (true)
 })().catch((error) => {
   console.error(error.message)

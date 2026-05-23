@@ -27,3 +27,14 @@ The backend also writes local mirror artifacts for human inspection, including:
 ## PostgreSQL Contract
 
 `schema.sql` defines the PostgreSQL runtime tables. PostgreSQL is required for scheduler/runtime operation; `.agent-runtime/current` is a mirror for dashboard, session, prompt, and log evidence only.
+
+## Optional Redis Acceleration
+
+Redis is optional and non-authoritative. Enable it for faster scheduler wakeups and UI/event fanout after PostgreSQL commits:
+
+```powershell
+$env:CODEFACTORY_REDIS_ENABLED="1"
+$env:CODEFACTORY_REDIS_URL="redis://192.168.4.102:30379"
+```
+
+Redis is deployed in the same local/dev Kubernetes environment as PostgreSQL through `codefactory-platform/kubernetes/redis-dev.yaml`. PostgreSQL remains the source of truth for tasks, handoffs, claims, locks, retries, and audit history. Redis publish failures are recorded as skipped acceleration and do not make an accepted PostgreSQL enqueue fail. If Redis is unavailable, the scheduler continues through PostgreSQL `LISTEN/NOTIFY` and polling fallback.
