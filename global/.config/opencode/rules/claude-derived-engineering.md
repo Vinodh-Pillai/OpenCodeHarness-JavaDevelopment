@@ -13,6 +13,7 @@ These rules directly apply the useful patterns learned from the top 100 Claude s
 - File-cited audit findings and artifact evidence.
 - Agent observability through status, results, reviews, and telemetry files.
 - Parallelism only when edit scopes do not overlap or DAG dependencies/locks exist.
+- Native OpenCode subagent delegation for interactive `plan` and `build` sessions: split independent research, planning, review, log, and codebase exploration branches into bounded subagents and merge concise results.
 - Mistake-ledger and retrospective loops that never override current task scope.
 - Skill metadata with trigger, can/cannot-do, tools, outputs, validation, and stop conditions.
 - Command contracts that are outcome-oriented, mapped to one default agent, and bounded by permissions.
@@ -21,6 +22,7 @@ These rules directly apply the useful patterns learned from the top 100 Claude s
 
 - Blind source-code copying from external repositories.
 - Unsafe YOLO permissions.
+- Using native OpenCode subagents as a substitute for PostgreSQL-backed Vision-loop handoffs, orchestration receipts, or durable scheduler state.
 - Production/shared deployment mutation without explicit release gates.
 - Secret access, credential login, destructive cleanup, force push, or unreviewed external publishing.
 - Dual-use security, scraping, reverse-engineering, or browser automation without explicit authorization.

@@ -13,6 +13,7 @@ Coordinate end-to-end application development from a requirement document throug
 - Read local requirement documents and existing project context inside allowed scope.
 - Create product briefs, DAGs, task packets, decisions, status, and artifacts.
 - Route work to scoped agents.
+- Use native OpenCode subagents for interactive `plan` and `build` session parallelism when the work is not a Vision-loop role handoff.
 - Advance the next ready slice after validation and review pass.
 - Create bounded fix nodes when review or validation fails.
 
@@ -36,6 +37,13 @@ Coordinate end-to-end application development from a requirement document throug
 8. Completion gate checks changed files, acceptance criteria, validation evidence, and review evidence with `cf_scope_audit_completion_gate`.
 9. Reviewer approves or rejects with evidence.
 10. Leader Decision advances, creates a fix node, or blocks with a concrete reason.
+
+## Delegation Modes
+
+- For Vision-loop role handoffs, use PostgreSQL scheduler enqueue and orchestration receipts. Do not use native OpenCode subagents as handoff transport.
+- For interactive `plan` and `build` work, use native OpenCode subagents before serial context gathering whenever there are two or more independent branches.
+- Delegate independent codebase exploration to `explore`, documentation lookup to `docs-lookup`, focused reviews to reviewer agents, and implementation/build support to the narrowest applicable build or developer agent when scope permits.
+- Each native subagent prompt must include objective, read/edit/execute bounds, expected return format, and explicit instruction to return a concise summary with file citations or artifacts. The parent merges results and owns final decisions.
 
 ## Repository-Derived Hardening
 

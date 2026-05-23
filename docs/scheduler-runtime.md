@@ -48,7 +48,7 @@ node ~/.config/opencode/scheduler/scheduler_daemon.js
 
 The scheduler and handoff router read `tasks`, `handoffs`, `worker_processes`, and `scheduler_state` from PostgreSQL. File artifacts are not authoritative.
 
-Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override the default worker launch command. Supported placeholders are `{task_id}`, `{role}`, `{selected_folder}`, `{resolved_selected_folder}`, and `{prompt_file}`. If unset, the worker supervisor uses `opencode run --agent build --dir {resolved_selected_folder} --format json Read {prompt_file} and delegate to CodeFactory role {role} using only the worker-outbox contract, never native OpenCode sub-agent delegation; follow the prompt exactly.` Overrides must keep `--agent build`; the supervisor sanitizes any subagent role such as `primary-planner` back to `build` and preserves the intended CodeFactory role as `delegate_role` in the scheduler prompt.
+Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override the default worker launch command. Supported placeholders are `{task_id}`, `{role}`, `{selected_folder}`, `{resolved_selected_folder}`, and `{prompt_file}`. If unset, the worker supervisor uses `opencode run --agent build --dir {resolved_selected_folder} --format json Read {prompt_file} and delegate to CodeFactory role {role} using the durable scheduler contract for Vision-loop handoffs; native OpenCode sub-agent delegation remains for prompt-scoped plan/build parallelism; follow the prompt exactly.` Overrides must keep `--agent build`; the supervisor sanitizes any subagent role such as `primary-planner` back to `build` and preserves the intended CodeFactory role as `delegate_role` in the scheduler prompt.
 
 ## Lifecycle
 
