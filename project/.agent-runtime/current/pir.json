@@ -1,8 +1,0 @@
-{
-  "pir_id": "PIR-001",
-  "pi_id": "PI-001",
-  "status": "running",
-  "initiator": "pir-initiator",
-  "planner": "principal-planner",
-  "runtime_maintainer": "runtime-maintainer"
-}
