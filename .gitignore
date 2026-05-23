@@ -24,6 +24,7 @@ project/.agent-runtime/current/results/
 project/.agent-runtime/current/scheduler/
 project/.agent-runtime/current/project-registry.json
 .agent-runtime/
+**/.agent-*/
 tmp_first.txt
 
 codefactory-platform/.venv/
