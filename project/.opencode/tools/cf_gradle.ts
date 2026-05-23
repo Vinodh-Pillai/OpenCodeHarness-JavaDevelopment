@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { runRequired } from "./lib/cf_process"
+import { runBackgroundProcess } from "./lib/cf_process"
 
 function gradleExecutable() {
   return process.platform === "win32" ? "gradlew.bat" : "./gradlew"
@@ -14,7 +14,7 @@ export const test = tool({
   description: "Run Gradle tests for a project-relative module.",
   args: { module_path: tool.schema.string().default(".") },
   async execute(args) {
-    return await runRequired([gradleExecutable(), ...moduleArgs(args.module_path), "test"], "Gradle command")
+    return await runBackgroundProcess([gradleExecutable(), ...moduleArgs(args.module_path), "test"])
   },
 })
 
@@ -22,7 +22,7 @@ export const check = tool({
   description: "Run Gradle check for a project-relative module.",
   args: { module_path: tool.schema.string().default(".") },
   async execute(args) {
-    return await runRequired([gradleExecutable(), ...moduleArgs(args.module_path), "check"], "Gradle command")
+    return await runBackgroundProcess([gradleExecutable(), ...moduleArgs(args.module_path), "check"])
   },
 })
 
@@ -30,7 +30,7 @@ export const dependencies = tool({
   description: "Run Gradle dependency report for a project-relative module.",
   args: { module_path: tool.schema.string().default("."), configuration: tool.schema.string().default("runtimeClasspath") },
   async execute(args) {
-    return await runRequired([gradleExecutable(), ...moduleArgs(args.module_path), "dependencies", "--configuration", args.configuration], "Gradle command")
+    return await runBackgroundProcess([gradleExecutable(), ...moduleArgs(args.module_path), "dependencies", "--configuration", args.configuration])
   },
 })
 
@@ -38,6 +38,6 @@ export const boot_run_dry_check = tool({
   description: "List Gradle Spring Boot tasks without starting the app.",
   args: { module_path: tool.schema.string().default(".") },
   async execute(args) {
-    return await runRequired([gradleExecutable(), ...moduleArgs(args.module_path), "tasks", "--group", "application"], "Gradle command")
+    return await runBackgroundProcess([gradleExecutable(), ...moduleArgs(args.module_path), "tasks", "--group", "application"])
   },
 })

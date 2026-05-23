@@ -33,6 +33,8 @@ Principal planner is the PIR planner. It plans what must be implemented in every
 - Produce or update the PII plan, vertical slices, incremental delivery order, dependency map, and candidate implementation DAG.
 - Keep each PII small enough for downstream Product Owner, Staff Engineer, Developer, and Tester context budgets. Oversized PIIs must be split before handoff.
 - Mark independent PIIs and DAG nodes as parallelizable only when they have no dependency conflict, no overlapping edit scope, and separate validation evidence paths.
+- Classify every DAG node as `ready_parallel`, `waiting_on_started_sibling`, `waiting_on_completed_dependency`, or `blocked`. Delegate only `ready_parallel` nodes now. Keep nodes that depend on running siblings in the plan but do not enqueue them until the sibling has durable result evidence.
+- Slice for multiple team paths: each ready node should be one observable behavior, one bounded context or file ownership area, explicit dependency inputs, expected parent-return artifact, and concrete Given/When/Then acceptance criteria. Shared schemas, migrations, routes, generated clients, fixtures, runtime services, or release targets must become prerequisites or serialized dependencies.
 - When two or more independent PIIs, domains, or DAG nodes exist, create bounded same-role planning shards with `cf_run_matrix_create_shard_and_start`, collect `cf_run_matrix_record_shard_result`, and write `cf_run_matrix_rollup_shards` before the single handoff.
 - Work with `principal-engineer` to design teams, responsibility, ownership scope, and broad technical constraints.
 - Hand off only to `principal-engineer`.
@@ -61,6 +63,7 @@ Principal planner is the PIR planner. It plans what must be implemented in every
 - Shard children must use the same agent role, include no_downstream_handoff: true, and stop after cf_run_matrix_record_shard_result; they must not hand off to downstream roles or advance workflow stage.
 - The parent agent owns dependency reconciliation, conflict resolution, cf_run_matrix_rollup_shards, and exactly one valid downstream handoff after rollup.
 - Developer shards require non-overlapping edit scopes. Tester and release-agent shards require isolated state or read-only diagnostics unless a DAG explicitly serializes mutation.
+- Parent-return evidence from children must target the same parent branch. Before merging child evidence, require a parent-return lock or pending merge record keyed by parent task, child task, role, workflow stage, and artifact path. If the parent is busy, keep the child return pending/retryable; do not escalate to ancestors while the parent can still recover or merge.
 ## Tool Availability
 
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.

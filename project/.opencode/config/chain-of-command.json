@@ -22,26 +22,108 @@
     "interactive-agent"
   ],
   "allowed_handoffs": {
-    "visioner": ["primary-planner"],
-    "primary-planner": ["principal-product-owner"],
-    "principal-product-owner": ["principal-planner"],
-    "principal-planner": ["principal-engineer"],
-    "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
-    "pir-initiator": ["product-owner", "runtime-maintainer"],
-    "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer"],
-    "staff-engineer": ["product-owner", "principal-engineer", "developer", "code-reviewer"],
-    "developer": ["staff-engineer", "code-reviewer", "tester", "ui-tester"],
-    "code-reviewer": ["developer", "staff-engineer"],
-    "tester": ["developer", "ui-tester", "product-owner", "test-lead"],
-    "ui-tester": ["developer", "product-owner", "test-lead"],
-    "e2e-runner": ["tester", "developer", "test-lead"],
-    "test-lead": ["product-owner", "tester", "ui-tester", "developer"],
-    "security-reviewer": ["principal-engineer", "staff-engineer", "developer"],
-    "database-reviewer": ["principal-engineer", "staff-engineer", "developer"],
-    "integration-agent": ["principal-engineer", "staff-engineer", "developer"],
-    "release-agent": ["principal-engineer", "runtime-maintainer"],
-    "runtime-maintainer": ["primary-planner", "pir-initiator", "product-owner", "interactive-agent"],
-    "interactive-agent": ["primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"]
+    "visioner": [
+      "primary-planner"
+    ],
+    "primary-planner": [
+      "principal-product-owner"
+    ],
+    "principal-product-owner": [
+      "principal-planner"
+    ],
+    "principal-planner": [
+      "principal-engineer"
+    ],
+    "principal-engineer": [
+      "principal-planner",
+      "pir-initiator",
+      "staff-engineer",
+      "security-reviewer",
+      "database-reviewer",
+      "integration-agent",
+      "release-agent"
+    ],
+    "pir-initiator": [
+      "product-owner",
+      "runtime-maintainer"
+    ],
+    "product-owner": [
+      "staff-engineer",
+      "principal-product-owner",
+      "principal-engineer",
+      "visioner"
+    ],
+    "staff-engineer": [
+      "product-owner",
+      "principal-engineer",
+      "developer",
+      "code-reviewer"
+    ],
+    "developer": [
+      "staff-engineer",
+      "code-reviewer",
+      "tester",
+      "ui-tester"
+    ],
+    "code-reviewer": [
+      "developer",
+      "staff-engineer"
+    ],
+    "tester": [
+      "developer",
+      "ui-tester",
+      "product-owner",
+      "test-lead"
+    ],
+    "ui-tester": [
+      "developer",
+      "product-owner",
+      "test-lead"
+    ],
+    "e2e-runner": [
+      "tester",
+      "developer",
+      "test-lead"
+    ],
+    "test-lead": [
+      "product-owner",
+      "tester",
+      "ui-tester",
+      "developer"
+    ],
+    "security-reviewer": [
+      "principal-engineer",
+      "staff-engineer",
+      "developer"
+    ],
+    "database-reviewer": [
+      "principal-engineer",
+      "staff-engineer",
+      "developer"
+    ],
+    "integration-agent": [
+      "principal-engineer",
+      "staff-engineer",
+      "developer"
+    ],
+    "release-agent": [
+      "principal-engineer",
+      "runtime-maintainer"
+    ],
+    "runtime-maintainer": [
+      "primary-planner",
+      "pir-initiator",
+      "product-owner",
+      "interactive-agent"
+    ],
+    "interactive-agent": [
+      "primary-planner",
+      "principal-product-owner",
+      "principal-planner",
+      "principal-engineer",
+      "product-owner",
+      "staff-engineer"
+    ]
   },
   "workflow_stages": [
     "intake",
@@ -61,66 +143,296 @@
     "ui_ux_test",
     "product_owner_closure",
     "scope_change_review",
-    "closed"
+    "mission_loop_review",
+    "closed",
+    "mission_completed"
   ],
   "stage_transitions": {
-    "intake": ["delegated_to_primary_planner"],
-    "delegated_to_primary_planner": ["requirement_enrichment"],
-    "requirement_enrichment": ["pii_planning"],
-    "pii_planning": ["team_and_scope_design"],
-    "team_and_scope_design": ["pii_planning", "pir_initiation"],
-    "pir_initiation": ["story_enrichment"],
-    "story_enrichment": ["team_lld", "scope_change_review"],
-    "team_lld": ["principal_technical_review", "story_enrichment"],
-    "principal_technical_review": ["team_lld", "developer_ready_story"],
-    "developer_ready_story": ["implementation"],
-    "implementation": ["staff_implementation_review"],
-    "staff_implementation_review": ["implementation", "code_review"],
-    "code_review": ["implementation", "functional_test"],
-    "functional_test": ["implementation", "ui_ux_test"],
-    "ui_ux_test": ["implementation", "product_owner_closure"],
-    "product_owner_closure": ["closed", "team_lld", "scope_change_review"],
-    "scope_change_review": ["requirement_enrichment", "pii_planning"],
-    "closed": []
+    "intake": [
+      "delegated_to_primary_planner"
+    ],
+    "delegated_to_primary_planner": [
+      "requirement_enrichment"
+    ],
+    "requirement_enrichment": [
+      "pii_planning"
+    ],
+    "pii_planning": [
+      "team_and_scope_design"
+    ],
+    "team_and_scope_design": [
+      "pii_planning",
+      "pir_initiation"
+    ],
+    "pir_initiation": [
+      "story_enrichment"
+    ],
+    "story_enrichment": [
+      "team_lld",
+      "scope_change_review"
+    ],
+    "team_lld": [
+      "principal_technical_review",
+      "story_enrichment"
+    ],
+    "principal_technical_review": [
+      "team_lld",
+      "developer_ready_story"
+    ],
+    "developer_ready_story": [
+      "implementation"
+    ],
+    "implementation": [
+      "staff_implementation_review"
+    ],
+    "staff_implementation_review": [
+      "implementation",
+      "code_review"
+    ],
+    "code_review": [
+      "implementation",
+      "functional_test"
+    ],
+    "functional_test": [
+      "implementation",
+      "ui_ux_test"
+    ],
+    "ui_ux_test": [
+      "implementation",
+      "product_owner_closure"
+    ],
+    "product_owner_closure": [
+      "closed",
+      "team_lld",
+      "scope_change_review",
+      "mission_loop_review"
+    ],
+    "scope_change_review": [
+      "requirement_enrichment",
+      "pii_planning"
+    ],
+    "closed": [],
+    "mission_loop_review": [
+      "delegated_to_primary_planner",
+      "mission_completed"
+    ],
+    "mission_completed": []
   },
   "route_contracts": [
-    {"from_role": "visioner", "to_role": "primary-planner", "from_workflow_stage": "intake", "to_workflow_stage": "delegated_to_primary_planner"},
-    {"from_role": "primary-planner", "to_role": "principal-product-owner", "from_workflow_stage": "delegated_to_primary_planner", "to_workflow_stage": "requirement_enrichment"},
-    {"from_role": "principal-product-owner", "to_role": "principal-planner", "from_workflow_stage": "requirement_enrichment", "to_workflow_stage": "pii_planning"},
-    {"from_role": "principal-planner", "to_role": "principal-engineer", "from_workflow_stage": "pii_planning", "to_workflow_stage": "team_and_scope_design"},
-    {"from_role": "principal-engineer", "to_role": "principal-planner", "from_workflow_stage": "team_and_scope_design", "to_workflow_stage": "pii_planning"},
-    {"from_role": "principal-engineer", "to_role": "pir-initiator", "from_workflow_stage": "team_and_scope_design", "to_workflow_stage": "pir_initiation"},
-    {"from_role": "pir-initiator", "to_role": "product-owner", "from_workflow_stage": "pir_initiation", "to_workflow_stage": "story_enrichment"},
-    {"from_role": "product-owner", "to_role": "staff-engineer", "from_workflow_stage": "story_enrichment", "to_workflow_stage": "team_lld"},
-    {"from_role": "staff-engineer", "to_role": "product-owner", "from_workflow_stage": "team_lld", "to_workflow_stage": "story_enrichment"},
-    {"from_role": "staff-engineer", "to_role": "principal-engineer", "from_workflow_stage": "team_lld", "to_workflow_stage": "principal_technical_review"},
-    {"from_role": "principal-engineer", "to_role": "staff-engineer", "from_workflow_stage": "principal_technical_review", "to_workflow_stage": "team_lld"},
-    {"from_role": "staff-engineer", "to_role": "developer", "from_workflow_stage": "principal_technical_review", "to_workflow_stage": "developer_ready_story"},
-    {"from_role": "product-owner", "to_role": "staff-engineer", "from_workflow_stage": "product_owner_closure", "to_workflow_stage": "team_lld"},
-    {"from_role": "product-owner", "to_role": "principal-product-owner", "from_workflow_stage": "product_owner_closure", "to_workflow_stage": "scope_change_review"},
-    {"from_role": "principal-product-owner", "to_role": "principal-planner", "from_workflow_stage": "scope_change_review", "to_workflow_stage": "pii_planning"},
-    {"from_role": "developer", "to_role": "staff-engineer", "from_workflow_stage": "implementation", "to_workflow_stage": "staff_implementation_review"},
-    {"from_role": "staff-engineer", "to_role": "developer", "from_workflow_stage": "staff_implementation_review", "to_workflow_stage": "implementation"},
-    {"from_role": "staff-engineer", "to_role": "code-reviewer", "from_workflow_stage": "staff_implementation_review", "to_workflow_stage": "code_review"},
-    {"from_role": "code-reviewer", "to_role": "developer", "from_workflow_stage": "code_review", "to_workflow_stage": "implementation"},
-    {"from_role": "code-reviewer", "to_role": "staff-engineer", "from_workflow_stage": "code_review", "to_workflow_stage": "functional_test"},
-    {"from_role": "developer", "to_role": "tester", "from_workflow_stage": "code_review", "to_workflow_stage": "functional_test"},
-    {"from_role": "tester", "to_role": "developer", "from_workflow_stage": "functional_test", "to_workflow_stage": "implementation"},
-    {"from_role": "tester", "to_role": "ui-tester", "from_workflow_stage": "functional_test", "to_workflow_stage": "ui_ux_test"},
-    {"from_role": "ui-tester", "to_role": "developer", "from_workflow_stage": "ui_ux_test", "to_workflow_stage": "implementation"},
-    {"from_role": "ui-tester", "to_role": "product-owner", "from_workflow_stage": "ui_ux_test", "to_workflow_stage": "product_owner_closure"}
+    {
+      "from_role": "visioner",
+      "to_role": "primary-planner",
+      "from_workflow_stage": "intake",
+      "to_workflow_stage": "delegated_to_primary_planner"
+    },
+    {
+      "from_role": "primary-planner",
+      "to_role": "principal-product-owner",
+      "from_workflow_stage": "delegated_to_primary_planner",
+      "to_workflow_stage": "requirement_enrichment"
+    },
+    {
+      "from_role": "principal-product-owner",
+      "to_role": "principal-planner",
+      "from_workflow_stage": "requirement_enrichment",
+      "to_workflow_stage": "pii_planning"
+    },
+    {
+      "from_role": "principal-planner",
+      "to_role": "principal-engineer",
+      "from_workflow_stage": "pii_planning",
+      "to_workflow_stage": "team_and_scope_design"
+    },
+    {
+      "from_role": "principal-engineer",
+      "to_role": "principal-planner",
+      "from_workflow_stage": "team_and_scope_design",
+      "to_workflow_stage": "pii_planning"
+    },
+    {
+      "from_role": "principal-engineer",
+      "to_role": "pir-initiator",
+      "from_workflow_stage": "team_and_scope_design",
+      "to_workflow_stage": "pir_initiation"
+    },
+    {
+      "from_role": "pir-initiator",
+      "to_role": "product-owner",
+      "from_workflow_stage": "pir_initiation",
+      "to_workflow_stage": "story_enrichment"
+    },
+    {
+      "from_role": "product-owner",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "story_enrichment",
+      "to_workflow_stage": "team_lld"
+    },
+    {
+      "from_role": "staff-engineer",
+      "to_role": "product-owner",
+      "from_workflow_stage": "team_lld",
+      "to_workflow_stage": "story_enrichment"
+    },
+    {
+      "from_role": "staff-engineer",
+      "to_role": "principal-engineer",
+      "from_workflow_stage": "team_lld",
+      "to_workflow_stage": "principal_technical_review"
+    },
+    {
+      "from_role": "principal-engineer",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "principal_technical_review",
+      "to_workflow_stage": "team_lld"
+    },
+    {
+      "from_role": "staff-engineer",
+      "to_role": "developer",
+      "from_workflow_stage": "principal_technical_review",
+      "to_workflow_stage": "developer_ready_story"
+    },
+    {
+      "from_role": "product-owner",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "product_owner_closure",
+      "to_workflow_stage": "team_lld"
+    },
+    {
+      "from_role": "product-owner",
+      "to_role": "principal-product-owner",
+      "from_workflow_stage": "product_owner_closure",
+      "to_workflow_stage": "scope_change_review"
+    },
+    {
+      "from_role": "principal-product-owner",
+      "to_role": "principal-planner",
+      "from_workflow_stage": "scope_change_review",
+      "to_workflow_stage": "pii_planning"
+    },
+    {
+      "from_role": "developer",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "implementation",
+      "to_workflow_stage": "staff_implementation_review"
+    },
+    {
+      "from_role": "staff-engineer",
+      "to_role": "developer",
+      "from_workflow_stage": "staff_implementation_review",
+      "to_workflow_stage": "implementation"
+    },
+    {
+      "from_role": "staff-engineer",
+      "to_role": "code-reviewer",
+      "from_workflow_stage": "staff_implementation_review",
+      "to_workflow_stage": "code_review"
+    },
+    {
+      "from_role": "code-reviewer",
+      "to_role": "developer",
+      "from_workflow_stage": "code_review",
+      "to_workflow_stage": "implementation"
+    },
+    {
+      "from_role": "code-reviewer",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "code_review",
+      "to_workflow_stage": "functional_test"
+    },
+    {
+      "from_role": "developer",
+      "to_role": "tester",
+      "from_workflow_stage": "code_review",
+      "to_workflow_stage": "functional_test"
+    },
+    {
+      "from_role": "tester",
+      "to_role": "developer",
+      "from_workflow_stage": "functional_test",
+      "to_workflow_stage": "implementation"
+    },
+    {
+      "from_role": "tester",
+      "to_role": "ui-tester",
+      "from_workflow_stage": "functional_test",
+      "to_workflow_stage": "ui_ux_test"
+    },
+    {
+      "from_role": "ui-tester",
+      "to_role": "developer",
+      "from_workflow_stage": "ui_ux_test",
+      "to_workflow_stage": "implementation"
+    },
+    {
+      "from_role": "ui-tester",
+      "to_role": "product-owner",
+      "from_workflow_stage": "ui_ux_test",
+      "to_workflow_stage": "product_owner_closure"
+    },
+    {
+      "from_role": "product-owner",
+      "to_role": "visioner",
+      "from_workflow_stage": "product_owner_closure",
+      "to_workflow_stage": "mission_loop_review"
+    },
+    {
+      "from_role": "visioner",
+      "to_role": "primary-planner",
+      "from_workflow_stage": "mission_loop_review",
+      "to_workflow_stage": "delegated_to_primary_planner"
+    }
   ],
   "state_transitions": {
-    "planned": ["ready", "cancelled"],
-    "ready": ["claimed", "blocked", "cancelled"],
-    "claimed": ["running", "blocked", "cancelled"],
-    "running": ["handoff", "review", "blocked", "failed"],
-    "handoff": ["claimed", "running", "review", "blocked"],
-    "review": ["done", "rejected", "blocked"],
-    "rejected": ["retrying", "blocked", "cancelled"],
-    "failed": ["retrying", "blocked", "cancelled"],
-    "retrying": ["ready", "blocked", "cancelled"],
-    "blocked": ["ready", "cancelled"],
+    "planned": [
+      "ready",
+      "cancelled"
+    ],
+    "ready": [
+      "claimed",
+      "blocked",
+      "cancelled"
+    ],
+    "claimed": [
+      "running",
+      "blocked",
+      "cancelled"
+    ],
+    "running": [
+      "handoff",
+      "review",
+      "blocked",
+      "failed"
+    ],
+    "handoff": [
+      "claimed",
+      "running",
+      "review",
+      "blocked"
+    ],
+    "review": [
+      "done",
+      "rejected",
+      "blocked"
+    ],
+    "rejected": [
+      "retrying",
+      "blocked",
+      "cancelled"
+    ],
+    "failed": [
+      "retrying",
+      "blocked",
+      "cancelled"
+    ],
+    "retrying": [
+      "ready",
+      "blocked",
+      "cancelled"
+    ],
+    "blocked": [
+      "ready",
+      "cancelled"
+    ],
     "done": [],
     "cancelled": []
   },
@@ -151,15 +463,89 @@
     "retry_metadata"
   ],
   "same_role_sharding": {
-    "shard_capable_roles": ["primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer", "developer", "code-reviewer", "tester", "ui-tester", "test-lead", "security-reviewer", "database-reviewer", "integration-agent", "runtime-maintainer", "release-agent"],
-    "shard_forbidden_roles": ["visioner", "pir-initiator", "interactive-agent"],
+    "shard_capable_roles": [
+      "primary-planner",
+      "principal-product-owner",
+      "principal-planner",
+      "principal-engineer",
+      "product-owner",
+      "staff-engineer",
+      "developer",
+      "code-reviewer",
+      "tester",
+      "ui-tester",
+      "test-lead",
+      "security-reviewer",
+      "database-reviewer",
+      "integration-agent",
+      "runtime-maintainer",
+      "release-agent"
+    ],
+    "shard_forbidden_roles": [
+      "visioner",
+      "pir-initiator",
+      "interactive-agent"
+    ],
     "requires_parallel_first": true,
     "requires_same_role_child": true,
     "requires_no_downstream_handoff": true,
     "requires_parent_rollup_before_handoff": true,
-    "required_shard_task_fields": ["selected_folder", "task_id", "parent_task_id", "shard_id", "parent_agent", "agent", "same_role_shard", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "merge_owner", "no_downstream_handoff", "spawn_required", "stop_condition", "orchestration_receipt"],
-    "required_shard_receipt_fields": ["task_id", "parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "validation_evidence", "findings", "dependencies_discovered", "blockers", "retry_metadata", "recommended_parent_action", "no_downstream_handoff", "receipt_written", "created_at"],
-    "required_rollup_fields": ["parent_task_id", "agent", "shard_count", "shard_ids", "receipt_paths", "all_shards_terminal", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "workflow_stage", "next_role", "next_workflow_stage", "handoff_payload", "parent_handoff_allowed"]
+    "required_shard_task_fields": [
+      "selected_folder",
+      "task_id",
+      "parent_task_id",
+      "shard_id",
+      "parent_agent",
+      "agent",
+      "same_role_shard",
+      "objective",
+      "read_scope",
+      "edit_scope",
+      "execute_scope",
+      "dependency_inputs",
+      "expected_outputs",
+      "merge_owner",
+      "no_downstream_handoff",
+      "spawn_required",
+      "stop_condition",
+      "orchestration_receipt"
+    ],
+    "required_shard_receipt_fields": [
+      "task_id",
+      "parent_task_id",
+      "shard_id",
+      "agent",
+      "status",
+      "summary",
+      "evidence",
+      "validation_evidence",
+      "findings",
+      "dependencies_discovered",
+      "blockers",
+      "retry_metadata",
+      "recommended_parent_action",
+      "no_downstream_handoff",
+      "receipt_written",
+      "created_at"
+    ],
+    "required_rollup_fields": [
+      "parent_task_id",
+      "agent",
+      "shard_count",
+      "shard_ids",
+      "receipt_paths",
+      "all_shards_terminal",
+      "accepted_findings",
+      "rejected_findings",
+      "conflicts",
+      "dependencies_discovered",
+      "blocked_shards",
+      "workflow_stage",
+      "next_role",
+      "next_workflow_stage",
+      "handoff_payload",
+      "parent_handoff_allowed"
+    ]
   },
   "forbidden_actions": [
     "visioner_does_planning_or_requirements",
@@ -211,6 +597,11 @@
     "planning_read_budget": 8,
     "assumption_before_block": true,
     "denial_guides_handoff": true,
-    "direct_parent_spawn_required": true
+    "execution_transport": "scheduler",
+    "direct_parent_spawn_required": false,
+    "receiver_claim_required_for_started": true,
+    "scheduler_polls_role_inboxes": true,
+    "parent_handoff_mode": "enqueue_only",
+    "visioner_mission_loop_coordinator": true
   }
 }

@@ -1,0 +1,40 @@
+# 2026-05-23 Harness Change Classification
+
+Purpose: record which uncommitted changes were considered harness-required versus generated/local state. If scheduler, daemon, handoff, path validation, Gradle/Docker/security scan, or mission-loop behavior stops working, inspect this committed change batch first.
+
+## Commit-Required Source Changes
+
+| Path group | Change | Why keep it | Troubleshooting surface |
+|---|---|---|---|
+| `.opencode/agents/*.md` | Updates agent startup, scheduler handoff, sharding, retry, and build-failure rules. | Aligns agent behavior with PostgreSQL scheduler mode and avoids OpenCode task-tool handoff transport. | Agent stops early, uses wrong role, skips scheduler enqueue, fails parent-owned retry, or serializes shardable work. |
+| `.opencode/rules/*.md` | Updates selected-folder, chain-of-command, platform tooling, role/session, and daemon operation rules. | Defines mission-loop behavior, project-relative paths, background daemon handling, and scheduler authority. | Visioner/product-owner loop breaks, absolute paths leak into handoffs, daemons block foreground sessions, or runtime mirrors are treated as authoritative. |
+| `.opencode/tools/lib/cf_process.ts` | Adds cwd-aware argv execution, shell-wrapper rejection, background process helper, and Windows command resolution. | Required by Gradle, Docker, security scan, and platform-agnostic command policy. | Build commands hang, run in wrong module, use shell wrappers, or fail on Windows command lookup. |
+| `.opencode/tools/lib/cf_path.ts` | Adds hidden-secret path checks and safe path segment validation. | Enforces path and secret-surface policy before handoff/artifact use. | Unsafe paths pass validation, runtime artifact names accept traversal, or hidden credential paths are touched. |
+| `.opencode/tools/cf_*.ts` | Updates Docker, Gradle, Kubernetes, OpenAPI, runtime, security scan, test, write, and run-matrix tools for scheduler/runtime policy. | Keeps first-class tools consistent with PostgreSQL scheduler, background process behavior, path validation, and redaction. | Tool calls fail validation, use file-backed handoffs, miss `run_id`, fail parent-return locking, or expose scanner secrets. |
+| `codefactory-platform/backend/worker_supervisor.js` | Adds selected-folder cwd handling, worker-outbox processing, heartbeat ownership, spawn diagnostics, process-tree shutdown, and task/handoff mutation. | Core scheduler worker behavior; LLM workers write outbox artifacts while supervisor owns PostgreSQL mutation and leases. | Workers claim but never complete, heartbeats expire, child OpenCode processes remain orphaned, worker logs are missing, or handoffs stay pending. |
+| `codefactory-platform/backend/runtime_bootstrap.py` | Applies schema with `psycopg` instead of shelling to `psql`/Docker Compose. | Removes local CLI dependency and follows PostgreSQL-required runtime contract. | Bootstrap fails when `psql` is unavailable or schema is not applied to configured PostgreSQL. |
+| `codefactory-platform/backend/runtime_daemons.js`, `runtime_daemons.ps1`, `runtime_paths.js`, `runtime_watchdog.js`, `start_backend.ps1`, `start_runtime_daemons.ps1`, `clear_runtime_state.py` | Adds daemon management, runtime path resolution, watchdog recovery, Windows launchers, and cleanup utility. | Supports bounded background operation and recovery without foreground blocking. | Backend/scheduler/watchdog do not start consistently, restart requests do not work, or runtime cleanup is manual/error-prone. |
+| `tools/validate_opencode_harness.js` | Validator now expects scheduler mode, removed safety-net plugin, daemon/watchdog behavior, build-agent worker launch, and mission-loop rules. | Keeps harness tests aligned with the new runtime contract. | Validation fails on restored plugin, old file-backed runtime assumptions, or missing daemon behavior. |
+| `tools/smoke_scheduler_runtime.js` | Converts smoke test from file-backed `tasks.json` to backend API/PostgreSQL lifecycle. | Verifies ready -> running -> done through the authoritative runtime. | Smoke test fails while backend API or PostgreSQL task endpoints are broken. |
+| `docs/*` and `codefactory-platform/backend/README.md` | Documents PostgreSQL-only scheduler, worker-outbox, daemon operation, and cleanup expectations. | Gives operators the correct runtime model. | Operator follows obsolete file-backed or `opencode run --agent {role}` instructions. |
+| `global/.config/opencode/**` and `project/.opencode/**` | Mirrors agent/rule/tool/schema/fixture changes into global and project templates. | Keeps shipped templates and validation fixtures synchronized with root harness behavior. | Repo-local behavior works but template/global harness validation or generated projects fail. |
+
+## No-Consequence For Deletion / Do Not Commit
+
+| Path group | Reason | Expected behavior without it |
+|---|---|---|
+| `.agent-runtime/` | Local runtime mirror, scheduler state, and PID/task artifacts. | Regenerated by runtime/daemon startup. |
+| `project/.agent-runtime/current/dashboard/task-matrix.json` | Generated dashboard mirror; contained a machine-specific absolute path during review. | Regenerated from PostgreSQL/runtime mirror. |
+| `project/.agent-runtime/current/artifacts/` | Generated run artifacts for a specific app/request. | Regenerated by future runs. |
+| `project/.agent-runtime/current/results/` | Generated diagnostic results. | Regenerated by diagnostics/tests. |
+| `project/.agent-runtime/current/scheduler/` | Generated scheduler daemon state, logs, PIDs, restart records, and runtime setup evidence. | Regenerated by daemon startup and scheduler activity. |
+| `project/.agent-runtime/current/project-registry.json` | Local selected-project registry. | Regenerated or recreated by runtime setup. |
+| `tmp_first.txt` | Temporary scratch file. | No harness effect. |
+
+## Deleted Plugin Decision
+
+The `codefactory-safety-net.js` plugin deletions under root, global, and project templates are intentional. Enforcement moved into prose rules, validators, first-class tools, backend scheduler behavior, and orchestrator/runtime checks. Restoring the plugin can conflict with the scheduler-mode contract and will be flagged by the updated validator.
+
+## Troubleshooting Note
+
+When a harness feature stops working after this commit, check the relevant row above before assuming the runtime state is corrupt. Runtime mirror files are disposable; source/template changes are the durable behavior changes.

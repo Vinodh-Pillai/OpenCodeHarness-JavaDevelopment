@@ -4,6 +4,10 @@
 
 The selected folder is the project workspace for the current autonomous factory run. Store all generated commands, task packets, PRDs, story maps, validation receipts, screenshots, traces, review notes, and decisions under that selected folder unless a task packet explicitly names another artifact path.
 
+The active OpenCode process must run from inside the selected project workspace. In that mode, agents and subagents must treat the current working directory as the project root and use `selected_folder: "."` for the active project. Handoffs, task packets, shard packets, dashboard updates, read scopes, edit scopes, execute scopes, evidence paths, and artifact paths passed to subagents must be project-relative only. Agents must not pass absolute filesystem paths to `cf_run_matrix_*`, dashboard, handoff, task-matrix, shard, or runtime tools.
+
+Absolute paths returned by filesystem/search tools are display-only context. Before including any path in a handoff or subagent prompt, convert it to a project-relative path. If a path cannot be expressed relative to the active project root, record a blocker or consensus-gated external-path decision; do not continue by passing the absolute path.
+
 Default artifact locations inside the selected folder:
 
 - `.agent-runtime/current/` for active run state, receipts, and handoffs.

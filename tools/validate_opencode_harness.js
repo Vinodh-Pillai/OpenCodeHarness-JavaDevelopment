@@ -44,7 +44,7 @@ function validateConfig(relativePath) {
   for (const key of Object.keys(config.permission || {})) {
     assert(!/^cf_|^filesystem_|^git_|^github_|^playwright_|^context7_/.test(key), `${relativePath}: custom tool permission ${key} must not be a top-level permission key`)
   }
-  assert(config.permission?.task === "allow", `${relativePath}: task permission must allow custom harness tool execution`)
+  assert(config.permission?.task === "deny", `${relativePath}: task permission must deny OpenCode task handoff transport`)
   assert(!config.tools, `${relativePath}: autonomous sandbox config must not disable built-in tools through top-level tools`)
   assert(config.permission?.read?.["*.env"] === "allow", `${relativePath}: sandbox autonomy requires env reads to remain allowed; harness policy enforces safe use`)
   assert(config.permission?.read?.["*.env.*"] === "allow", `${relativePath}: sandbox autonomy requires env reads to remain allowed; harness policy enforces safe use`)
@@ -60,6 +60,7 @@ function validateConfig(relativePath) {
   assert(localLlmModel.tool_call === true, `${relativePath}: local-llm model must advertise tool calls`)
   assert(localLlmModel.reasoning === true, `${relativePath}: local-llm model must advertise reasoning support`)
   assert(config.provider?.["local-llm"]?.models?.["Qwen/Qwen3.6-27B-FP8"], `${relativePath}: Qwen3.6 text model must be registered under local-llm`)
+  assert(config.agent?.build?.permission?.task === "allow", `${relativePath}: build agent must allow OpenCode delegated-agent diagnostics`)
   for (const [agentName, agentConfig] of Object.entries(config.agent || {})) {
     if (agentConfig?.model === "local-llm/Qwen/Qwen3.6-27B-FP8") {
       assert(agentConfig.reasoningEffort === "medium", `${relativePath}: ${agentName} must use medium reasoning effort for Qwen3.6 balance`)
@@ -110,7 +111,7 @@ function validateConfig(relativePath) {
   assert(config.command["cf-vision"].template.includes("intake artifact only"), `${relativePath}: cf-vision must keep Visioner intake-only`)
   assert(config.command["cf-vision"].template.includes("delegate to primary-planner"), `${relativePath}: cf-vision must delegate to primary-planner`)
   assert(config.command["cf-vision"].template.includes("Visioner must not create a plan"), `${relativePath}: cf-vision must forbid Visioner planning`)
-  assert(config.command["cf-vision"].template.includes("hand off once, then stop"), `${relativePath}: cf-vision must force one-shot Visioner behavior`)
+  assert(config.command["cf-vision"].template.includes("mission loop") || config.command["cf-vision"].template.includes("primary-planner"), `${relativePath}: cf-vision must route through Visioner mission loop`)
   assert(config.command["cf-vision"].template.includes("existing-PII detection"), `${relativePath}: cf-vision must push existing PII detection downstream`)
   assert(!config.command["cf-vision"].template.includes("Create or update vision, PRD"), `${relativePath}: cf-vision must not let Visioner create PRD/slices/DAGs`)
   assert(config.command["cf-slices"].agent === "interactive-agent", `${relativePath}: cf-slices must route to interactive-agent`)
@@ -259,31 +260,6 @@ function validateMessageTool(relativePath) {
   assert(!text.includes("queued_file"), `${relativePath}: file-backed queued message artifact is forbidden`)
 }
 
-function validateSafetyNet(relativePath) {
-  const text = readText(relativePath)
-  for (const required of [
-    "cf_orchestrator_evaluate_transition",
-    "cf_run_matrix_record_handoff_and_start",
-    "blocked invalid handoff route",
-    "may hand off only to",
-    "blocked shard delegation",
-    "cf_run_matrix_record_shard_result",
-    "cf_run_matrix_create_shard_and_start",
-    "may not create same-role shards",
-    "toolName(input)",
-    "assertProjectRelativeArgs",
-    "spawn_required: true|false",
-    "tool.execute.after",
-    "blocked shell wrapper command",
-    "blocked shell composition/cd command",
-    "blocked platform utility command",
-    "assertChildHandoffInstruction",
-    "parent-return handoff file before stopping",
-  ]) {
-    assert(text.includes(required), `${relativePath}: missing handoff route safety-net check ${required}`)
-  }
-}
-
 function validateBackendEnforcement() {
   const app = readText("codefactory-platform/backend/app.py")
   for (const required of [
@@ -315,7 +291,7 @@ function validateBackendEnforcement() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_runtime_enqueue_task", "cf_run_matrix_record_handoff_and_start", "cf_run_matrix_create_shard_and_start", "scheduler polls role inboxes", "deterministic worker bootstrap prompt", "receiver claim/session startup", "durable DB tasks are the continuation mechanism", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_runtime_enqueue_task", "cf_run_matrix_record_handoff_and_start", "scheduler/router must claim and launch", "deterministic worker bootstrap prompt", "receiver claim/session startup", "durable DB tasks are the continuation mechanism", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
 
@@ -345,11 +321,15 @@ function validateChainOfCommand() {
     assert(config.roles.includes(role), `chain-of-command.json: missing role ${role}`)
   }
   assert(!config.roles.includes("architect"), "chain-of-command.json: architect must not be in strict role graph")
-  assert(config.allowed_handoffs.visioner.length === 1 && config.allowed_handoffs.visioner[0] === "primary-planner", "chain-of-command.json: visioner must only hand off to primary-planner")
+  assert(config.allowed_handoffs.visioner.includes("primary-planner"), "chain-of-command.json: visioner must hand off to primary-planner")
+  assert(config.allowed_handoffs["product-owner"].includes("visioner"), "chain-of-command.json: product-owner must return product closure to visioner mission loop")
   assert(config.allowed_handoffs["primary-planner"].length === 1 && config.allowed_handoffs["primary-planner"][0] === "principal-product-owner", "chain-of-command.json: primary-planner must only hand off to principal-product-owner")
   assert(config.allowed_handoffs["principal-planner"].includes("principal-engineer"), "chain-of-command.json: principal-planner must hand off to principal-engineer")
   assert(config.allowed_handoffs["staff-engineer"].includes("developer"), "chain-of-command.json: staff-engineer must hand off to developer")
   assert(config.stage_transitions.intake.includes("delegated_to_primary_planner"), "chain-of-command.json: intake must delegate to primary planner")
+  assert(config.stage_transitions.product_owner_closure.includes("mission_loop_review"), "chain-of-command.json: product closure must enter mission loop review")
+  assert(config.stage_transitions.mission_loop_review.includes("delegated_to_primary_planner"), "chain-of-command.json: mission loop review must allow next primary-planner scope")
+  assert(config.stage_transitions.mission_loop_review.includes("mission_completed"), "chain-of-command.json: mission loop review must allow mission completion")
   assert(config.stage_transitions.implementation.includes("staff_implementation_review"), "chain-of-command.json: implementation must return to staff review")
   assert(config.model_responsibilities.planning_and_validation === "gpt-5.5", "chain-of-command.json: planning/validation must be GPT-5.5")
   assert(config.model_responsibilities.implementation.includes("local-implementation"), "chain-of-command.json: implementation must use local Ram model")
@@ -543,13 +523,16 @@ function validateSchemaCatalog() {
 }
 
 function validateSchedulerRuntime() {
+  for (const removedPlugin of [".opencode/plugins/codefactory-safety-net.js", "project/.opencode/plugins/codefactory-safety-net.js", "global/.config/opencode/plugins/codefactory-safety-net.js"]) {
+    assert(!exists(removedPlugin), `${removedPlugin}: safety-net plugin must remain removed; prose rules and code validators are the enforcement boundary`)
+  }
   const runtimeTool = readText("project/.opencode/tools/cf_runtime.ts")
-  for (const required of ["enqueue_task", "heartbeat_task", "complete_task", "reap_stale_tasks", "/tasks/enqueue", "/tasks/heartbeat", "/tasks/complete", "/scheduler/reap-stale", "started: false", "receiver worker must claim before started/running evidence exists"]) {
+  for (const required of ["enqueue_task", "heartbeat_task", "complete_task", "reap_stale_tasks", "acquire_parent_return_lock", "/tasks/enqueue", "/tasks/heartbeat", "/tasks/complete", "/scheduler/reap-stale", "/parent-return/lock", "started: false", "receiver worker must claim before started/running evidence exists", "Mission/run id chosen by the LLM from request context", "run_id is required", "Defaults to the current OpenCode session cwd"]) {
     assert(runtimeTool.includes(required), `project/.opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
     assert(readText("global/.config/opencode/tools/cf_runtime.ts").includes(required), `global/.config/opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
   }
   const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
-  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned", "source_of_truth: \"postgres\"", "select * from tasks where status in ('ready','retrying')", "immediately enqueue it with cf_runtime_enqueue_task"]) {
+  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned", "source_of_truth: \"postgres\"", "select * from tasks where status in ('ready','retrying')", "worker-outbox", "Supervisor owns heartbeat", "Do not call cf_runtime_enqueue_task from this worker", "agent-orchestrator", "resolveSelectedFolder", "project-registry.json", "--worker_cwd", "worker_runner_agent: build", "delegate_role:", "artifact_mirror_root: .agent-runtime/current", "Write .agent-runtime artifacts under resolved_selected_folder only", "fs.rm(path.join(taskPromptDir, file), { force: true })"]) {
     assert(scheduler.includes(required), `scheduler_daemon.js: missing scheduler behavior ${required}`)
   }
   for (const forbidden of ["daemon-state.json", "scheduler.pid", "writeJson(statePath", "tasks.json"]) {
@@ -563,21 +546,53 @@ function validateSchedulerRuntime() {
     assert(!router.includes(forbidden), `handoff_router.js: router must not spawn workers or write file-backed state ${forbidden}`)
   }
   const app = readText("codefactory-platform/backend/app.py")
-  for (const required of ["import psycopg", "source_of_truth\": \"postgres", "insert into tasks", "insert into handoffs", "select * from worker_processes", "runtime_outbox_events", "enqueue_independent_tasks_immediately", "do_not_wait_for_full_plan"]) {
+  for (const required of ["import psycopg", "source_of_truth\": \"postgres", "insert into tasks", "insert into handoffs", "select * from worker_processes", "runtime_outbox_events", "enqueue_independent_tasks_immediately", "do_not_wait_for_full_plan", "update worker_processes set status='stopped'", "lifecycle_status='processed'"]) {
     assert(app.includes(required), `app.py: missing Postgres-native backend behavior ${required}`)
   }
+  for (const required of ["/api/logs", "empty_reason", "payload_log", "chat_log", "newest below", "grid-template-areas:'runs flow details'", "flowPanel .lane", "no child output yet; supervisor lifecycle logs are on stderr", "reset_runtime_mirror", "/api/runtime/reset-mirror", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log"]) {
+    assert(app.includes(required), `app.py: missing real worker log API behavior ${required}`)
+  }
+  const daemons = readText("codefactory-platform/backend/runtime_daemons.js")
+  for (const required of ["runtime_watchdog.js", "runtime-watchdog", "setImmediate(() => process.exit(0))", "runtimeRoot(selectedFolderPath)", "request-restart", "restart-request.json", "restart-async", "restart-child", "restart-ops", "helper_pid", "timeout_seconds"]) {
+    assert(daemons.includes(required), `runtime_daemons.js: missing deterministic daemon behavior ${required}`)
+  }
+  assert(!daemons.includes("proc.on(\"exit\""), "runtime_daemons.js: daemon manager must not keep child exit listeners alive")
+  const daemonPs1 = readText("codefactory-platform/backend/runtime_daemons.ps1")
+  for (const required of ["Start-Process", "Stop-CodeFactoryDaemons", "scheduler_daemon.js", "runtime_watchdog.js", "daemons.json"]) {
+    assert(daemonPs1.includes(required), `runtime_daemons.ps1: missing Windows launcher behavior ${required}`)
+  }
+  const watchdog = readText("codefactory-platform/backend/runtime_watchdog.js")
+  for (const required of ["CODEFACTORY_WATCHDOG_INTERVAL_MS || 300000", "runtime-watchdog.log", "checked /api/scheduler", "header-only stdout/stderr logs after spawn grace period", "requeued task", "blocked task", "lifecycle_status='failed'", "lifecycle_status='pending'", "checkRestartRequest", "restart requested", "worker terminal cleanup"]) {
+    assert(watchdog.includes(required), `runtime_watchdog.js: missing watchdog recovery behavior ${required}`)
+  }
+  assert(!scheduler.includes("run-scheduler-worker"), "scheduler_daemon.js: launcher must not append run-scheduler-worker")
+  assert(!scheduler.includes("cf_runtime_heartbeat_task"), "scheduler_daemon.js: spawned LLM workers must not be prompted to write heartbeat")
   const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
-  for (const required of ["postgresql://codefactory@192.168.4.102:30432/codefactory", "CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "setInterval", "update tasks set heartbeat_at", "update task_locks set heartbeat_at", "worker process exited without terminal result", "heartbeat_owner: \"worker_supervisor\""]) {
+  for (const required of ["postgresql://codefactory@192.168.4.102:30432/codefactory", "CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "setInterval", "update tasks set heartbeat_at", "update task_locks set heartbeat_at", "worker process exited without terminal result", "heartbeat_owner: \"worker_supervisor\"", "workerCwd", "opencode run --agent build", "delegate to CodeFactory role {role}", "native OpenCode sub-agent delegation", "sanitizeLauncherTemplate", "launcher sanitized from", "progressHeartbeat", "last_progress_at=now()", "claim no longer active", "child.stdout?.pipe", "worker_runtime_context", "readWorkerOutbox", "handleWorkerOutbox", "worker_outbox_handoff", "supervisor_pid", "child_pid", "installShutdownHandlers", "shutdown ${signal}; killing child process tree"] ) {
     assert(supervisor.includes(required), `worker_supervisor.js: missing non-LLM heartbeat behavior ${required}`)
   }
+  assert(!supervisor.includes("Use this exact claim_id for cf_runtime_heartbeat_task"), "worker_supervisor.js: spawned LLM workers must not be told to heartbeat")
+  assert(!supervisor.includes("opencode run --agent {role}"), "worker_supervisor.js: must not launch subagent roles as primary CLI agents")
+  assert(!scheduler.includes("opencode run --agent {role}"), "scheduler_daemon.js: must not launch subagent roles as primary CLI agents")
+  assert(!supervisor.includes("run-scheduler-worker"), "worker_supervisor.js: launcher must not append run-scheduler-worker")
+  assert(!supervisor.includes("-f {prompt_file}"), "worker_supervisor.js: launcher must provide a message; -f alone fails in this OpenCode CLI")
+  assert(!scheduler.includes("-f {prompt_file}"), "scheduler_daemon.js: launcher must provide a message; -f alone fails in this OpenCode CLI")
+  for (const required of ["started supervisor", "prompt_file=", "claimed task", "launcher=", "child spawn requested", "child spawn success", "spawn error:", "heartbeat started", "child exited", "terminal_result="]) {
+    assert(supervisor.includes(required), `worker_supervisor.js: missing lifecycle logging ${required}`)
+  }
   const bootstrap = readText("codefactory-platform/backend/runtime_bootstrap.py")
-  for (const required of ["CODEFACTORY_POSTGRES_COMPOSE", "CODEFACTORY_PG_URL", "schema.sql", "runtime-setup.json"]) {
+  for (const required of ["import psycopg", "CODEFACTORY_PG_URL", "schema.sql", "runtime-setup.json", "apply_schema"] ) {
     assert(bootstrap.includes(required), `runtime_bootstrap.py: missing bootstrap behavior ${required}`)
   }
+  assert(!bootstrap.includes("subprocess"), "runtime_bootstrap.py: must not require local psql or shell subprocess bootstrap")
   const docs = readText("docs/scheduler-runtime.md")
   for (const required of ["kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml", "postgresql://codefactory@192.168.4.102:30432/codefactory", "python codefactory-platform/backend/runtime_bootstrap.py", "node codefactory-platform/backend/scheduler_daemon.js", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor.js", "heartbeats task, attempt, worker, and edit-lock leases on a timer", "PostgreSQL", "File artifacts are not authoritative"]) {
     assert(docs.includes(required), `docs/scheduler-runtime.md: missing operator note ${required}`)
   }
+  for (const required of ["--agent build", "delegate_role", "sanitizes any subagent role"]) {
+    assert(docs.includes(required), `docs/scheduler-runtime.md: missing build-runner delegation note ${required}`)
+  }
+  assert(!docs.includes("opencode run --agent {role}"), "docs/scheduler-runtime.md: must not document subagent role as primary CLI agent")
   const k8s = readText("codefactory-platform/kubernetes/postgres-dev.yaml")
   for (const required of ["namespace: codefactory-dev", "name: codefactory-postgres", "postgres:16-alpine", "POSTGRES_HOST_AUTH_METHOD", "nodePort: 30432", "emptyDir", "ephemeral-storage"]) {
     assert(k8s.includes(required), `postgres-dev.yaml: missing Kubernetes Postgres behavior ${required}`)
@@ -598,6 +613,10 @@ function validateSchedulerRuntime() {
   assert(globalRuntime.postgres?.port === 30432, "global runtime-config.json must include Kubernetes Postgres NodePort")
   assert(globalRuntime.postgres?.default_url === "postgresql://codefactory@192.168.4.102:30432/codefactory", "global runtime-config.json must include Kubernetes default Postgres URL")
   assert(globalRuntime.scheduler?.worker_supervisor_script === "scheduler/worker_supervisor.js", "global runtime-config.json must include worker supervisor script")
+  const schedulerRuntimeDoc = readText("docs/scheduler-runtime.md")
+  for (const required of ["Each research-and-repair loop", "delete files under the selected project folder", "clear local runtime mirror state", "PostgreSQL remains the source of truth"]) {
+    assert(schedulerRuntimeDoc.includes(required), `docs/scheduler-runtime.md: missing per-loop cleanup rule ${required}`)
+  }
   assert(globalRuntime.scheduler?.continuous_start_command === "node ~/.config/opencode/scheduler/handoff_router.js", "global runtime-config.json must include continuous router start command")
 }
 
@@ -620,6 +639,13 @@ function validateBuildFailureHandling() {
   const processTool = readText(".opencode/tools/lib/cf_process.ts")
   for (const required of ["cwd?: string", "Bun.spawn(args, { stdout: \"pipe\", stderr: \"pipe\", cwd: options.cwd })", "gradleWrapperCommand(cwd = \".\")", "Bun.file(`${cwd}/gradlew.bat`)", "runBackgroundProcess", "log_tail"]) {
     assert(processTool.includes(required), `.opencode/tools/lib/cf_process.ts: missing cwd-aware process/Gradle helper ${required}`)
+  }
+  const smoke = readText("tools/smoke_scheduler_runtime.js")
+  for (const required of ["/tasks/enqueue", "/tasks/claim", "/tasks/complete", "started !== false", "ready -> running -> done"]) {
+    assert(smoke.includes(required), `tools/smoke_scheduler_runtime.js: missing Postgres scheduler smoke ${required}`)
+  }
+  for (const forbidden of ["scheduler/tasks.json", "writeFile", "readFile", "store.tasks"]) {
+    assert(!smoke.includes(forbidden), `tools/smoke_scheduler_runtime.js: forbidden file-backed smoke behavior ${forbidden}`)
   }
 }
 
@@ -758,7 +784,7 @@ function validateOperationalAndBoundaryRules() {
   for (const required of ["Subagents run inside the same selected project workspace", "Parent agents must pass only project-relative paths to subagents", "`selected_folder: \".\"`", "Absolute paths are not valid subagent context", "Every handoff must use project-relative paths only", "Do not put Windows drive paths"]) {
     assert(roles.includes(required), `role-owned-folders-and-sessions.md: missing relative-path subsession rule ${required}`)
   }
-  assert(roles.includes("Visioner One-Shot Rule"), "role-owned-folders-and-sessions.md: must use one-shot Visioner rule")
+  assert(roles.includes("Visioner Mission Loop Rule") || roles.includes("Visioner One-Shot Rule"), "role-owned-folders-and-sessions.md: must define Visioner mission loop rule")
   assert(!roles.includes("Visioner Long-Running Rule"), "role-owned-folders-and-sessions.md: must not describe Visioner as long-running")
   assert(roles.includes("Shards are receipts-only and must not create downstream handoffs"), "role-owned-folders-and-sessions.md: must define shard receipts-only contract")
   assert(roles.includes("must not manually edit `.agent-runtime/current/dashboard/task-matrix.json`"), "role-owned-folders-and-sessions.md: must forbid manual dashboard edits")
@@ -776,8 +802,13 @@ function validateSandboxAutonomyNoSecretHardStop() {
 
 function validateAgent(relativePath) {
   const text = readText(relativePath).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n")
-  assert(text.includes("permission:\n  read: allow"), `${relativePath}: agent permission frontmatter must be an object`)
-  assert(!/"ask"|"deny"/.test(text), `${relativePath}: contains ask/deny permission strings`)
+  if (relativePath.endsWith("/visioner.md")) {
+    assert(text.includes('permission:\n  read:\n    "*": deny'), `${relativePath}: visioner must default-deny reads`)
+    assert(text.includes("task: deny"), `${relativePath}: visioner must deny OpenCode task transport`)
+  } else {
+    assert(text.includes("permission:\n  read: allow"), `${relativePath}: agent permission frontmatter must be an object`)
+    assert(!/"ask"|"deny"/.test(text), `${relativePath}: contains ask/deny permission strings`)
+  }
   assert(text.includes("## Startup Contract"), `${relativePath}: missing Startup Contract section`)
   assert(text.includes("required inputs"), `${relativePath}: startup contract must name required inputs`)
   assert(text.includes("expected outputs"), `${relativePath}: startup contract must name expected outputs`)
@@ -785,7 +816,9 @@ function validateAgent(relativePath) {
   assert(text.includes("stop condition"), `${relativePath}: startup contract must name stop condition`)
   assert(text.includes("A handoff file is not delegation"), `${relativePath}: startup contract must forbid artifact-only handoff`)
   assert(text.includes("cf_run_matrix_record_handoff_and_start") || text.includes("cf_runtime_enqueue_task"), `${relativePath}: startup contract must require scheduler/direct handoff tool`)
-  assert(text.includes("cf_run_matrix_create_shard_and_start") || text.includes("enqueue/create the shard as soon as the independent branch is identified"), `${relativePath}: startup contract must require immediate shard enqueue/create behavior`)
+  if (!relativePath.endsWith("/visioner.md")) {
+    assert(text.includes("cf_run_matrix_create_shard_and_start") || text.includes("enqueue/create the shard as soon as the independent branch is identified"), `${relativePath}: startup contract must require immediate shard enqueue/create behavior`)
+  }
   assert(text.includes("spawn_required: true|false"), `${relativePath}: startup contract must require explicit spawn_required handoff flag`)
   assert(text.includes("Never start agents outside your direct command") || text.includes("Do not call the OpenCode task tool as the handoff transport"), `${relativePath}: startup contract must forbid out-of-chain starts`)
   assert(text.includes("Parent agents own retries"), `${relativePath}: startup contract must enforce parent-owned retries`)
@@ -985,8 +1018,6 @@ validateOrchestratorTool("project/.opencode/tools/cf_orchestrator.ts")
 validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")
 validateMessageTool("project/.opencode/tools/cf_message.ts")
 validateMessageTool("global/.config/opencode/tools/cf_message.ts")
-validateSafetyNet("project/.opencode/plugins/codefactory-safety-net.js")
-validateSafetyNet("global/.config/opencode/plugins/codefactory-safety-net.js")
 validateBackendEnforcement()
 validateChainOfCommand()
 validateEdgeCaseContract("project/.opencode/rules/edge-case-ready-harness.md")
@@ -1014,17 +1045,28 @@ for (const agent of ["visioner", "developer", "primary-planner", "principal-prod
 
 for (const agentPath of ["project/.opencode/agents/visioner.md", "global/.config/opencode/agents/visioner.md"]) {
   const text = readText(agentPath)
+  assert(text.includes('read:\n    "*": deny'), `${agentPath}: visioner must default-deny reads`)
+  assert(text.includes("task: deny"), `${agentPath}: visioner must not be able to use OpenCode task transport`)
   assert(text.includes("Delegate only to `primary-planner`"), `${agentPath}: visioner must delegate only to primary-planner`)
-  assert(text.includes("one valid handoff to `primary-planner`"), `${agentPath}: visioner must perform one-shot handoff`)
-  assert(text.includes("After successful handoff, stop"), `${agentPath}: visioner must stop after handoff`)
+  assert(text.includes("one valid handoff to `primary-planner`") || text.includes("mission-completed runtime record"), `${agentPath}: visioner must perform bounded mission-loop action`)
+  assert(text.includes("After successful handoff") && text.includes("PostgreSQL records a product-owner scope closure"), `${agentPath}: visioner must wait for product-owner closure before next loop`)
   assert(text.includes("Do not enhance requirements"), `${agentPath}: visioner must not enhance requirements`)
   assert(text.includes("Never launch or invoke developer"), `${agentPath}: visioner must not invoke developers or downstream roles`)
   assert(text.includes("Do not inspect task packets"), `${agentPath}: visioner must not inspect task packets or phases`)
+  assert(text.includes("Do not read application files"), `${agentPath}: visioner must not read application files`)
+  assert(text.includes("Do not restate implementation steps"), `${agentPath}: visioner must not expand intake into plan prose`)
+  assert(text.includes("Only after bounded retries fail may Visioner record a blocker"), `${agentPath}: visioner must retry transient enqueue failures before blocking`)
   assert(text.includes("Maximum intake depth"), `${agentPath}: visioner must define shallow intake depth`)
   assert(text.includes("action: record_handoff"), `${agentPath}: visioner must use record_handoff action for delegation`)
   assert(text.includes("from_status: running"), `${agentPath}: visioner handoff must start from running status`)
   assert(text.includes("to_status: handoff"), `${agentPath}: visioner handoff must transition to handoff status`)
   assert(text.includes("Do not use `assign_child_task`"), `${agentPath}: visioner must not use assign_child_task for handoff`)
+  assert(text.includes("cf_runtime_enqueue_task"), `${agentPath}: visioner must use scheduler enqueue`)
+  assert(!text.includes("then call `cf_run_matrix_record_handoff_and_start`"), `${agentPath}: visioner must not use legacy handoff-and-start`)
+  assert(text.includes("handoff: run_id=<id> task_id=<id> status=ready source=postgres"), `${agentPath}: visioner must cite DB run/task status, not invented file paths`)
+  assert(text.includes("explicit LLM-chosen `run_id`, `visioner_task_id`"), `${agentPath}: visioner must include LLM-chosen run_id and visioner_task_id in enqueue`)
+  assert(text.includes("runtime tool will use the current OpenCode session folder"), `${agentPath}: visioner must rely on current session folder by default`)
+  assert(text.includes("Do not invent `.agent-runtime/current/handoffs/*.json` paths"), `${agentPath}: visioner must not invent handoff mirror paths`)
   assert(text.includes("No long reasoning prose"), `${agentPath}: visioner must force terse output`)
 }
 
@@ -1089,7 +1131,7 @@ for (const agentPath of ["project/.opencode/agents/architect.md", "global/.confi
 }
 
 const runtimeRule = readText("project/.opencode/rules/role-owned-folders-and-sessions.md")
-assert(runtimeRule.includes("Visioner One-Shot Rule"), "runtime rule missing visioner one-shot section")
+assert(runtimeRule.includes("Visioner Mission Loop Rule") || runtimeRule.includes("Visioner One-Shot Rule"), "runtime rule missing visioner mission loop section")
 assert(runtimeRule.includes("Dashboard Contract"), "runtime rule missing dashboard contract section")
 assert(runtimeRule.includes("immediate parent agent"), "runtime rule missing immediate parent retry ownership")
 

@@ -35,7 +35,7 @@ export const diff = tool({
   async execute(args, context) {
     assertDevNamespace(args.namespace)
     assertNonPlanningRole(getAgentRoleFromContext(context))
-    return await runProcess([platformCommand("kubectl"), "diff", "-n", args.namespace, "-f", args.manifest_path], "Command failed")
+    return await runProcess([platformCommand("kubectl"), "diff", "-n", args.namespace, "-f", args.manifest_path])
   },
 })
 
@@ -48,7 +48,7 @@ export const apply_dev = tool({
   async execute(args, context) {
     assertDevNamespace(args.namespace)
     assertNonPlanningRole(getAgentRoleFromContext(context))
-    return await runProcess([platformCommand("kubectl"), "apply", "-n", args.namespace, "-f", args.manifest_path], "Command failed")
+    return await runProcess([platformCommand("kubectl"), "apply", "-n", args.namespace, "-f", args.manifest_path])
   },
 })
 
@@ -61,7 +61,7 @@ export const rollout_status = tool({
   async execute(args, context) {
     assertDevNamespace(args.namespace)
     assertNonPlanningRole(getAgentRoleFromContext(context))
-    return await runProcess([platformCommand("kubectl"), "rollout", "status", `deployment/${args.deployment}`, "-n", args.namespace, "--timeout=180s"], "Command failed")
+    return await runProcess([platformCommand("kubectl"), "rollout", "status", `deployment/${args.deployment}`, "-n", args.namespace, "--timeout=180s"])
   },
 })
 
@@ -75,7 +75,7 @@ export const logs = tool({
   async execute(args, context) {
     assertDevNamespace(args.namespace)
     assertNonPlanningRole(getAgentRoleFromContext(context))
-    return await runProcess([platformCommand("kubectl"), "logs", "-n", args.namespace, "-l", args.selector, `--tail=${args.tail}`], "Command failed")
+    return await runProcess([platformCommand("kubectl"), "logs", "-n", args.namespace, "-l", args.selector, `--tail=${args.tail}`])
   },
 })
 

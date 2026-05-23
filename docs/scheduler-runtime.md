@@ -12,11 +12,7 @@ kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml
 
 The default database URL is `postgresql://codefactory@192.168.4.102:30432/codefactory`, exposed by the `codefactory-postgres` NodePort service in the `codefactory-dev` namespace.
 
-For isolated offline development, you can explicitly override `CODEFACTORY_PG_URL` and start the legacy local Compose service yourself:
-
-```text
-docker compose -f codefactory-platform/docker-compose.postgres.yml up -d postgres
-```
+For isolated offline development, explicitly override `CODEFACTORY_PG_URL` to another PostgreSQL instance:
 
 Run local setup. If no database URL is configured, the bootstrap uses the Kubernetes default `postgresql://codefactory@192.168.4.102:30432/codefactory`:
 
@@ -24,7 +20,7 @@ Run local setup. If no database URL is configured, the bootstrap uses the Kubern
 python codefactory-platform/backend/runtime_bootstrap.py
 ```
 
-If `CODEFACTORY_POSTGRES_COMPOSE=codefactory-platform/docker-compose.postgres.yml`, setup starts its `postgres` service before applying `codefactory-platform/backend/schema.sql`.
+The bootstrap applies `codefactory-platform/backend/schema.sql` through `psycopg`; it does not require local `psql`.
 
 The committed Kubernetes manifest is local/dev-only and uses Postgres trust auth on the exposed dev NodePort. Use a locked-down override for shared machines.
 
@@ -52,14 +48,18 @@ node ~/.config/opencode/scheduler/scheduler_daemon.js
 
 The scheduler and handoff router read `tasks`, `handoffs`, `worker_processes`, and `scheduler_state` from PostgreSQL. File artifacts are not authoritative.
 
-Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override the default worker launch command. Supported placeholders are `{task_id}`, `{role}`, `{selected_folder}`, and `{prompt_file}`. If unset, the scheduler uses `opencode run --agent {role} --dir {selected_folder} --format json -f {prompt_file} run-scheduler-worker`.
+Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override the default worker launch command. Supported placeholders are `{task_id}`, `{role}`, `{selected_folder}`, `{resolved_selected_folder}`, and `{prompt_file}`. If unset, the worker supervisor uses `opencode run --agent build --dir {resolved_selected_folder} --format json Read {prompt_file} and delegate to CodeFactory role {role} using only the worker-outbox contract, never native OpenCode sub-agent delegation; follow the prompt exactly.` Overrides must keep `--agent build`; the supervisor sanitizes any subagent role such as `primary-planner` back to `build` and preserves the intended CodeFactory role as `delegate_role` in the scheduler prompt.
 
 ## Lifecycle
 
 1. Parent records an enqueue-only handoff/task with status `ready` and `started: false`.
 2. Scheduler polls role inboxes and concurrency limits.
-3. Scheduler writes a deterministic worker prompt under `project/.agent-runtime/current/scheduler/prompts/`.
+3. Scheduler writes a deterministic worker prompt under the selected folder's `.agent-runtime/current/scheduler/prompts/`.
 4. Scheduler launches `codefactory-platform/backend/worker_supervisor.js`, a non-LLM wrapper.
-5. The supervisor claims atomically, writes session/start artifact, and heartbeats task, attempt, worker, and edit-lock leases on a timer.
-6. Worker completes with result, next handoff, blocker, or failure.
-7. Scheduler reaps stale workers, records retry context, releases locks, and requeues while retries remain.
+5. The supervisor claims atomically, writes session/start artifact, and heartbeats task, attempt, worker, and edit-lock leases on a timer. The LLM worker must not call heartbeat tools.
+6. The LLM worker writes exactly one worker-outbox artifact under the selected folder's `.agent-runtime/current/worker-outbox/<task_id>.json` with `type=handoff|result|blocker`.
+7. The supervisor reads the worker-outbox artifact and performs PostgreSQL handoff/result/blocker mutation directly, avoiding LLM-owned heartbeat and core enqueue calls.
+8. Each research-and-repair loop must begin from a clean local workspace and fresh runtime: delete files under the selected project folder, clear local runtime mirror state, and clear targeted CodeFactory PostgreSQL runtime/orchestration state before enqueueing a fresh Visioner task. PostgreSQL remains the source of truth during execution; cleanup must not drop schemas/databases or touch unrelated external data.
+9. Worker completes with result, next handoff, blocker, or failure.
+10. Scheduler reaps stale workers, records retry context, releases locks, and requeues while retries remain.
+11. Worker process rows record supervisor and child PIDs; stop/reap paths terminate the child process tree so stopped loops do not leave orphaned OpenCode workers.

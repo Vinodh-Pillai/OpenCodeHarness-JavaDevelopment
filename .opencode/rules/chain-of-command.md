@@ -12,7 +12,7 @@ The harness must enforce strict delegation with an executable role graph, workfl
 
 ## Role Hierarchy
 
-- `visioner` is intake-only. It captures user prompt, logs initial autonomous assumptions for missing context, delegates once to `primary-planner`, monitors chain health, and blocks invalid shortcuts. Work must not return to Visioner after intake; downstream roles own assumption refinement and execution routing.
+- `visioner` is the mission loop coordinator. It captures initial intake, delegates only to `primary-planner`, then waits for scope closure signals. After a scope closes, Visioner inspects PostgreSQL mission state only and either enqueues the next `primary-planner` scope request or records mission completion. Visioner must not inspect application files, plan implementation details, choose libraries, design architecture, test, review, or implement.
 - `primary-planner` owns chain startup after Visioner delegation. It creates the run envelope, indexes large intake sources, detects existing PIIs, and routes requirement enrichment to `principal-product-owner`; it must not create PIIs or detailed plans itself.
 - `principal-product-owner` enhances requirements and owns scope-change business clarification.
 - `principal-planner` is the PIR planner. It defines PIIs, vertical slices, increments, dependency order, and implementation DAG candidates.
@@ -28,7 +28,7 @@ The harness must enforce strict delegation with an executable role graph, workfl
 ## Required Loop
 
 ```text
-visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> closed
+visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> visioner -> next_scope_or_mission_completed
 ```
 
 Developer(Ram local implementation) is the only concrete implementation stage; all planning and validation stages remain GPT-5.5-owned.
@@ -43,7 +43,7 @@ Every agent and subagent runs inside the selected project workspace. Startup con
 
 Every shard-capable role must use a parallel-first operating mode. At startup and after reading the task packet, the agent must actively look for independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches. If two or more branches can run safely without dependency conflict, edit-scope overlap, or shared mutable test/runtime state, the agent creates bounded same-role shards immediately instead of doing the work serially in one context. This applies to exploration, analysis, and planning work as well as implementation and validation. The parent remains active as orchestrator/merge-owner while shards run: it tracks child status, starts the next non-overlapping related shard when prior shard results make that safe, reads receipts, resolves dependencies, and performs exactly one downstream handoff after rollup. Every role must keep its own task small enough to complete with durable artifacts. If context grows too large, the agent writes a compact index/summary artifact and creates bounded same-role shards instead of holding all details in chat.
 
-SSE disconnect, timeout, model timeout, missing child response, and stuck subagent exits are recoverable runtime events, not reasons to stop the factory. The responsible parent must inspect the latest session, handoff, shard, dashboard, assumption, blocker, and retry artifacts, continue from the last valid artifact owner, and record retry/reinitiation or handoff evidence. Agents must not restart from intake, return work to Visioner, or report analysis-only failure to chat when a valid artifact chain exists.
+SSE disconnect, timeout, model timeout, missing child response, and stuck subagent exits are recoverable runtime events, not reasons to stop the factory. The responsible parent must inspect the latest session, handoff, shard, dashboard, assumption, blocker, and retry artifacts, continue from the last valid artifact owner, and record retry/reinitiation or handoff evidence. Agents must not restart from intake or report analysis-only failure to chat when a valid artifact chain exists. Work may return to Visioner only after product-owner closure to request the next implementable scope or mission completion.
 
 Analysis-only exits are forbidden. Every non-shard agent must exit with exactly one of: recorded handoff, blocker, escalation, retry/reinitiation receipt, review request, closure request, or product closure. If work belongs to another role, the current role records the valid downstream handoff instead of explaining why it cannot proceed.
 
@@ -54,6 +54,8 @@ Retries are parent-owned. On any child timeout, SSE disconnect, model failure, i
 Existing PII artifacts take precedence over re-planning. Planners must inspect current PII status and continue from the next unclosed PII unless dependencies, scope, or acceptance criteria changed.
 
 Principal Planner owns PII slicing and candidate parallel DAG design. Eligible parent agents may create bounded same-role shards only for independent work with no dependency conflict, no overlapping edit scopes for developers, isolated test state for testers, and separate evidence receipts. Shards produce receipts only. Shards must not hand off downstream, advance workflow stage, or create cross-role tasks. The parent merges shard receipts into a rollup and performs exactly one valid downstream handoff.
+
+Principal Planner must classify DAG nodes as `ready_parallel`, `waiting_on_started_sibling`, `waiting_on_completed_dependency`, or `blocked`. Only `ready_parallel` nodes may be delegated now. Nodes waiting on already-started siblings stay in the plan but are not enqueued until the sibling has a durable terminal artifact. This prevents downstream teams from depending on work that may fail or change before completion.
 
 Same-role sharding is mandatory for any task that can be split into two or more safe, independent, non-overlapping branches. Sharding is not limited to PIIs, DAG nodes, implementation work, or large tasks. Examples include requirement domains, bounded contexts, contracts, files/directories to inspect, design questions, review surfaces, test areas, validation commands, evidence-gathering branches, independent PIIs, and implementation DAG nodes. Parent agents must not serialize independent analysis or execution branches in one chat context when shards can safely run in parallel. When independent branches exist, the current agent becomes an orchestrator/merge-owner, creates secondary same-role agents, assigns narrow non-overlapping shard tasks, reads receipts, resolves dependencies, rolls up findings, and performs exactly one downstream handoff. Scope size is not the trigger; safe non-overlap and independence are the trigger.
 
@@ -74,13 +76,13 @@ Allowed feedback loops are limited to:
 
 ## Allowed Handoffs
 
-- `visioner` may hand off only to `primary-planner`.
+- `visioner` may hand off only to `primary-planner` or record mission completion.
 - `primary-planner` may hand off only to `principal-product-owner`.
 - `principal-product-owner` may hand off only to `principal-planner`. It must not create HITL questions for normal ambiguity.
 - `principal-planner` may hand off only to `principal-engineer`.
 - `principal-engineer` may hand off to `principal-planner`, `pir-initiator`, `staff-engineer`, or specialist reviewers.
 - `pir-initiator` may hand off to `product-owner` or `runtime-maintainer`.
-- `product-owner` may hand off to `staff-engineer`, `principal-product-owner`, or `principal-engineer`.
+- `product-owner` may hand off to `staff-engineer`, `principal-product-owner`, `principal-engineer`, or `visioner` after product closure for next-scope mission loop review.
 - `staff-engineer` may hand off to `product-owner`, `principal-engineer`, `developer`, or `code-reviewer`.
 - `developer` may hand off to `staff-engineer`, `code-reviewer`, `tester`, or `ui-tester`.
 - `code-reviewer` may hand off to `developer` or `staff-engineer`.
@@ -92,7 +94,7 @@ Allowed feedback loops are limited to:
 ## Workflow Stage Machine
 
 ```text
-intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> closed
+intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> mission_loop_review -> delegated_to_primary_planner | mission_completed
 ```
 
 Permitted loops:
@@ -175,11 +177,11 @@ For each PII, the chain must progress to `pir-initiator`, then team-owned story 
 ## Forbidden Handoffs
 
 - Visioner must not hand off directly to product, planning, engineering, development, test, review, or release roles other than `primary-planner`.
-- No role may hand off back to Visioner after `delegated_to_primary_planner`.
+- No role may hand off back to Visioner except `product-owner` after product closure for mission loop review.
 - Primary planner must not skip `principal-product-owner`.
 - Principal planner must not skip `principal-engineer` team/scope design.
 - PIR initiator must not plan, design, or change scope.
-- Product owner must not close without all required developer, staff-engineer, code-reviewer, tester, and UI/UX artifacts.
+- Product owner must not close scope without all required developer, staff-engineer, code-reviewer, tester, and UI/UX artifacts, then must return closure status to Visioner for next-scope or mission-complete decision.
 - Developer must not approve or close its own implementation.
 - Tester and UI tester must not close product acceptance.
 - Runtime maintainer must not make product, architecture, security, or release decisions.

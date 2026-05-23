@@ -1,21 +1,7 @@
 # Runtime Outbox
 
-Runtime tools enqueue PostgreSQL-bound events with `write_mode: async`.
+PostgreSQL is the runtime source of truth. Runtime tools post events to the backend `/runtime/outbox` endpoint with `write_mode: async`, and the backend persists them in `runtime_outbox_events`.
 
-When backend configuration is present, tools can post directly to `/runtime/outbox`.
+This directory is retained only as a legacy marker for older local mirrors. New runtime events must not be written here, pushed from here, or archived from here.
 
-When `project/.agent-runtime/current/runtime-config.json` has `backend.enabled: false`, or when `CODEFACTORY_API_URL` / `CODEFACTORY_API_TOKEN` are not configured, runtime tools write local JSON events here with `postgres_push_pending: true`. This file-backed mode is intentional and should not attempt backend logging.
-
-Later, run:
-
-```text
-/cf-runtime-push
-```
-
-That command uses `cf_runtime_push_push_outbox` to push local JSON events to the backend only when `backend.enabled` is true and required environment variables exist. Successful events are archived under:
-
-```text
-project/.agent-runtime/current/archive/pushed-events/
-```
-
-Archived records include receipt ids, source file paths, push time, backend receipt payload, and the pushed event with `postgres_push_pending: false`.
+Use `/cf-runtime-push` only to report PostgreSQL-native runtime status. It does not read local outbox files because no file-backed outbox is used.

@@ -1,16 +1,60 @@
 #!/usr/bin/env node
 const fs = require("node:fs/promises")
 const path = require("node:path")
-const { spawn } = require("node:child_process")
+const { spawn, execFile } = require("node:child_process")
 const { Client } = require("pg")
 
-const root = path.resolve(process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd())
 const args = parseArgs(process.argv.slice(2))
+const root = path.resolve(process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd())
+const workerCwd = path.resolve(args.worker_cwd || root)
 const connectionString = process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@192.168.4.102:30432/codefactory"
 const heartbeatMs = Number(process.env.CODEFACTORY_WORKER_HEARTBEAT_MS || 30000)
 const leaseSeconds = Number(process.env.CODEFACTORY_WORKER_LEASE_SECONDS || 300)
-const launcherTemplate = process.env.CODEFACTORY_OPENCODE_WORKER_COMMAND || ""
+const spawnSettleMs = Number(process.env.CODEFACTORY_WORKER_SPAWN_SETTLE_MS || 5000)
+const rawLauncherTemplate = process.env.CODEFACTORY_OPENCODE_WORKER_COMMAND || "opencode run --agent build --dir {resolved_selected_folder} --format json Read {prompt_file} and delegate to CodeFactory role {role} using native OpenCode sub-agent delegation when available; follow the prompt exactly."
+const launcherTemplate = sanitizeLauncherTemplate(rawLauncherTemplate)
 const logDir = path.join(root, "project/.agent-runtime/current/scheduler/logs")
+const workerOutboxDir = path.join(root, "project/.agent-runtime/current/worker-outbox")
+
+function resolveExecutable(name) {
+  if (!name || path.isAbsolute(name) || name.includes("/") || name.includes("\\")) return name
+  const pathParts = String(process.env.PATH || "").split(path.delimiter).filter(Boolean)
+  const extensions = process.platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""]
+  for (const folder of pathParts) {
+    for (const extension of extensions) {
+      const candidate = path.join(folder, name.endsWith(extension) ? name : `${name}${extension}`)
+      try { require("node:fs").accessSync(candidate); return candidate } catch {}
+    }
+  }
+  return name
+}
+
+function resolvePromptFile(value) {
+  if (!value) return ""
+  return path.isAbsolute(value) ? value : path.resolve(root, value)
+}
+
+function killChildProcessTree(child) {
+  if (!child?.pid) return
+  if (process.platform === "win32") {
+    execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], () => {})
+    return
+  }
+  child.kill()
+}
+
+function installShutdownHandlers(child, logs) {
+  let shuttingDown = false
+  const shutdown = (signal) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    appendSupervisorInfo(logs, `shutdown ${signal}; killing child process tree`).catch(() => {}).finally(() => {
+      killChildProcessTree(child)
+      setTimeout(() => process.exit(0), 250).unref?.()
+    })
+  }
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, shutdown)
+}
 
 function parseArgs(argv) {
   const values = {}
@@ -23,16 +67,82 @@ function parseArgs(argv) {
 
 function splitTemplate(template) {
   if (!template) return null
-  return template.split(/\s+/).filter(Boolean).map((part) => part
+  const promptFile = resolvePromptFile(args.prompt_file)
+  const parts = template.split(/\s+/).filter(Boolean).map((part) => part
     .replaceAll("{task_id}", args.task_id)
     .replaceAll("{role}", args.role)
-    .replaceAll("{selected_folder}", args.selected_folder || ".")
-    .replaceAll("{prompt_file}", args.prompt_file || ""))
+    .replaceAll("{selected_folder}", args.selected_folder || workerCwd)
+    .replaceAll("{resolved_selected_folder}", workerCwd)
+    .replaceAll("{prompt_file}", promptFile))
+  if (parts[0]) parts[0] = resolveExecutable(parts[0])
+  return parts
+}
+
+function sanitizeLauncherTemplate(template) {
+  const parts = String(template || "").split(/\s+/).filter(Boolean)
+  const agentIndex = parts.findIndex((part) => part === "--agent")
+  if (agentIndex >= 0 && parts[agentIndex + 1] && parts[agentIndex + 1] !== "build") {
+    parts[agentIndex + 1] = "build"
+  }
+  return parts.join(" ")
 }
 
 async function writeJson(file, value) {
   await fs.mkdir(path.dirname(file), { recursive: true })
   await fs.writeFile(file, JSON.stringify(value, null, 2), "utf8")
+}
+
+async function appendClaimContext(claimInfo) {
+  const promptFile = resolvePromptFile(args.prompt_file)
+  if (!promptFile) return
+  const context = [
+    "",
+    "worker_runtime_context:",
+    `session_id: ${claimInfo.session_id}`,
+    `worker_id: ${args.worker_id}`,
+    "Supervisor owns heartbeat, lease extension, progress detection, and PostgreSQL mutation. Do not call heartbeat tools.",
+  ].join("\n")
+  await fs.appendFile(promptFile, context, "utf8")
+}
+
+async function readWorkerOutbox() {
+  const file = path.join(workerOutboxDir, `${args.task_id}.json`)
+  const raw = await fs.readFile(file, "utf8").catch(() => null)
+  if (!raw) return null
+  const payload = JSON.parse(raw)
+  return { file, payload }
+}
+
+function nextTaskId(claimInfo, payload) {
+  return payload.task_id || `${args.task_id}-${payload.next_role || payload.role}-${Date.now()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
+}
+
+async function handleWorkerOutbox(client, claimInfo, outbox) {
+  if (!outbox?.payload?.type) return false
+  const payload = outbox.payload
+  if (payload.type === "handoff") {
+    if (!payload.next_role) throw new Error("worker-outbox handoff missing next_role")
+    const taskId = nextTaskId(claimInfo, payload)
+    const workflowStage = payload.workflow_stage || claimInfo.next_workflow_stage || claimInfo.workflow_stage
+    const nextWorkflowStage = payload.next_workflow_stage || workflowStage
+    const requiredAction = payload.required_action || payload.summary || "Continue delegated CodeFactory work."
+    const acceptance = Array.isArray(payload.acceptance_criteria) ? payload.acceptance_criteria : []
+    const metadata = { source_of_truth: "postgres", worker_outbox: path.relative(root, outbox.file).replaceAll("\\", "/"), delegated_by: args.role }
+    await client.query("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata) values ($1,$2,$3,$4,$5,$6,$7,'ready',$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14::jsonb,$15,$16::jsonb) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=tasks.metadata || excluded.metadata, updated_at=now()", [taskId, claimInfo.run_id, args.task_id, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, payload.next_role, args.selected_folder || workerCwd, workflowStage, nextWorkflowStage, JSON.stringify(payload.read_scope || []), JSON.stringify(payload.edit_scope || []), JSON.stringify(payload.execute_scope || []), requiredAction, JSON.stringify(acceptance), Number(payload.max_retries || 2), JSON.stringify(metadata)])
+    await client.query("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload) values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10::jsonb) on conflict (handoff_id) do update set lifecycle_status='pending', payload=excluded.payload", [payload.handoff_id || `handoff-${taskId}`, claimInfo.run_id, taskId, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, args.role, payload.next_role, workflowStage, nextWorkflowStage, JSON.stringify({ ...payload, from_agent: args.role, to_agent: payload.next_role, task_id: taskId, parent_task_id: args.task_id, run_id: claimInfo.run_id })])
+    await client.query("update tasks set status='handoff', updated_at=now() where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id])
+    await client.query("update task_attempts set status='handoff', finished_at=now(), artifacts=$3::jsonb, bounded_logs=$4 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, JSON.stringify([path.relative(root, outbox.file).replaceAll("\\", "/"), ...(payload.artifacts || [])]), payload.summary || "worker-outbox handoff accepted"])
+    await client.query("insert into task_events(event_id, run_id, task_id, event_type, payload) values ($1,$2,$3,'worker_outbox_handoff',$4::jsonb)", [`evt-${Date.now()}-${args.task_id}`, claimInfo.run_id, args.task_id, JSON.stringify({ next_task_id: taskId, next_role: payload.next_role })])
+    return true
+  }
+  if (["result", "blocker"].includes(payload.type)) {
+    const status = payload.type === "blocker" ? "blocked" : (payload.status || "done")
+    await client.query("update tasks set status=$3, updated_at=now() where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status])
+    await client.query("update task_attempts set status=$3, finished_at=now(), artifacts=$4::jsonb, bounded_logs=$5 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status, JSON.stringify([path.relative(root, outbox.file).replaceAll("\\", "/"), ...(payload.artifacts || [])]), payload.summary || "worker-outbox result accepted"])
+    await client.query("insert into task_events(event_id, run_id, task_id, event_type, payload) values ($1,$2,$3,'worker_outbox_result',$4::jsonb)", [`evt-${Date.now()}-${args.task_id}`, claimInfo.run_id, args.task_id, JSON.stringify({ status, summary: payload.summary || "" })])
+    return true
+  }
+  throw new Error(`unsupported worker-outbox type: ${payload.type}`)
 }
 
 async function openLogStreams() {
@@ -46,32 +156,69 @@ async function openLogStreams() {
   return { stdout, stderr, stdoutPath, stderrPath }
 }
 
+async function appendSupervisorFailure(logs, message) {
+  await logs.stderr.appendFile(`[worker_supervisor] ${new Date().toISOString()} ${message}\n`)
+}
+
+async function appendSupervisorInfo(logs, message) {
+  await logs.stderr.appendFile(`[worker_supervisor] ${new Date().toISOString()} ${message}\n`)
+}
+
 async function claim(client) {
   const claimId = args.claim_id || `claim-${Date.now()}`
   const sessionId = args.session_id || `${args.role}-${Date.now()}`
   const result = await client.query(
-    "with claimed as (update tasks set status='running', claim_id=$2::text, worker_id=$3::text, session_id=$4::text, attempt=attempt+1, lease_expires_at=now()+($5::text || ' seconds')::interval, heartbeat_at=now(), started_at=now(), updated_at=now(), metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{action_bias}', jsonb_build_object('execute_now', true, 'enqueue_independent_tasks_immediately', true)) where task_id=$1::text and role=$6::text and status in ('ready','retrying') returning *), inserted as (insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at, commands_run) select task_id || '-' || attempt::text, run_id, task_id, attempt, claim_id, worker_id, session_id, 'running', heartbeat_at, heartbeat_at, '[]'::jsonb from claimed on conflict (task_id, attempt) do update set heartbeat_at=excluded.heartbeat_at returning task_id) select task_id, run_id, attempt, claim_id, session_id from claimed",
+    "with claimed as (update tasks set status='running', claim_id=$2::text, worker_id=$3::text, session_id=$4::text, attempt=attempt+1, lease_expires_at=now()+($5::text || ' seconds')::interval, heartbeat_at=now(), started_at=now(), updated_at=now(), metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{action_bias}', jsonb_build_object('execute_now', true, 'enqueue_independent_tasks_immediately', true)) where task_id=$1::text and role=$6::text and status in ('ready','retrying') returning *), inserted as (insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at, commands_run) select task_id || '-' || attempt::text, run_id, task_id, attempt, claim_id, worker_id, session_id, 'running', heartbeat_at, heartbeat_at, '[]'::jsonb from claimed on conflict (task_id, attempt) do update set heartbeat_at=excluded.heartbeat_at returning task_id) select task_id, run_id, attempt, claim_id, session_id, visioner_task_id, iteration, workflow_stage, next_workflow_stage from claimed",
     [args.task_id, claimId, args.worker_id, sessionId, String(leaseSeconds), args.role]
   )
   if (!result.rows[0]) throw new Error("claim failed or task already claimed")
+  await client.query("update handoffs set lifecycle_status='claimed', claimed_at=now() where task_id=$1 and lifecycle_status='pending'", [args.task_id])
   const sessionPath = path.join(root, "project/.agent-runtime/current/sessions", args.task_id, `${args.role}.json`)
-  await writeJson(sessionPath, { task_id: args.task_id, run_id: result.rows[0].run_id, role: args.role, selected_folder: args.selected_folder || ".", status: "running", claim_id: claimId, worker_id: args.worker_id, session_id: sessionId, attempt: result.rows[0].attempt, started_at: new Date().toISOString(), heartbeat_owner: "worker_supervisor", source_of_truth: "postgres", file_role: "mirror_only" })
+  await writeJson(sessionPath, { task_id: args.task_id, run_id: result.rows[0].run_id, role: args.role, selected_folder: args.selected_folder || workerCwd, resolved_selected_folder: workerCwd, visioner_task_id: result.rows[0].visioner_task_id, iteration: result.rows[0].iteration || 1, status: "running", claim_id: claimId, worker_id: args.worker_id, session_id: sessionId, attempt: result.rows[0].attempt, started_at: new Date().toISOString(), heartbeat_owner: "worker_supervisor", source_of_truth: "postgres", file_role: "mirror_only" })
   return { ...result.rows[0], claim_id: claimId, session_id: sessionId }
 }
 
 async function heartbeat(client, claimInfo, childPid) {
-  await client.query("update tasks set heartbeat_at=now(), lease_expires_at=now()+($3::text || ' seconds')::interval, updated_at=now() where task_id=$1::text and claim_id=$2::text", [args.task_id, claimInfo.claim_id, String(leaseSeconds)])
+  const result = await client.query("update tasks set heartbeat_at=now(), lease_expires_at=now()+($3::text || ' seconds')::interval, updated_at=now() where task_id=$1::text and claim_id=$2::text returning task_id", [args.task_id, claimInfo.claim_id, String(leaseSeconds)])
+  if (!result.rows[0]) throw new Error("claim no longer active")
   await client.query("update task_attempts set heartbeat_at=now() where task_id=$1::text and claim_id=$2::text", [args.task_id, claimInfo.claim_id])
   await client.query("update task_locks set heartbeat_at=now(), lease_expires_at=now()+($3::text || ' seconds')::interval where task_id=$1::text and claim_id=$2::text and status='active'", [args.task_id, claimInfo.claim_id, String(leaseSeconds)])
-  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running'", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || ".", childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", prompt_file: args.prompt_file || "", stdout_log: `project/.agent-runtime/current/scheduler/logs/${args.worker_id}.stdout.log`, stderr_log: `project/.agent-runtime/current/scheduler/logs/${args.worker_id}.stderr.log` })])
+  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || workerCwd, childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", resolved_selected_folder: workerCwd, visioner_task_id: claimInfo.visioner_task_id || null, iteration: claimInfo.iteration || 1, prompt_file: resolvePromptFile(args.prompt_file), stdout_log: `project/.agent-runtime/current/scheduler/logs/${args.worker_id}.stdout.log`, stderr_log: `project/.agent-runtime/current/scheduler/logs/${args.worker_id}.stderr.log`, lifecycle: "heartbeat" })])
+}
+
+async function progressHeartbeat(client, claimInfo, source) {
+  const result = await client.query("update tasks set heartbeat_at=now(), lease_expires_at=now()+($3::text || ' seconds')::interval, updated_at=now() where task_id=$1::text and claim_id=$2::text returning task_id", [args.task_id, claimInfo.claim_id, String(leaseSeconds)])
+  if (!result.rows[0]) throw new Error("claim no longer active")
+  await client.query("update task_attempts set heartbeat_at=now(), last_progress_at=now(), bounded_logs=$3 where task_id=$1::text and claim_id=$2::text", [args.task_id, claimInfo.claim_id, `child ${source} output observed`])
+}
+
+function watchChildOutput(child, client, claimInfo) {
+  if (!child) return
+  let pending = false
+  const mark = (source) => {
+    if (pending) return
+    pending = true
+    setTimeout(() => { pending = false }, 1000)
+    progressHeartbeat(client, claimInfo, source).catch(() => {})
+  }
+  child.stdout?.on("data", () => mark("stdout"))
+  child.stderr?.on("data", () => mark("stderr"))
 }
 
 async function markExit(client, claimInfo, code, terminalFound) {
   await client.query("update worker_processes set status=$2, stopped_at=now(), exit_code=$3 where worker_id=$1", [args.worker_id, terminalFound ? "stopped" : "exited_without_terminal_result", code])
+  await client.query("update handoffs set lifecycle_status=case when $2::boolean then 'processed' else lifecycle_status end, completed_at=case when $2::boolean then now() else completed_at end where task_id=$1 and lifecycle_status='claimed'", [args.task_id, terminalFound])
   if (!terminalFound) {
     await client.query("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) select $1, run_id, task_id, attempt, 'stuck_subagent', 'worker process exited without terminal result', heartbeat_at, $2, 'restart with prior attempt context', '[]'::jsonb from tasks where task_id=$3 on conflict do nothing", [`failure-${args.task_id}-${Date.now()}`, `exit_code=${code}`, args.task_id])
     await client.query("update tasks set status=case when attempt < max_retries then 'ready' else 'blocked' end, claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', jsonb_build_object('previous_attempt', attempt, 'failure_class', 'stuck_subagent', 'recommended_strategy', 'restart with prior attempt context')) where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id])
   }
+}
+
+async function markSpawnFailure(client, claimInfo, logs, message) {
+  await appendSupervisorFailure(logs, message)
+  await client.query("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) select $1, run_id, task_id, attempt, 'dependency_unavailable', $2, heartbeat_at, $3, 'configure CODEFACTORY_OPENCODE_WORKER_COMMAND or ensure opencode is on daemon PATH', '[]'::jsonb from tasks where task_id=$4 on conflict do nothing", [`failure-${args.task_id}-${Date.now()}`, message, message, args.task_id])
+  await client.query("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', jsonb_build_object('failure_class','dependency_unavailable','summary',$2::text)) where task_id=$1 and claim_id=$3", [args.task_id, message, claimInfo.claim_id])
+  await client.query("update worker_processes set status='spawn_failed', stopped_at=now(), exit_code=1, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{spawn_error}', to_jsonb($2::text)) where worker_id=$1", [args.worker_id, message])
 }
 
 async function hasTerminalResult(client) {
@@ -83,19 +230,70 @@ async function main() {
   if (!args.task_id || !args.role || !args.worker_id) throw new Error("--task_id, --role, and --worker_id are required")
   const client = new Client({ connectionString })
   await client.connect()
-  const claimInfo = await claim(client)
-  const argv = splitTemplate(launcherTemplate)
-  let child = null
   const logs = await openLogStreams()
-  if (argv) child = spawn(argv[0], argv.slice(1), { cwd: root, stdio: ["ignore", logs.stdout.fd, logs.stderr.fd] })
+  await appendSupervisorInfo(logs, `started supervisor pid=${process.pid} task=${args.task_id} role=${args.role}`)
+  await appendSupervisorInfo(logs, `root=${root}`)
+  await appendSupervisorInfo(logs, `worker_cwd=${workerCwd}`)
+  await appendSupervisorInfo(logs, `prompt_file=${resolvePromptFile(args.prompt_file)}`)
+  const claimInfo = await claim(client)
+  await appendSupervisorInfo(logs, `claimed task attempt=${claimInfo.attempt} claim_id=${claimInfo.claim_id} session_id=${claimInfo.session_id}`)
+  await appendClaimContext(claimInfo)
+  const argv = splitTemplate(launcherTemplate)
+  await appendSupervisorInfo(logs, `launcher=${JSON.stringify(argv || [])}`)
+  if (rawLauncherTemplate !== launcherTemplate) await appendSupervisorInfo(logs, `launcher sanitized from ${JSON.stringify(rawLauncherTemplate)} to ${JSON.stringify(launcherTemplate)}`)
+  let child = null
+  const cwdStat = await fs.stat(workerCwd).catch(() => null)
+  if (!cwdStat?.isDirectory()) {
+    const message = `selected_folder does not exist or is not a directory: ${workerCwd}`
+    await appendSupervisorFailure(logs, message)
+    await client.query("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) select $1, run_id, task_id, attempt, 'path_denied', $2, heartbeat_at, $3, 'fix selected_folder and re-enqueue from Visioner/start cwd', '[]'::jsonb from tasks where task_id=$4 on conflict do nothing", [`failure-${args.task_id}-${Date.now()}`, message, message, args.task_id])
+    await client.query("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', jsonb_build_object('failure_class','path_denied','summary',$2::text)) where task_id=$1 and claim_id=$3", [args.task_id, message, claimInfo.claim_id])
+    await client.query("update worker_processes set status='spawn_failed', stopped_at=now(), exit_code=1, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{spawn_error}', to_jsonb($2::text)) where worker_id=$1", [args.worker_id, message])
+    await logs.stdout.close()
+    await logs.stderr.close()
+    await client.end()
+    process.exit(1)
+  }
+  if (argv) {
+    await appendSupervisorInfo(logs, "child spawn requested")
+    const needsShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(argv[0] || "")
+    child = spawn(argv[0], argv.slice(1), { cwd: workerCwd, stdio: ["ignore", "pipe", "pipe"], shell: needsShell })
+    installShutdownHandlers(child, logs)
+    child.stdout?.pipe(logs.stdout)
+    child.stderr?.pipe(logs.stderr)
+    watchChildOutput(child, client, claimInfo)
+  }
+  if (child) {
+    const spawnError = await new Promise((resolve) => {
+      let settled = false
+      child.once("error", (error) => { if (!settled) { settled = true; resolve(error) } })
+      child.once("spawn", () => { if (!settled) { settled = true; resolve(null) } })
+      setTimeout(() => { if (!settled) { settled = true; resolve(new Error(`spawn did not settle within ${spawnSettleMs}ms`)) } }, spawnSettleMs)
+    })
+    if (spawnError) {
+      await markSpawnFailure(client, claimInfo, logs, `spawn error: ${spawnError.message}`)
+      await logs.stdout.close()
+      await logs.stderr.close()
+      await client.end()
+      process.exit(1)
+    }
+    await appendSupervisorInfo(logs, `child spawn success pid=${child.pid}`)
+  }
   await heartbeat(client, claimInfo, child?.pid)
-  const timer = setInterval(() => heartbeat(client, claimInfo, child?.pid).catch(() => {}), heartbeatMs)
+  await appendSupervisorInfo(logs, `heartbeat started interval_ms=${heartbeatMs} lease_seconds=${leaseSeconds}`)
+  const timer = setInterval(() => heartbeat(client, claimInfo, child?.pid).catch(() => { clearInterval(timer); child?.kill() }), heartbeatMs)
   const code = child ? await new Promise((resolve) => child.on("exit", (exitCode) => resolve(exitCode ?? 0))) : 0
+  await appendSupervisorInfo(logs, `child exited code=${code}`)
   clearInterval(timer)
   await logs.stdout.close()
   await logs.stderr.close()
   await heartbeat(client, claimInfo, child?.pid)
-  await markExit(client, claimInfo, code, await hasTerminalResult(client))
+  const terminalFound = await hasTerminalResult(client)
+  await appendSupervisorInfo(logs, `terminal_result=${terminalFound}`)
+  const outbox = await readWorkerOutbox()
+  const outboxHandled = await handleWorkerOutbox(client, claimInfo, outbox)
+  await appendSupervisorInfo(logs, `worker_outbox=${outboxHandled}`)
+  await markExit(client, claimInfo, code, terminalFound || outboxHandled)
   await client.end()
   process.exit(code)
 }

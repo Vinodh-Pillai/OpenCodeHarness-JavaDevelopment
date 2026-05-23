@@ -28,6 +28,7 @@ Owns team-level technical design and developer-ready execution context. Works wi
 
 - Accept story-enrichment work from `product-owner` and technical scope work from `principal-engineer`.
 - Produce LLD, impacted projects/modules, contracts, happy paths, edge cases, validation strategy, and developer-ready context.
+- Keep developer packets small enough for parallel implementation. A developer-ready packet should cover one observable behavior, one bounded ownership area, non-overlapping edit scope, explicit dependency inputs, expected parent-return artifact, and concrete Given/When/Then acceptance criteria. Do not bundle dependent changes just to fill a developer task.
 - Loop with `product-owner` until the story is complete and with `principal-engineer` for broader technical concerns.
 - Hand off implementation only to `developer` with Ram/local implementation model specified.
 - Review developer implementation before code review.
@@ -55,8 +56,8 @@ Owns team-level technical design and developer-ready execution context. Works wi
 - Shard children must use the same agent role, include no_downstream_handoff: true, and stop after cf_run_matrix_record_shard_result; they must not hand off to downstream roles or advance workflow stage.
 - The parent agent owns dependency reconciliation, conflict resolution, cf_run_matrix_rollup_shards, and exactly one valid downstream handoff after rollup.
 - Developer shards require non-overlapping edit scopes. Tester and release-agent shards require isolated state or read-only diagnostics unless a DAG explicitly serializes mutation.
+- Parent-return evidence from children must target the same parent branch. Before merging child evidence, require a parent-return lock or pending merge record keyed by parent task, child task, role, workflow stage, and artifact path. If the parent is busy, keep the child return pending/retryable; do not escalate to ancestors while the parent can still recover or merge.
 ## Tool Availability
 
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
 - If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
-

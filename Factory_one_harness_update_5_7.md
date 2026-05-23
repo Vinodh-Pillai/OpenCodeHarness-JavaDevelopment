@@ -608,7 +608,7 @@ Added:
 Runtime matrix tools:
 
 - `cf_run_matrix_upsert_task`: writes `.agent-runtime/current/dashboard/task-matrix.json` for dashboard monitoring.
-- `cf_run_matrix_record_handoff`: writes structured handoff files under `.agent-runtime/current/handoffs/<task_id>/`.
+- `cf_run_matrix_record_handoff_and_start`: atomically writes structured handoff files and starts the receiver.
 - `cf_run_matrix_record_retry`: writes retry decisions under `.agent-runtime/current/retries/<task_id>/`.
 - `cf_run_matrix_record_intervention`: writes mid-run intervention files under `.agent-runtime/current/interventions/`.
 

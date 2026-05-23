@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { platformCommand, runProcess } from "./lib/cf_process"
+import { platformCommand, runBackgroundProcess } from "./lib/cf_process"
 
 function denyDangerous(args: string[]) {
   if (args.includes("--volumes")) throw new Error(`Denied dangerous Docker command: ${args.join(" ")}`)
@@ -38,7 +38,7 @@ export const build = tool({
     const cmd = [platformCommand("docker"), "build", "-f", args.dockerfile, "-t", args.tag, args.context_path]
     denyDangerous(cmd)
     assertNonPlanningRole(getAgentRoleFromContext(context))
-    return await runProcess(cmd, "Command failed")
+    return await runBackgroundProcess(cmd)
   },
 })
 
@@ -53,7 +53,7 @@ export const compose_up = tool({
     if (args.service) cmd.push(args.service)
     denyDangerous(cmd)
     assertNonPlanningRole(getAgentRoleFromContext(context))
-    return await runProcess(cmd, "Command failed")
+    return await runBackgroundProcess(cmd)
   },
 })
 

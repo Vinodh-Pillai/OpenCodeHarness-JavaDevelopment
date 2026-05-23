@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { runProcess, splitCommand } from "./lib/cf_process"
+import { runBackgroundProcess, splitCommand } from "./lib/cf_process"
 
 function assertSafeLocalCommand(command: string) {
   const allowed = /^(npm|pnpm|yarn|bun|pytest|python -m pytest|python -m py_compile|python -m compileall|ruff|mypy|pyright|go test|go vet|cargo test|cargo clippy|gradle test|\.\/gradlew (test|check)|dotnet test|dotnet build|npx playwright|docker build|docker compose (config|build|up))\b/
@@ -16,7 +16,7 @@ export const run_command = tool({
   },
   async execute(args) {
     assertSafeLocalCommand(args.command)
-    return JSON.stringify(await runProcess(splitCommand(args.command)), null, 2)
+    return JSON.stringify(await runBackgroundProcess(splitCommand(args.command)), null, 2)
   },
 })
 

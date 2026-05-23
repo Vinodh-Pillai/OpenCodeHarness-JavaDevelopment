@@ -12,7 +12,7 @@ The harness must enforce strict delegation with an executable role graph, workfl
 
 ## Role Hierarchy
 
-- `visioner` is intake-only. It captures user prompt, logs initial autonomous assumptions for missing context, delegates once to `primary-planner`, monitors chain health, and blocks invalid shortcuts. Work must not return to Visioner after intake; downstream roles own assumption refinement and execution routing.
+- `visioner` is the mission loop coordinator. It captures initial intake, delegates only to `primary-planner`, then waits for scope closure signals. After a scope closes, Visioner inspects PostgreSQL mission state only and either enqueues the next `primary-planner` scope request or records mission completion. Visioner must not inspect application files, plan implementation details, choose libraries, design architecture, test, review, or implement.
 - `primary-planner` owns chain startup after Visioner delegation. It creates the run envelope, indexes large intake sources, detects existing PIIs, and routes requirement enrichment to `principal-product-owner`; it must not create PIIs or detailed plans itself.
 - `principal-product-owner` enhances requirements and owns scope-change business clarification.
 - `principal-planner` is the PIR planner. It defines PIIs, vertical slices, increments, dependency order, and implementation DAG candidates.
@@ -28,7 +28,7 @@ The harness must enforce strict delegation with an executable role graph, workfl
 ## Required Loop
 
 ```text
-visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> closed
+visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> visioner -> next_scope_or_mission_completed
 ```
 
 Developer(Ram local implementation) is the only concrete implementation stage; all planning and validation stages remain GPT-5.5-owned.
@@ -39,21 +39,33 @@ Developer(Ram local implementation) is the only concrete implementation stage; a
 
 Every agent must start by reading the claimed handoff/task packet and the allowed handoff route for its role. Before analysis, the agent must confirm in its session artifact: task id, upstream role, required inputs, expected outputs, downstream next_role, artifact paths to produce, acceptance criteria, and stop condition. If downstream next_role is unclear, the agent inspects `chain-of-command.json` and current handoff metadata; it must not ask the user or continue with open-ended analysis. Every action must reduce the gap to next_role, create required artifacts, or create shard receipts required for that handoff.
 
-Every role must keep its own task small enough to complete with durable artifacts. If context grows too large, the agent writes a compact index/summary artifact and creates bounded same-role shards instead of holding all details in chat.
+Every agent and subagent runs inside the selected project workspace. Startup context, handoffs, task packets, shard packets, evidence, and prompts to spawned agents must use project-relative paths only. Use `selected_folder: "."` for the active project root. Absolute paths from tool output are display-only and must be converted to project-relative paths before use; if conversion is impossible, record a blocker instead of handing off.
 
-SSE disconnect, timeout, model timeout, missing child response, and stuck subagent exits are recoverable runtime events, not reasons to stop the factory. The responsible parent must inspect the latest session, handoff, shard, dashboard, assumption, blocker, and retry artifacts, continue from the last valid artifact owner, and record retry/reinitiation or handoff evidence. Agents must not restart from intake, return work to Visioner, or report analysis-only failure to chat when a valid artifact chain exists.
+Every shard-capable role must use a parallel-first operating mode. At startup and after reading the task packet, the agent must actively look for independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches. If two or more branches can run safely without dependency conflict, edit-scope overlap, or shared mutable test/runtime state, the agent creates bounded same-role shards immediately instead of doing the work serially in one context. This applies to exploration, analysis, and planning work as well as implementation and validation. The parent remains active as orchestrator/merge-owner while shards run: it tracks child status, starts the next non-overlapping related shard when prior shard results make that safe, reads receipts, resolves dependencies, and performs exactly one downstream handoff after rollup. Every role must keep its own task small enough to complete with durable artifacts. If context grows too large, the agent writes a compact index/summary artifact and creates bounded same-role shards instead of holding all details in chat.
+
+Parallel planning must prefer multiple tiny independent vertical slices over broad single-team plans. `primary-planner` and downstream planners must identify the first set of no-dependency slices that can move through separate team paths now, enqueue only those bounded slices, then keep scanning for the next independent slice while already-started siblings are still running. A running sibling must be treated as incomplete for the current planning decision: do not wait for it, do not assume its output exists, and do not create work that depends on it until its durable handoff/result is present. This mimics multiple teams by allowing several small, dependency-free slices to progress concurrently through product, staff, developer, review, and test loops.
+
+Parallel slice size must be constrained by independence, not ambition. Each child slice must have one observable behavior, one bounded context or file ownership area, non-overlapping edit scope, explicit dependency inputs, expected parent-return artifact, and concrete Given/When/Then acceptance criteria. If two candidate slices share a schema, migration, route, component, generated client, test fixture, runtime service, or release target, either split out the shared enabling work as its own prerequisite slice or serialize the dependent slice behind the shared work. Do not enqueue speculative dependent slices merely to keep workers busy.
+
+Parent-return handoffs require an exclusive merge claim before the child writes completion evidence to the parent branch. The returning child must acquire or request a PostgreSQL parent-return lock keyed by `parent_task_id`, `child_task_id`, `role`, `workflow_stage`, and the artifact path being merged. If the parent is active and unlocked, the child records `spawn_required: false` evidence for that same parent session. If the parent is active but another child is already merging, the child records a pending parent-return handoff and waits/retries through runtime recovery instead of escalating to the grandparent. If the original parent is stale, missing, or replaced, the child must route to the current parent owner recorded in PostgreSQL for that task branch, not to an ancestor.
+
+Multiple parent instances are allowed only when they own disjoint child sets or disjoint merge scopes. They are forbidden when they would merge into the same parent task, same artifact, same edit scope, same workflow-stage rollup, or same downstream handoff. In those cases PostgreSQL locks and task lineage decide the sole merge owner. Ancestor escalation is valid only after the parent branch is blocked, retry budget is exhausted, the parent lineage cannot be recovered, or policy/scope/secret/production risk prevents a same-parent retry.
+
+SSE disconnect, timeout, model timeout, missing child response, and stuck subagent exits are recoverable runtime events, not reasons to stop the factory. The responsible parent must inspect the latest session, handoff, shard, dashboard, assumption, blocker, and retry artifacts, continue from the last valid artifact owner, and record retry/reinitiation or handoff evidence. Agents must not restart from intake or report analysis-only failure to chat when a valid artifact chain exists. Work may return to Visioner only after product-owner closure to request the next implementable scope or mission completion.
 
 Analysis-only exits are forbidden. Every non-shard agent must exit with exactly one of: recorded handoff, blocker, escalation, retry/reinitiation receipt, review request, closure request, or product closure. If work belongs to another role, the current role records the valid downstream handoff instead of explaining why it cannot proceed.
 
-A handoff artifact alone is not delegation. Handoff completion requires all of: `cf_orchestrator_evaluate_transition` approval, the atomic `cf_run_matrix_record_handoff_and_start` receipt for direct child handoffs or `cf_run_matrix_create_shard_and_start` for same-role shards, and an actual OpenCode `task` spawn. The parent must immediately call `task` with `subagent_type` equal to the handoff `to_agent` for direct child handoffs, or equal to the same-role shard `agent` for shards, and include the processed `handoff_path` or shard `task.json` path in the subagent prompt. Agents must never start roles outside their direct command; they pass information through the valid next_role instead. If the current agent cannot start an allowed direct child or shard because the runtime tool or `task` spawn is unavailable, it must record a blocker/retry artifact naming the missing start action; it must not report success with only a markdown/json handoff file or dashboard status update.
+A handoff artifact alone is not delegation. Handoff completion requires `cf_orchestrator_evaluate_transition` approval plus durable PostgreSQL enqueue through `cf_runtime_enqueue_task` or a compatible DB enqueue. Direct `cf_run_matrix_record_handoff_and_start` is compatibility-only and must not be used as the execution transport for scheduler-mode work. Every handoff must state `spawn_required: true|false` in the handoff summary or required_action. Set `spawn_required: false` only when `to_agent` is the sender's immediate parent role and the sender is returning review/fix/validation evidence to an already-running parent branch. For every other handoff, set `spawn_required: true`, enqueue the DB task immediately, and stop owning receiver startup; the scheduler/router must claim and launch the receiver from PostgreSQL. Same-role shards must be enqueued/created as soon as an independent non-overlapping branch is identified, not after all planning finishes. Agents must never wait for every branch to be planned or implemented when a safe independent task can be queued now. If DB enqueue fails, record a blocker/retry artifact naming the failed enqueue and must not claim handoff success.
 
-Retries are parent-owned. On any child timeout, SSE disconnect, model failure, invalid handoff, missing handoff, or stuck-subagent issue, the immediate parent must record the retry/reinitiation decision, preserve sibling-continuation state, and start the replacement child with references to prior session, handoff, shard, blocker, and recovery artifacts. Replacement subagents must factor previous work and continue from those artifacts instead of starting from scratch.
+Retries are parent-owned. On any child timeout, SSE disconnect, model failure, invalid handoff, missing handoff, validation failure, or stuck-subagent issue, the immediate parent must record the failure classification and retry/reinitiation decision, preserve sibling-continuation state, and start the replacement child itself with references to prior session, handoff, shard, blocker, and recovery artifacts. The parent must not hand the failed child branch upward to its own parent while retries remain. Escalation upward is allowed only after bounded retries are exhausted, when policy/scope/secret/production risk blocks safe retry, or when the allowed role graph has no valid restart path. Replacement subagents must factor previous work and continue from those artifacts instead of starting from scratch.
 
 Existing PII artifacts take precedence over re-planning. Planners must inspect current PII status and continue from the next unclosed PII unless dependencies, scope, or acceptance criteria changed.
 
 Principal Planner owns PII slicing and candidate parallel DAG design. Eligible parent agents may create bounded same-role shards only for independent work with no dependency conflict, no overlapping edit scopes for developers, isolated test state for testers, and separate evidence receipts. Shards produce receipts only. Shards must not hand off downstream, advance workflow stage, or create cross-role tasks. The parent merges shard receipts into a rollup and performs exactly one valid downstream handoff.
 
-Same-role sharding is mandatory when a role identifies two or more independent PIIs, bounded contexts, requirement domains, contracts, test areas, implementation DAG nodes, or evidence-gathering branches. Parent agents must not serialize independent branches in one chat context when shards can safely run in parallel. When scope is large, the current agent becomes an orchestrator/merge-owner, creates secondary same-role agents, assigns narrow shard tasks, reads receipts, resolves dependencies, rolls up findings, and performs exactly one downstream handoff. Large scope is never a blocker by itself.
+Principal Planner must classify DAG nodes as `ready_parallel`, `waiting_on_started_sibling`, `waiting_on_completed_dependency`, or `blocked`. Only `ready_parallel` nodes may be delegated now. Nodes waiting on already-started siblings stay in the plan but are not enqueued until the sibling has a durable terminal artifact. This prevents downstream teams from depending on work that may fail or change before completion.
+
+Same-role sharding is mandatory for any task that can be split into two or more safe, independent, non-overlapping branches. Sharding is not limited to PIIs, DAG nodes, implementation work, or large tasks. Examples include requirement domains, bounded contexts, contracts, files/directories to inspect, design questions, review surfaces, test areas, validation commands, evidence-gathering branches, independent PIIs, and implementation DAG nodes. Parent agents must not serialize independent analysis or execution branches in one chat context when shards can safely run in parallel. When independent branches exist, the current agent becomes an orchestrator/merge-owner, creates secondary same-role agents, assigns narrow non-overlapping shard tasks, reads receipts, resolves dependencies, rolls up findings, and performs exactly one downstream handoff. Scope size is not the trigger; safe non-overlap and independence are the trigger.
 
 Same-role sharding is allowed for `primary-planner`, `principal-product-owner`, `principal-planner`, `principal-engineer`, `product-owner`, `staff-engineer`, `developer`, `code-reviewer`, `tester`, `ui-tester`, `test-lead`, `security-reviewer`, `database-reviewer`, `integration-agent`, `runtime-maintainer`, and read-only `release-agent` diagnostics. Sharding is forbidden for `visioner`, `pir-initiator`, and `interactive-agent`.
 
@@ -72,13 +84,13 @@ Allowed feedback loops are limited to:
 
 ## Allowed Handoffs
 
-- `visioner` may hand off only to `primary-planner`.
+- `visioner` may hand off only to `primary-planner` or record mission completion.
 - `primary-planner` may hand off only to `principal-product-owner`.
 - `principal-product-owner` may hand off only to `principal-planner`. It must not create HITL questions for normal ambiguity.
 - `principal-planner` may hand off only to `principal-engineer`.
 - `principal-engineer` may hand off to `principal-planner`, `pir-initiator`, `staff-engineer`, or specialist reviewers.
 - `pir-initiator` may hand off to `product-owner` or `runtime-maintainer`.
-- `product-owner` may hand off to `staff-engineer`, `principal-product-owner`, or `principal-engineer`.
+- `product-owner` may hand off to `staff-engineer`, `principal-product-owner`, `principal-engineer`, or `visioner` after product closure for next-scope mission loop review.
 - `staff-engineer` may hand off to `product-owner`, `principal-engineer`, `developer`, or `code-reviewer`.
 - `developer` may hand off to `staff-engineer`, `code-reviewer`, `tester`, or `ui-tester`.
 - `code-reviewer` may hand off to `developer` or `staff-engineer`.
@@ -87,16 +99,10 @@ Allowed feedback loops are limited to:
 - `security-reviewer`, `database-reviewer`, and `integration-agent` may hand off to `principal-engineer`, `staff-engineer`, or `developer`.
 - `developer` and `tester` may launch bounded same-role subtasks for independent DAG nodes or non-overlapping implementation/test shards. Same-role subtasks must have explicit task packets, non-overlapping edit scopes for developers, no dependency conflict, and receipts rolled up before handoff.
 
-After Visioner delegates intake, no agent may route work back to Visioner. If downstream context is incomplete, the current owner records a safe reversible assumption, risk, blocker, or scope-change artifact and continues to the next valid downstream role. Only irreconcilable user directives, unknown selected folder, secret exposure/exfiltration, or production/shared destructive risk may block the branch.
-
-When ambiguity is encountered, the responsible agent must inspect available requirement documents, existing PII artifacts, runtime/dashboard state, handoffs, and explicitly referenced external sources before assuming. The final assumption artifact must live under `.agent-runtime/current/assumptions/` and include evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption. This artifact replaces user-facing clarification questions for all non-blocking ambiguity.
-
-For each PII, the chain must progress to `pir-initiator`, then team-owned story enrichment, team LLD, implementation, review, testing, UI validation when applicable, and product closure. When one PII closes and more PIIs remain, `product-owner` hands remaining scope back through `principal-planner`/`principal-engineer` for the next PII ordering only when dependencies changed; otherwise `pir-initiator` starts the next ready PII.
-
 ## Workflow Stage Machine
 
 ```text
-intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> closed
+intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> mission_loop_review -> delegated_to_primary_planner | mission_completed
 ```
 
 Permitted loops:
@@ -131,7 +137,9 @@ Workflow stage is the strict business-process gate; runtime status is only execu
 
 ## Handoff Contract
 
-Every handoff must use `cf_orchestrator_evaluate_transition`, `cf_run_matrix_record_handoff_and_start`, and an OpenCode `task` spawn. Cross-role handoff validation uses `action: record_handoff`, not `assign_child_task`; the sender must be `from_status: running`, the handoff transition must be `to_status: handoff`, and workflow stages must advance to the next allowed stage. Receiver runtime readiness happens inside the atomic start tool or by `cf_run_matrix_claim_handoff` for pre-existing pending handoffs, but actual execution starts only when the immediate parent spawns the receiver through `task` with `subagent_type` equal to `to_agent`. Agents must not rely on a passive receiver polling pending handoffs; subagents are not assumed to be running. After the pending handoff is recorded, only the immediate parent may start the allowed direct child role; otherwise the handoff is incomplete. Required handoff fields are:
+Every non-parent-return handoff must use `cf_orchestrator_evaluate_transition` and scheduler enqueue transport (`cf_runtime_enqueue_task` or compatible DB enqueue). Direct mode is legacy compatibility only; scheduler mode is authoritative: the parent records ready/pending work only, does not set `started`, and does not mark the receiver running. Cross-role handoff validation uses `action: record_handoff`, not `assign_child_task`; the sender must be `from_status: running`, the handoff transition must be `to_status: handoff`, and workflow stages must advance to the next allowed stage. Receiver runtime readiness happens only after the receiving worker atomically claims the task and writes a session/start artifact. Actual execution starts when the scheduler polls PostgreSQL tasks, applies concurrency and lock checks, creates a deterministic worker bootstrap prompt, and launches a receiver process; `started: true` is valid only after receiver claim/session startup. Agents may not depend on live parent chat context or passive file mirrors; durable DB tasks are the continuation mechanism. Agents must never start roles outside their direct command. Parent-return handoffs do not spawn a new agent; they must set `spawn_required: false`, name the parent session or upstream handoff being resumed when available, and provide enough evidence for that parent to continue. Required handoff fields are:
+
+Handoff fields must use project-relative paths only. For the active project root, set `selected_folder` to `"."`. Do not pass absolute project paths, external absolute paths, or copied absolute paths from search/file tools into `selected_folder`, `artifact_paths`, evidence, scope fields, or the spawned agent prompt.
 
 - `selected_folder`
 - `task_id`
@@ -150,17 +158,38 @@ Every handoff must use `cf_orchestrator_evaluate_transition`, `cf_run_matrix_rec
 - `happy_paths`
 - `edge_cases`
 - `reinitiation_reason`
+- `spawn_required: true|false` in `summary` or `required_action`
 
 No agent may exit without one of: valid handoff, blocker, escalation, reinitiation, closure request, or shard receipt when running as a shard. Reinitiated work must state why it was reinitiated, what changed, and which artifacts are superseded. A parent with created shards must write a shard rollup before it records its downstream handoff.
+
+## No Dead-End Rule
+
+Agents must not stop merely because requested work is outside their role. If the work belongs to CodeFactory, the current agent must keep orchestration alive by routing it through the allowed chain of command.
+
+When work is outside the current role, the agent must:
+
+- identify the nearest valid next role in `Allowed Handoffs`
+- create or update the required handoff, task packet, assumption artifact, or blocker artifact
+- pass the work forward through the allowed role graph rather than jumping directly to the final execution role
+- preserve evidence, assumptions, constraints, and pending validation needs in the handoff
+- continue until the valid owner is reached, or until a permitted blocker condition is proven
+
+Stopping/blocking is allowed only when selected folder is unknown, required context cannot be safely assumed, secret exposure/exfiltration is required, production/shared destructive risk exists, user directives conflict, or no allowed transition can safely carry the work forward.
+
+Previously completed upstream planning does not let agents skip the chain. If PII planning and team/scope artifacts already exist, `pir-initiator` must verify the receipts and continue from `pir_initiation`; it must not re-plan, skip to implementation, or stop because planning already happened.
+
+After Visioner delegates intake, no agent may route work back to Visioner. If downstream context is incomplete, the current owner records a safe reversible assumption, risk, blocker, or scope-change artifact and continues to the next valid downstream role. Only irreconcilable user directives, unknown selected folder, secret exposure/exfiltration, or production/shared destructive risk may block the branch.
+
+For each PII, the chain must progress to `pir-initiator`, then team-owned story enrichment, team LLD, implementation, review, testing, UI validation when applicable, and product closure. When one PII closes and more PIIs remain, `product-owner` hands remaining scope back through `principal-planner`/`principal-engineer` for the next PII ordering only when dependencies changed; otherwise `pir-initiator` starts the next ready PII.
 
 ## Forbidden Handoffs
 
 - Visioner must not hand off directly to product, planning, engineering, development, test, review, or release roles other than `primary-planner`.
-- No role may hand off back to Visioner after `delegated_to_primary_planner`.
+- No role may hand off back to Visioner except `product-owner` after product closure for mission loop review.
 - Primary planner must not skip `principal-product-owner`.
 - Principal planner must not skip `principal-engineer` team/scope design.
 - PIR initiator must not plan, design, or change scope.
-- Product owner must not close without all required developer, staff-engineer, code-reviewer, tester, and UI/UX artifacts.
+- Product owner must not close scope without all required developer, staff-engineer, code-reviewer, tester, and UI/UX artifacts, then must return closure status to Visioner for next-scope or mission-complete decision.
 - Developer must not approve or close its own implementation.
 - Tester and UI tester must not close product acceptance.
 - Runtime maintainer must not make product, architecture, security, or release decisions.
@@ -168,6 +197,32 @@ No agent may exit without one of: valid handoff, blocker, escalation, reinitiati
 ## Completion Rule
 
 A story can move to `closed` only when Product Owner has validated all required receipts: principal product requirement, principal planner PII plan, principal engineer team/scope approval, PIR initiation, product story context, staff LLD, Ram implementation, staff implementation review, code review, functional test, UI/UX test, and final product closure.
+
+## Execution Boundary
+
+CodeFactory is autonomous by default. Do not convert missing permissions into human approval prompts. If a command is safe for a role, allow it explicitly. If a command is unsafe for that role, deny it and route the work to the correct role through the orchestrator.
+
+Agents must not use human questions for ordinary ambiguity. They must choose the safest reversible assumption, record it as an assumption artifact, and continue through the valid role chain. Escalation/blocking is reserved for secrets, production/shared destructive risk, unknown selected folder, irreconcilable user directives, or actions with no safe rollback.
+
+When ambiguity is encountered, the responsible agent must inspect available requirement documents, existing PII artifacts, runtime/dashboard state, handoffs, and explicitly referenced external sources before assuming. The final assumption artifact must live under `.agent-runtime/current/assumptions/` and include evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption. This artifact replaces user-facing clarification questions for all non-blocking ambiguity.
+
+Planning roles (visioner, primary-planner, principal-product-owner, principal-planner, pir-initiator, product-owner, interactive-agent, runtime-maintainer) may use `bash` only for read-only exploration and orchestration context.
+
+They must not directly run build, test, Docker, Kubernetes, security scan, smoke validation, or acceptance-validation commands.
+
+Execution must be delegated through the strict role hierarchy:
+
+- Code changes and developer-local build/unit evidence: `developer`
+- Functional/API tests and smoke validation: `tester`, `ui-tester`
+- Docker image builds, Docker Compose runtime, Kubernetes diff/apply/rollout/logs: `release-agent`
+- Security scans and dependency/security review: `security-reviewer`
+- API/event/OpenAPI/contract validation: `integration-agent`
+
+If a planning role discovers that validation is needed, it must create or hand off a task packet to the correct role rather than running the command itself.
+
+List/read commands should be available to every role that needs situational awareness. Delete/destructive commands should also exist for autonomy, but only as scoped, role-owned commands. Generic deletion such as unscoped `kubectl delete*`, unscoped `rm -rf*`, broad `Remove-Item -Recurse -Force`, and destructive git history rewrites are never valid autonomy; the correct pattern is to allow exact dev namespace, label, temp, archive, or task-owned paths and deny the generic form.
+
+Release Agent owns Kubernetes and Docker mutation. Developer owns code/build mutation inside task packet scope. Runtime Maintainer owns runtime mirror cleanup under `.agent-runtime/current/tmp/**` and archive maintenance. Visioner owns no mutation outside intake handoff, assumptions, and dashboard health.
 
 ## Orchestrator Requirement
 

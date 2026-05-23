@@ -1,13 +1,14 @@
 import { tool } from "@opencode-ai/plugin"
-import { gradleWrapperCommand, runProcess } from "./lib/cf_process"
+import { gradleWrapperCommand, runBackgroundProcess } from "./lib/cf_process"
 
-function moduleArg(module_path: string) {
+function moduleDir(module_path: string) {
   if (module_path.includes("..") || module_path.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(module_path)) throw new Error("Use a project-relative module path.")
-  return module_path && module_path !== "." ? ["-p", module_path] : []
+  return module_path && module_path !== "." ? module_path : "."
 }
 
 async function runGradle(module_path: string, args: string[]) {
-  return await runProcess([await gradleWrapperCommand(), ...moduleArg(module_path), ...args], "Gradle command failed")
+  const cwd = moduleDir(module_path)
+  return await runBackgroundProcess([await gradleWrapperCommand(cwd), ...args], { cwd, timeoutMs: 120000, trimOutput: 12000 })
 }
 
 function assertNonPlanningRole(agentRole: string) {

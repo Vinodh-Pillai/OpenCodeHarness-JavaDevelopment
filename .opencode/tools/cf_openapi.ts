@@ -28,7 +28,7 @@ export const validate = tool({
   async execute(args, context) {
     assertNonPlanningRole(getAgentRoleFromContext(context))
     const spec = requireHarnessPath(args.spec_path, args.project_root)
-    return await runProcess([platformCommand("npx"), "--yes", "@apidevtools/swagger-cli", "validate", spec], "OpenAPI command failed")
+    return await runProcess([platformCommand("npx"), "--yes", "@apidevtools/swagger-cli", "validate", spec])
   },
 })
 

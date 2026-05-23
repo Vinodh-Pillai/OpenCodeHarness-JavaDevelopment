@@ -1,48 +1,72 @@
-const fs = require("node:fs/promises")
-const path = require("node:path")
+const http = require("node:http")
 
-const root = path.resolve(__dirname, "..")
-const runtime = path.join(root, "project/.agent-runtime/current")
-const storePath = path.join(runtime, "scheduler/tasks.json")
+const api = process.env.CODEFACTORY_API_URL || "http://127.0.0.1:8711"
+const token = process.env.CODEFACTORY_API_TOKEN || "local-dev"
 
-async function readJson(file, fallback) {
-  try { return JSON.parse(await fs.readFile(file, "utf8")) } catch { return fallback }
-}
-
-async function writeJson(file, value) {
-  await fs.mkdir(path.dirname(file), { recursive: true })
-  await fs.writeFile(file, JSON.stringify(value, null, 2), "utf8")
+function request(path, body) {
+  const url = new URL(path, api)
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : undefined
+    const req = http.request(url, {
+      method: body ? "POST" : "GET",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        ...(data ? { "content-length": Buffer.byteLength(data) } : {}),
+      },
+    }, (res) => {
+      let text = ""
+      res.setEncoding("utf8")
+      res.on("data", (chunk) => { text += chunk })
+      res.on("end", () => {
+        const parsed = text ? JSON.parse(text) : {}
+        if (res.statusCode < 200 || res.statusCode >= 300) reject(new Error(`${path} ${res.statusCode}: ${text}`))
+        else resolve(parsed)
+      })
+    })
+    req.on("error", reject)
+    if (data) req.write(data)
+    req.end()
+  })
 }
 
 async function main() {
-  const taskId = "smoke-staff-to-developer"
-  const store = { runs: { "smoke-run": { run_id: "smoke-run", selected_folder: ".", status: "active" } }, tasks: {}, handoffs: {}, attempts: {}, events: [], workers: {}, scheduler_state: {} }
-  store.tasks[taskId] = { task_id: taskId, run_id: "smoke-run", parent_task_id: "smoke-parent", role: "developer", selected_folder: ".", status: "ready", attempt: 0, max_retries: 2, required_action: "Implement scheduler smoke fixture", acceptance_criteria: ["claim, heartbeat, stale requeue"], metadata: {} }
-  await writeJson(storePath, store)
-  const claimed = await readJson(storePath, {})
-  const task = claimed.tasks[taskId]
-  if (task.status !== "ready") throw new Error("task was not ready")
-  task.status = "running"
-  task.claim_id = "claim-smoke"
-  task.worker_id = "worker-smoke"
-  task.session_id = "developer-smoke"
-  task.attempt = 1
-  task.started_at = new Date().toISOString()
-  task.heartbeat_at = task.started_at
-  claimed.attempts[`${taskId}-1`] = { task_id: taskId, attempt: 1, claim_id: task.claim_id, session_id: task.session_id, status: "running", files_touched: [], commands_run: ["node tools/smoke_scheduler_runtime.js"], artifacts: [] }
-  await writeJson(storePath, claimed)
-  const stale = await readJson(storePath, {})
-  const staleTask = stale.tasks[taskId]
-  staleTask.metadata.retry_context = { previous_attempt: staleTask.attempt, claim_id: staleTask.claim_id, session_id: staleTask.session_id, last_heartbeat: staleTask.heartbeat_at, failure_class: "stuck_subagent", bounded_logs: "smoke stale lease", recommended_strategy: "restart with prior attempt context", artifacts: [] }
-  staleTask.status = "ready"
-  staleTask.claim_id = null
-  staleTask.worker_id = null
-  staleTask.session_id = null
-  await writeJson(storePath, stale)
-  const finalStore = await readJson(storePath, {})
-  if (finalStore.tasks[taskId].status !== "ready") throw new Error("stale task was not requeued")
-  if (finalStore.tasks[taskId].metadata.retry_context.previous_attempt !== 1) throw new Error("retry context missing previous attempt")
-  console.log("scheduler smoke passed: ready -> running -> ready with retry context")
+  const suffix = Date.now()
+  const taskId = `smoke-postgres-${suffix}`
+  const enqueue = await request("/tasks/enqueue", {
+    run_id: `smoke-run-${suffix}`,
+    task_id: taskId,
+    parent_task_id: "smoke-parent",
+    from_agent: "staff-engineer",
+    to_agent: "developer",
+    role: "developer",
+    selected_folder: ".",
+    workflow_stage: "developer_ready_story",
+    next_workflow_stage: "implementation",
+    required_action: "Postgres scheduler smoke fixture",
+    acceptance_criteria: ["Given an enqueued task, when claimed, then it is running in PostgreSQL"],
+    orchestration_receipt: "smoke-receipt",
+  })
+  if (!enqueue.ok || enqueue.started !== false) throw new Error("enqueue did not create ready unstarted task")
+
+  const claim = await request("/tasks/claim", {
+    task_id: taskId,
+    agent_role: "developer",
+    worker_id: `worker-smoke-${suffix}`,
+    claim_id: `claim-smoke-${suffix}`,
+    session_id: `developer-smoke-${suffix}`,
+  })
+  if (!claim.ok || claim.claim?.task?.status !== "running") throw new Error("claim did not move task to running")
+
+  const complete = await request("/tasks/complete", {
+    task_id: taskId,
+    claim_id: `claim-smoke-${suffix}`,
+    status: "completed",
+    summary: "Postgres scheduler smoke completed",
+  })
+  if (!complete.ok || complete.result?.task?.status !== "done") throw new Error("complete did not move task to done")
+
+  console.log("postgres scheduler smoke passed: ready -> running -> done")
 }
 
 main().catch((error) => {

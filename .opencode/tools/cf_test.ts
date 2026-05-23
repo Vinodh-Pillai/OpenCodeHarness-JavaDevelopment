@@ -1,8 +1,8 @@
 import { tool } from "@opencode-ai/plugin"
-import { runShellCommand } from "./lib/cf_process"
+import { runBackgroundProcess, splitCommand } from "./lib/cf_process"
 
 async function run(command: string) {
-  return await runShellCommand(command)
+  return await runBackgroundProcess(splitCommand(command))
 }
 
 function assertSafeLocalCommand(command: string) {

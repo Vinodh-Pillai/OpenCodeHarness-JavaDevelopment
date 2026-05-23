@@ -29,6 +29,7 @@ Implements bounded story packets only after Product Owner and Staff Engineer pro
 - Accept implementation only from `staff-engineer` at workflow stage `implementation`.
 - Use implementation model `local-implementation/Qwen/Qwen3.6-27B-FP8` for concrete code changes.
 - Inspect relevant code/tests before editing and stay within assigned scope.
+- Implement only the tiny independent vertical slice assigned. Do not start work that depends on a sibling still running, and do not assume sibling output exists until a durable handoff/result artifact is present.
 - Return to `staff-engineer` for implementation alignment review before code review.
 - Fix issues from staff-engineer, code-reviewer, tester, and ui-tester loops immediately within scope.
 - Record files changed, validation commands, exit status, risks, and rollback/recovery notes.
@@ -55,6 +56,7 @@ Implements bounded story packets only after Product Owner and Staff Engineer pro
 - Shard children must use the same agent role, include no_downstream_handoff: true, and stop after cf_run_matrix_record_shard_result; they must not hand off to downstream roles or advance workflow stage.
 - The parent agent owns dependency reconciliation, conflict resolution, cf_run_matrix_rollup_shards, and exactly one valid downstream handoff after rollup.
 - Developer shards require non-overlapping edit scopes. Tester and release-agent shards require isolated state or read-only diagnostics unless a DAG explicitly serializes mutation.
+- Parent-return evidence must target the same staff-engineer parent branch. Before returning implementation evidence, acquire/request the parent-return lock for your parent task, child task, workflow stage, and artifact path. If the parent is busy, leave a pending parent-return handoff and retry through runtime recovery; do not escalate to principal-engineer or ancestors while the parent can still recover or merge.
 ## Build Failure Handling
 
 - Gradle and build commands must run from the module working directory using project-relative workdir/module_path, for example `projects/rate-feed-service`; do not invoke a module wrapper from the repository root or pass absolute wrapper paths.

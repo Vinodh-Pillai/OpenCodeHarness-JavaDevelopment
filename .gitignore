@@ -18,6 +18,13 @@ Thumbs.db
 project/.agent-runtime/archive/
 project/.agent-runtime/current/outbox/*.json
 project/.agent-runtime/current/archive/pushed-events/*.json
+project/.agent-runtime/current/dashboard/task-matrix.json
+project/.agent-runtime/current/artifacts/
+project/.agent-runtime/current/results/
+project/.agent-runtime/current/scheduler/
+project/.agent-runtime/current/project-registry.json
+.agent-runtime/
+tmp_first.txt
 
 codefactory-platform/.venv/
 __pycache__/

@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { runRequired } from "./lib/cf_process"
+import { runBackgroundProcess } from "./lib/cf_process"
 
 function assertDockerPath(input: string) {
   if (!input || input.includes("..") || /^[a-zA-Z]:[\\/]/.test(input) || input.startsWith("/")) throw new Error("Docker paths must be project-relative")
@@ -14,7 +14,7 @@ export const build = tool({
     context_path: tool.schema.string().default("."),
   },
   async execute(args) {
-    return await runRequired(["docker", "build", "-f", assertDockerPath(args.dockerfile), "-t", args.tag, assertDockerPath(args.context_path)], "Docker command")
+    return await runBackgroundProcess(["docker", "build", "-f", assertDockerPath(args.dockerfile), "-t", args.tag, assertDockerPath(args.context_path)])
   },
 })
 
@@ -27,7 +27,7 @@ export const compose_up = tool({
   async execute(args) {
     const command = ["docker", "compose", "-f", assertDockerPath(args.compose_file), "up", "-d"]
     if (args.service) command.push(args.service)
-    return await runRequired(command, "Docker compose command")
+    return await runBackgroundProcess(command)
   },
 })
 

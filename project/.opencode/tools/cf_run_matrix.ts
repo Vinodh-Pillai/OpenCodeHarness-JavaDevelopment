@@ -317,54 +317,6 @@ export const upsert_task = tool({
   },
 })
 
-export const record_handoff = tool({
-  description: "Record a structured handoff between agents under the selected folder. Required fields: team_id, scope, expectations, artifact_paths, acceptance_criteria. Optional with [] default: contracts, happy_paths, edge_cases. Format arrays as JSON: [\"item1\", \"item2\"]. Always include orchestration_receipt from evaluate_transition.",
-  args: {
-    selected_folder: tool.schema.string().describe("Project-relative selected folder path. Example: \"project\"."),
-    task_id: tool.schema.string().describe("Unique task identifier string."),
-    from_agent: tool.schema.string().describe("Role of the agent sending the handoff, e.g. \"developer\"."),
-    to_agent: tool.schema.string().describe("Role of the receiving agent, e.g. \"staff-engineer\"."),
-    summary: tool.schema.string().describe("One-line summary of what was accomplished and why handoff is needed."),
-    required_action: tool.schema.string().describe("What the receiver must do next, including scoping details."),
-    evidence: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of artifact paths serving as evidence. Use [] if none. Example: [\"docs/api.md\", \"tests/results.xml\"]."),
-    blockers: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of blocker descriptions. Use [] if none."),
-    workflow_stage: tool.schema.enum(workflowStageValues).describe("Current workflow stage before transition, e.g. \"intake\"."),
-    next_workflow_stage: tool.schema.enum(workflowStageValues).describe("Target workflow stage, e.g. \"delegated_to_primary_planner\"."),
-    team_id: tool.schema.string().describe("Team identifier, e.g. \"wcpe\"."),
-    scope: tool.schema.string().describe("Free-text scope summary of what this handoff covers."),
-    expectations: tool.schema.string().describe("What success looks like for the receiver's work."),
-    artifact_paths: tool.schema.array(tool.schema.string()).describe("JSON array of project-relative artifact paths. Required. Example: [\"docs/impl-plan.md\"]."),
-    acceptance_criteria: tool.schema.array(tool.schema.string()).describe("JSON array of Given/When/Then acceptance criteria. Required."),
-    contracts: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of contract spec paths. Default []. Example: [\"rate-feed-service REST API contract\"]. Omit or set [] if no contracts changed."),
-    happy_paths: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of happy-path scenario descriptions. Default []. Omit or set [] if none."),
-    edge_cases: tool.schema.array(tool.schema.string()).default([]).describe("JSON array of edge-case descriptions. Default []. Omit or set [] if none."),
-    reinitiation_reason: tool.schema.string().default("").describe("Machine-readable reason why this task was reinitiated. Use empty string \"\" for new work."),
-    from_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("running").describe("Current status of the sender task. Default: \"running\"."),
-    to_status: tool.schema.enum(["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]).default("handoff").describe("Target status for the handoff. Default: \"handoff\"."),
-    override_artifact: tool.schema.string().optional().describe("Consensus artifact path that overrides transition restrictions. Only for principal-engineer granted overrides."),
-    orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required before every handoff."),
-  },
-  async execute(args) {
-    requireOrchestrationReceipt(args.orchestration_receipt, "handoff", { task_id: args.task_id, action: "record_handoff", from_role: args.from_agent, to_role: args.to_agent })
-    requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
-    const projectRoot = resolveProjectRoot(args.selected_folder)
-    requireHandoffPayloadPaths(projectRoot, args as Record<string, unknown>)
-    const { matrixPath, matrix } = await readMatrix(projectRoot)
-    requireNoShardHandoff(matrix, args.task_id)
-    const actualFromStatus = requireRunningForHandoff(matrix, args.task_id, args.from_agent, args.from_status as Status | undefined)
-    requireTransition(actualFromStatus, args.to_status, args.from_agent, args.override_artifact)
-    requireStageTransition(args.workflow_stage as WorkflowStage, args.next_workflow_stage as WorkflowStage, args.from_agent, args.override_artifact)
-    for (const field of ["team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria"] as const) requireNonEmpty(args[field], field)
-    await writeMatrix(matrixPath, matrix)
-    const dir = toRuntimePath(projectRoot, `.agent-runtime/current/handoffs/pending/${args.task_id}`)
-    await ensureDir(dir)
-    const path = `${dir}/${Date.now()}-${args.from_agent}-to-${args.to_agent}.json`
-    const body = { ...args, from_status: actualFromStatus, lifecycle_status: "pending", created_at: new Date().toISOString() }
-    await Bun.write(path, JSON.stringify(body, null, 2))
-    return JSON.stringify({ path, body }, null, 2)
-  },
-})
-
 export const record_handoff_and_start = tool({
   description: "Atomically record a handoff and advance the allowed direct receiver to running. Required fields: team_id, scope, expectations, artifact_paths, acceptance_criteria. Optional with [] default: contracts, happy_paths, edge_cases. Always include orchestration_receipt from evaluate_transition.",
   args: {

@@ -56,13 +56,12 @@ Commands are convenience entry points. They do not replace task packets, runtime
 ### `cf-runtime-push`
 
 - Default agent: `runtime-maintainer`
-- Purpose: push local file-backed outbox events to the backend/PostgreSQL path when configuration becomes available.
-- Mutates runtime state: yes, by posting pending outbox JSON events and archiving successful pushes.
-- Required configuration: `project/.agent-runtime/current/runtime-config.json` with `backend.enabled: true`, plus `CODEFACTORY_API_URL` and `CODEFACTORY_API_TOKEN`.
-- If configuration is missing or disabled: report pending count and stop without backend/PostgreSQL calls.
-- Required output: pushed count, archived count, failed count, pending count, archive paths, and receipt ids.
-- Archive path: `project/.agent-runtime/current/archive/pushed-events/`.
-- Stop condition: backend config missing, backend rejects an event, or local outbox cannot be read.
+- Purpose: report PostgreSQL-native runtime status.
+- Mutates runtime state: no.
+- Required configuration: PostgreSQL-backed runtime defaults or `CODEFACTORY_PG_URL` override.
+- If configuration is missing or disabled: report that PostgreSQL runtime is unreachable.
+- Required output: runtime mode, selected folder, pushed `0`, archived `0`, pending `0`, and confirmation that runtime writes go through `/runtime/outbox`.
+- Stop condition: status reported or PostgreSQL runtime is unreachable.
 
 ## Existing Harness Commands
 
