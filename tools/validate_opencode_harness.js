@@ -552,7 +552,7 @@ function validateSchedulerRuntime() {
   for (const required of ["/api/logs", "empty_reason", "payload_log", "chat_log", "newest below", "grid-template-areas:'runs flow details'", "flowPanel .lane", "no child output yet; supervisor lifecycle logs are on stderr", "reset_runtime_mirror", "/api/runtime/reset-mirror", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log"]) {
     assert(app.includes(required), `app.py: missing real worker log API behavior ${required}`)
   }
-  for (const required of ["run_archives", "archive_agent_folders", ".agent-archive", "active_runs", "completed_runs", "Completed Run - Success", "Completed Run - Failure", "status='completed'", "outcome must be success or failure", "/runtime/archive-run"]) {
+  for (const required of ["run_archives", "archive_agent_folders", ".agent-archive", "active_runs", "completed_runs", "Completed Run", "group('Success'", "group('Failure'", "status='completed'", "outcome must be success or failure", "/runtime/archive-run"]) {
     assert(app.includes(required), `app.py: missing run archive behavior ${required}`)
   }
   const schema = readText("codefactory-platform/backend/schema.sql")
