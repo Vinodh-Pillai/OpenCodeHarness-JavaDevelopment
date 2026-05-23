@@ -63,3 +63,9 @@ Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override 
 9. Worker completes with result, next handoff, blocker, or failure.
 10. Scheduler reaps stale workers, records retry context, releases locks, and requeues while retries remain.
 11. Worker process rows record supervisor and child PIDs; stop/reap paths terminate the child process tree so stopped loops do not leave orphaned OpenCode workers.
+
+## Run Archive
+
+Use `cf_runtime_archive_run` or `POST /runtime/archive-run` after a run has a final outcome. The archive action marks the PostgreSQL `runs` row as `status=completed` with `outcome=success|failure`, writes a `run_archives` row, records a `run_archive` outbox event, and moves selected-folder directories matching `.agent-*` into `.agent-archive/<success|failure>/<run_id>/<timestamp>/`.
+
+Old runs remain in PostgreSQL for analysis. The command deck groups them as `Active Run`, `Completed Run - Success`, and `Completed Run - Failure` collapsed panels so failed and successful histories stay available without cluttering the active-run view.

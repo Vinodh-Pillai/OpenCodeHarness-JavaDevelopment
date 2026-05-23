@@ -527,7 +527,7 @@ function validateSchedulerRuntime() {
     assert(!exists(removedPlugin), `${removedPlugin}: safety-net plugin must remain removed; prose rules and code validators are the enforcement boundary`)
   }
   const runtimeTool = readText("project/.opencode/tools/cf_runtime.ts")
-  for (const required of ["enqueue_task", "heartbeat_task", "complete_task", "reap_stale_tasks", "acquire_parent_return_lock", "/tasks/enqueue", "/tasks/heartbeat", "/tasks/complete", "/scheduler/reap-stale", "/parent-return/lock", "started: false", "receiver worker must claim before started/running evidence exists", "Mission/run id chosen by the LLM from request context", "run_id is required", "Defaults to the current OpenCode session cwd"]) {
+  for (const required of ["enqueue_task", "heartbeat_task", "complete_task", "reap_stale_tasks", "acquire_parent_return_lock", "archive_run", "/tasks/enqueue", "/tasks/heartbeat", "/tasks/complete", "/scheduler/reap-stale", "/parent-return/lock", "/runtime/archive-run", "started: false", "receiver worker must claim before started/running evidence exists", "Mission/run id chosen by the LLM from request context", "run_id is required", "Defaults to the current OpenCode session cwd"]) {
     assert(runtimeTool.includes(required), `project/.opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
     assert(readText("global/.config/opencode/tools/cf_runtime.ts").includes(required), `global/.config/opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
   }
@@ -551,6 +551,13 @@ function validateSchedulerRuntime() {
   }
   for (const required of ["/api/logs", "empty_reason", "payload_log", "chat_log", "newest below", "grid-template-areas:'runs flow details'", "flowPanel .lane", "no child output yet; supervisor lifecycle logs are on stderr", "reset_runtime_mirror", "/api/runtime/reset-mirror", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log"]) {
     assert(app.includes(required), `app.py: missing real worker log API behavior ${required}`)
+  }
+  for (const required of ["run_archives", "archive_agent_folders", ".agent-archive", "active_runs", "completed_runs", "Completed Run - Success", "Completed Run - Failure", "status='completed'", "outcome must be success or failure", "/runtime/archive-run"]) {
+    assert(app.includes(required), `app.py: missing run archive behavior ${required}`)
+  }
+  const schema = readText("codefactory-platform/backend/schema.sql")
+  for (const required of ["run_archives", "completed_at", "archived_at", "outcome", "idx_runs_status_outcome"]) {
+    assert(schema.includes(required), `schema.sql: missing run archive schema ${required}`)
   }
   const daemons = readText("codefactory-platform/backend/runtime_daemons.js")
   for (const required of ["runtime_watchdog.js", "runtime-watchdog", "setImmediate(() => process.exit(0))", "runtimeRoot(selectedFolderPath)", "request-restart", "restart-request.json", "restart-async", "restart-child", "restart-ops", "helper_pid", "timeout_seconds"]) {

@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -91,6 +92,12 @@ def to_json(value):
 
 def rows(cursor):
     return [dict(row) for row in cursor.fetchall()]
+
+
+def safe_name(value):
+    text = str(value or "run").strip()
+    safe = "".join(char if char.isalnum() or char in {"-", "_", "."} else "-" for char in text)
+    return safe.strip(".-") or "run"
 
 
 def write_json(path, value):
@@ -547,12 +554,20 @@ def scheduler_view():
             worker["stdout_log"] = metadata.get("stdout_log") or f".agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stdout.log"
             worker["stderr_log"] = metadata.get("stderr_log") or f".agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stderr.log"
         scheduler = rows(conn.execute("select * from scheduler_state order by updated_at desc limit 10"))
+        run_rows = rows(conn.execute("select * from runs order by created_at desc limit 200"))
+        archives = rows(conn.execute("select * from run_archives order by created_at desc limit 200"))
         return {
             "ok": True,
             "source_of_truth": "postgres",
             "scheduler_state": scheduler[0] if scheduler else {},
             "router_state": rows(conn.execute("select * from scheduler_state where scheduler_id='handoff-router' order by updated_at desc limit 1")),
-            "runs": rows(conn.execute("select * from runs order by created_at desc limit 100")),
+            "runs": run_rows,
+            "active_runs": [run for run in run_rows if run.get("status") == "active"],
+            "completed_runs": {
+                "success": [run for run in run_rows if run.get("status") == "completed" and run.get("outcome") == "success"],
+                "failure": [run for run in run_rows if run.get("status") == "completed" and run.get("outcome") == "failure"],
+            },
+            "archives": archives,
             "tasks": load_task_queue(conn),
             "handoffs": rows(conn.execute("select * from handoffs order by created_at desc limit 500")),
             "attempts": rows(conn.execute("select * from task_attempts order by started_at desc limit 500")),
@@ -576,7 +591,11 @@ def dashboard_html():
     html = html.replace('<section class="panel detailsGrid">', '<section class="panel detailsGrid detailsPanel">')
     html = html.replace("<select id=\"stream\"><option value=\"stdout\">stdout</option><option value=\"stderr\">stderr</option></select>", "<div class=\"logToolbar\"><select id=\"stream\"><option value=\"stdout\">stdout</option><option value=\"stderr\">stderr</option></select><span id=\"logHint\" class=\"logHint\">select a worker</span></div>")
     html = html.replace("function esc(v){return String(v??'').replace", "function meta(o){if(!o)return {};if(typeof o==='object')return o;try{return JSON.parse(o)}catch{return {}}}function esc(v){return String(v??'').replace")
+    html = html.replace("const runs=state.runs||[],tasks=state.tasks||[],workers=state.workers||[];", "const runs=state.runs||[],tasks=state.tasks||[],workers=state.workers||[],activeRuns=state.active_runs||runs.filter(r=>r.status==='active'),completed=state.completed_runs||{success:[],failure:[]};")
     html = html.replace("el.innerHTML=`<div class=\"title\">${esc(r.run_id)}</div><div class=\"meta\">iteration ${r.iteration||1} · ${tasks.length} tasks · ${active} active<br>${esc(r.selected_folder||'')}</div><span class=\"pill\">visioner ${esc(r.visioner_task_id||'n/a')}</span>`;", "const m=meta(r.metadata);el.innerHTML=`<div class=\"title\">${esc(m.display_name||r.run_id)}</div><div class=\"meta\">iteration ${r.iteration||1} · ${tasks.length} tasks · ${active} active<br>${esc(r.selected_folder||'')}</div><span class=\"pill\">${esc(m.work_label||'positive work')}</span> <span class=\"pill\">visioner ${esc(r.visioner_task_id||'n/a')}</span>`;")
+    html = html.replace("runs.forEach(r=>{const el=document.createElement('div');el.className='runCard'", "function runSection(title,list,open=true){const wrap=document.createElement('details');wrap.open=open;wrap.className='runGroup';wrap.innerHTML=`<summary>${esc(title)} (${list.length})</summary>`;const box=document.createElement('div');box.className='stack';wrap.appendChild(box);list.forEach(r=>{const el=document.createElement('div');el.className='runCard'")
+    html = html.replace("runsEl.appendChild(el)})}", "box.appendChild(el)});runsEl.appendChild(wrap)}runSection('Active Run',activeRuns,true);runSection('Completed Run - Success',completed.success||[],false);runSection('Completed Run - Failure',completed.failure||[],false)}")
+    html = html.replace(".panelHead h2{font-size:14px;margin:0;text-transform:uppercase;letter-spacing:1.4px}", ".panelHead h2{font-size:14px;margin:0;text-transform:uppercase;letter-spacing:1.4px}.runGroup{margin-bottom:12px}.runGroup summary{cursor:pointer;color:var(--cyan);font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:8px 0}")
     html = html.replace("</div><pre id=\"log\" class=\"logBox\"></pre></section>", "<div class=\"sectionTitle\">Live Output</div><pre id=\"log\" class=\"logBox empty\">Select a worker to view live stdout/stderr.</pre></div></section>")
     html = html.replace("graph.innerHTML=`<div class=\"lane\">${tasks.map(t=>`<div class=\"node ${cls(t.status)}\" data-task=\"${esc(t.task_id)}\"><span class=\"nodeStatus\"></span><div class=\"nodeRole\">${esc(t.role)}</div><div class=\"nodeTask\">${esc(t.task_id)}</div><div class=\"meta\">${esc(t.workflow_stage||'')} -> ${esc(t.next_workflow_stage||'')}<br>attempt ${esc(t.attempt||0)} · ${esc(t.status)}</div></div>`).join('')}</div>`;", "const ordered=[...tasks].sort((a,b)=>((a.parent_task_id?1:0)-(b.parent_task_id?1:0))||String(a.created_at||'').localeCompare(String(b.created_at||'')));graph.innerHTML=`<div class=\"lane\">${ordered.map(t=>{const w=state.workers.find(x=>x.task_id===t.task_id);return `<div class=\"node ${cls(t.status)} ${selectedWorker&&w?.worker_id===selectedWorker?'selected':''}\" data-task=\"${esc(t.task_id)}\"><span class=\"nodeStatus\"></span><div class=\"nodeRole\">${esc(t.role)}</div><div class=\"nodeTask\">${esc(t.task_id)}</div><div class=\"meta\">${esc(t.workflow_stage||'')} -> ${esc(t.next_workflow_stage||'')}<br>attempt ${esc(t.attempt||0)} · ${esc(t.status)}</div></div>`}).join('')}</div>`;")
     html = html.replace(".node.done .nodeStatus{background:var(--blue);color:var(--blue)}", ".node.done .nodeStatus{background:var(--blue);color:var(--blue)}.node.selected{outline:2px solid var(--pink);box-shadow:0 0 0 1px #ff3df266,0 18px 42px #ff3df222}")
@@ -599,6 +618,47 @@ def reset_runtime_mirror():
     for child in RUNTIME.glob("sessions/*/*.json"):
         child.unlink(missing_ok=True)
     return {"ok": True, "cleared": ["scheduler/prompts/*.md", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log", "handoffs/*.json", "sessions/*/*.json"], "source_of_truth": "postgres_preserved"}
+
+
+def archive_agent_folders(selected_folder, run_id, outcome):
+    selected = Path(resolve_selected_folder(selected_folder)).resolve()
+    archive_root = selected / ".agent-archive" / outcome / safe_name(run_id) / time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    archived = []
+    for child in selected.iterdir():
+        if not child.is_dir() or not child.name.startswith(".agent-") or child.name == ".agent-archive":
+            continue
+        target = archive_root / child.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            target = archive_root / f"{child.name}-{uuid.uuid4().hex[:8]}"
+        shutil.move(str(child), str(target))
+        archived.append({"from": child.name, "to": selected_relative(target, selected)})
+    return archived
+
+
+def archive_run(body):
+    run_id = body.get("run_id")
+    outcome = body.get("outcome")
+    if not run_id:
+        raise ValueError("run_id is required")
+    if outcome not in {"success", "failure"}:
+        raise ValueError("outcome must be success or failure")
+    with connect() as conn:
+        run = conn.execute("select * from runs where run_id=%s", [run_id]).fetchone()
+        if not run:
+            raise ValueError(f"run not found: {run_id}")
+        selected_folder = body.get("selected_folder") or run["selected_folder"]
+        archived = archive_agent_folders(selected_folder, run_id, outcome)
+        archive_id = body.get("archive_id") or f"archive-{uuid.uuid4()}"
+        summary = body.get("summary") or f"Run archived as {outcome}"
+        metadata = {"source_of_truth": "postgres", "archive_agent_folders": True, **(body.get("metadata") or {})}
+        conn.execute("update runs set status='completed', outcome=%s, completed_at=coalesce(completed_at, now()), archived_at=now(), metadata=metadata || %s::jsonb where run_id=%s", [outcome, json.dumps({"archive_id": archive_id, "archive_outcome": outcome}), run_id])
+        conn.execute("insert into run_archives(archive_id, run_id, outcome, selected_folder, archived_paths, summary, metadata) values (%s,%s,%s,%s,%s::jsonb,%s,%s::jsonb) on conflict (archive_id) do update set archived_paths=excluded.archived_paths, summary=excluded.summary, metadata=excluded.metadata", [archive_id, run_id, outcome, str(Path(selected_folder).resolve()), json.dumps(archived), summary, json.dumps(metadata)])
+        conn.execute("insert into runtime_outbox_events(event_id, run_id, event_type, payload, status, persisted_at) values (%s,%s,'run_archive',%s::jsonb,'queued',now())", [f"evt-{uuid.uuid4()}", run_id, json.dumps({"run_id": run_id, "outcome": outcome, "archived_paths": archived, "summary": summary})])
+        mirror_dashboard(conn)
+        archive = conn.execute("select * from run_archives where archive_id=%s", [archive_id]).fetchone()
+        updated = conn.execute("select * from runs where run_id=%s", [run_id]).fetchone()
+        return {"run": dict(updated), "archive": dict(archive), "archived_paths": archived}
 
 
 def legacy_dashboard_html():
@@ -724,6 +784,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, {"ok": False, "error": str(exc)})
                 return
             self._send(409 if error else 200, {"ok": not error, "lock": result, "error": error})
+            return
+        if parsed.path == "/runtime/archive-run":
+            try:
+                self._send(200, {"ok": True, "result": archive_run(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
             return
         self._send(404, {"ok": False, "error": "not found"})
 

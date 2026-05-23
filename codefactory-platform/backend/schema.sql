@@ -86,7 +86,24 @@ alter table runs add column if not exists root_task_id text;
 alter table runs add column if not exists iteration integer not null default 1;
 alter table runs add column if not exists visioner_task_id text;
 alter table runs add column if not exists previous_run_id text;
+alter table runs add column if not exists completed_at timestamptz;
+alter table runs add column if not exists archived_at timestamptz;
+alter table runs add column if not exists outcome text;
 create index if not exists idx_runs_visioner_iteration on runs(visioner_task_id, iteration);
+
+create table if not exists run_archives (
+  archive_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  outcome text not null,
+  selected_folder text not null,
+  archived_paths jsonb not null default '[]'::jsonb,
+  summary text not null default '',
+  created_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create index if not exists idx_run_archives_run_id on run_archives(run_id);
+create index if not exists idx_runs_status_outcome on runs(status, outcome);
 
 create table if not exists tasks (
   task_id text primary key,
