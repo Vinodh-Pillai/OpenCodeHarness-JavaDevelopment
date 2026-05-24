@@ -53,9 +53,26 @@ export async function runBackgroundProcess(args: string[], options: ProcessOptio
 
 export function platformCommand(command: string) {
   if (process.platform === "win32" && !command.endsWith(".exe") && !command.endsWith(".cmd") && !command.endsWith(".bat")) {
-    if (["docker", "kubectl", "npx", "npm", "pnpm", "yarn", "gradle", "trivy", "syft"].includes(command)) return `${command}.cmd`
+    if (["docker", "kubectl", "npx", "npm", "pnpm", "yarn", "gradle", "trivy", "syft"].includes(command)) return resolveWindowsCommand(command)
   }
   return command
+}
+
+function resolveWindowsCommand(command: string) {
+  for (const extension of [".exe", ".cmd", ".bat"]) {
+    const candidate = `${command}${extension}`
+    if (commandExistsOnPath(candidate)) return candidate
+  }
+  return `${command}.cmd`
+}
+
+function commandExistsOnPath(command: string) {
+  const pathEnv = process.env.PATH || ""
+  const separator = process.platform === "win32" ? ";" : ":"
+  return pathEnv.split(separator).some((entry) => {
+    if (!entry) return false
+    return Bun.file(`${entry.replace(/[\\/]$/, "")}/${command}`).exists()
+  })
 }
 
 function rejectShellWrapper(args: string[]) {
