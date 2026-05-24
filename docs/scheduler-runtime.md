@@ -10,7 +10,7 @@ Run local/dev Postgres in the connected Kubernetes cluster:
 kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml
 ```
 
-The default database URL is `postgresql://codefactory@192.168.4.102:30432/codefactory`, exposed by the `codefactory-postgres` NodePort service in the `codefactory-dev` namespace.
+The default database URL is `postgresql://codefactory@192.168.4.102:30432/codefactory`, exposed by the `codefactory-postgres` NodePort service in the `codefactory-dev` namespace. Set `CODEFACTORY_PG_READONLY_URL` to the same value for read-only inspection tools unless a separate read-only database user is provisioned.
 
 For isolated offline development, explicitly override `CODEFACTORY_PG_URL` to another PostgreSQL instance:
 

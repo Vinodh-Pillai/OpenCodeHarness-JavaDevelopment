@@ -34,6 +34,8 @@ function Stop-CodeFactoryDaemons {
 
 function Start-CodeFactoryDaemons {
   $env:CODEFACTORY_SELECTED_FOLDER = $SelectedFolder
+  $env:CODEFACTORY_PG_URL = "postgresql://codefactory@192.168.4.102:30432/codefactory"
+  $env:CODEFACTORY_PG_READONLY_URL = "postgresql://codefactory@192.168.4.102:30432/codefactory"
   $backend = Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/app.py") -WorkingDirectory $Root -WindowStyle Hidden -PassThru
   $scheduler = Start-Process -FilePath "node" -ArgumentList @("codefactory-platform/backend/scheduler_daemon.js") -WorkingDirectory $Root -WindowStyle Hidden -PassThru
   $watchdog = Start-Process -FilePath "node" -ArgumentList @("codefactory-platform/backend/runtime_watchdog.js") -WorkingDirectory $Root -WindowStyle Hidden -PassThru
