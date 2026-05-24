@@ -217,6 +217,32 @@ def copytree_best_effort(source, target):
     return skipped
 
 
+def rmtree_best_effort(path):
+    skipped = []
+    root = Path(path).resolve()
+    if not root.exists():
+        return skipped
+    for root_dir, dir_names, file_names in os.walk(root, topdown=False):
+        root_path = Path(root_dir)
+        for name in file_names:
+            target = root_path / name
+            try:
+                target.unlink(missing_ok=True)
+            except OSError as exc:
+                skipped.append({"path": str(target), "error": str(exc)})
+        for name in dir_names:
+            target = root_path / name
+            try:
+                target.rmdir()
+            except OSError as exc:
+                skipped.append({"path": str(target), "error": str(exc)})
+    try:
+        root.rmdir()
+    except OSError as exc:
+        skipped.append({"path": str(root), "error": str(exc)})
+    return skipped
+
+
 def selected_runtime_root(selected_folder=None):
     folder = Path(selected_folder or DEFAULT_SELECTED_FOLDER).resolve()
     return folder / ".agent-runtime" / "current"
@@ -1099,11 +1125,28 @@ def delete_run(body):
             raise ValueError(f"selected folder has active run {active_other['run_id']}; pass force=true to delete shared runtime files")
         backup = backup_current_runtime(selected_folder, run_id, "delete-run")
         current = selected_runtime_root(resolve_selected_folder(selected_folder))
+        for table in [
+            "task_events",
+            "task_artifacts",
+            "task_failures",
+            "task_locks",
+            "parent_return_locks",
+            "task_attempts",
+            "handoffs",
+            "worker_processes",
+            "tasks",
+            "run_archives",
+        ]:
+            conn.execute(f"delete from {table} where run_id=%s", [run_id])
+        conn.execute("delete from orchestration_events where run_id=%s", [run_id])
+        conn.execute("delete from evidence_receipts where run_id=%s", [run_id])
+        conn.execute("delete from edit_locks where run_id=%s", [run_id])
+        conn.execute("delete from task_claims where run_id=%s", [run_id])
+        conn.execute("delete from runtime_outbox_events where run_id=%s", [run_id])
         deleted = conn.execute("delete from runs where run_id=%s returning run_id", [run_id]).fetchone()
         mark_dashboard_sync_pending(conn)
-        if current.exists():
-            shutil.rmtree(str(current))
-        return {"deleted_run_id": deleted["run_id"] if deleted else run_id, "backup": backup, "deleted_runtime_path": selected_relative(current, resolve_selected_folder(selected_folder)), "source_of_truth": "postgres"}
+        delete_skipped = rmtree_best_effort(current)
+        return {"deleted_run_id": deleted["run_id"] if deleted else run_id, "backup": backup, "deleted_runtime_path": selected_relative(current, resolve_selected_folder(selected_folder)), "delete_skipped": delete_skipped, "source_of_truth": "postgres"}
 
 
 def cleanup_selected_folder(body):
@@ -1129,14 +1172,15 @@ def cleanup_selected_folder(body):
         current = selected / ".agent-runtime" / "current"
         dag_current = selected / ".agent-dag" / "current"
         deleted = []
+        delete_skipped = []
         for target in [current, dag_current]:
             if target.exists():
-                shutil.rmtree(str(target))
+                delete_skipped.extend(rmtree_best_effort(target))
                 deleted.append(selected_relative(target, selected))
-        conn.execute("update runs set status='completed', outcome=coalesce(outcome,'failure'), completed_at=coalesce(completed_at, now()), metadata=metadata || %s::jsonb where run_id=%s", [json.dumps({"cleanup_selected_folder": True, "backup": backup, "preserve_postgres": True}), run_id])
-        conn.execute("insert into task_events(event_id, run_id, event_type, payload) values (%s,%s,'selected_folder_cleanup',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, json.dumps({"deleted": deleted, "backup": backup, "preserve_postgres": True})])
+        conn.execute("update runs set status='completed', outcome=coalesce(outcome,'failure'), completed_at=coalesce(completed_at, now()), metadata=metadata || %s::jsonb where run_id=%s", [json.dumps({"cleanup_selected_folder": True, "backup": backup, "preserve_postgres": True, "delete_skipped": delete_skipped}), run_id])
+        conn.execute("insert into task_events(event_id, run_id, event_type, payload) values (%s,%s,'selected_folder_cleanup',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, json.dumps({"deleted": deleted, "backup": backup, "preserve_postgres": True, "delete_skipped": delete_skipped})])
         mark_dashboard_sync_pending(conn)
-        return {"run_id": run_id, "deleted": deleted, "backup": backup, "source_of_truth": "postgres_preserved"}
+        return {"run_id": run_id, "deleted": deleted, "backup": backup, "delete_skipped": delete_skipped, "source_of_truth": "postgres_preserved"}
 
 
 def restore_run_files(body):
