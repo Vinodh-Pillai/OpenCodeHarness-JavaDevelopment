@@ -368,6 +368,7 @@ function validateRuntimeContractExpectations() {
   assert(app.includes("def missing_declared_artifacts"), "app.py: missing artifact existence gate for enqueue")
   assert(app.includes("missing_declared_artifacts(body, selected_folder)"), "app.py: enqueue validation must call artifact gate")
   assert(app.includes("missing declared artifacts"), "app.py: artifact gate must return explicit enqueue error")
+  assert(readText(".opencode/tools/cf_runtime.ts").includes("artifact_paths: tool.schema.array") && readText(".opencode/tools/cf_runtime.ts").includes("expected_artifacts: tool.schema.array"), "cf_runtime.ts: enqueue tool must expose artifact_paths and expected_artifacts so backend validation is tool-enforced")
   assert(readText("tools/smoke_scheduler_runtime.js").includes("artifact_paths"), "tools/smoke_scheduler_runtime.js: smoke must cover artifact-gated enqueue")
 
   assert(redis.includes('const DEFAULT_REDIS_URL = "redis://192.168.4.102:30379"'), "redis_accelerator.js: missing default Redis URL")
