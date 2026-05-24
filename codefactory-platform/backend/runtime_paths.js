@@ -2,10 +2,9 @@ const fs = require("node:fs")
 const path = require("node:path")
 
 const root = path.resolve(__dirname, "../..")
-const defaultSelectedFolder = "C:\\Users\\vinog\\Documents\\projects\\StickAnimation"
 
 function selectedFolder(value = process.env.CODEFACTORY_SELECTED_FOLDER) {
-  return path.resolve(value || defaultSelectedFolder)
+  return path.resolve(value || process.cwd() || process.env.CODEFACTORY_SELECTED_FOLDER)
 }
 
 function runtimeRoot(value = process.env.CODEFACTORY_SELECTED_FOLDER) {

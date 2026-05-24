@@ -18,6 +18,7 @@ const spawnGraceSeconds = Number(process.env.CODEFACTORY_WATCHDOG_SPAWN_GRACE_SE
 const noProgressSeconds = Number(process.env.CODEFACTORY_WATCHDOG_NO_PROGRESS_SECONDS || 300)
 const backendUrl = process.env.CODEFACTORY_BACKEND_URL || process.env.CODEFACTORY_API_URL || "http://127.0.0.1:8711"
 const connectionString = process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@192.168.4.102:30432/codefactory"
+const DEFAULT_MAX_RETRIES = Number(process.env.CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES || 10)
 
 async function append(message, extra = {}) {
   await fs.mkdir(logDir, { recursive: true })
@@ -75,6 +76,13 @@ async function recordFailure(client, task, failureClass, summary, strategy, boun
 }
 
 async function requeueOrBlock(client, task, failureClass, summary, strategy, boundedLogs = "") {
+  const alreadyTerminal = await client.query("select 1 from task_attempts where task_id=$1 and status in ('handoff','done','review','blocked','failed','cancelled') limit 1", [task.task_id])
+  if (alreadyTerminal.rows[0]) {
+    await client.query("update tasks set status=coalesce((select status from task_attempts where task_id=$1 and status in ('handoff','done','review','blocked','failed','cancelled') order by finished_at desc nulls last, started_at desc nulls last limit 1), status), claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, updated_at=now() where task_id=$1", [task.task_id])
+    await client.query("update worker_processes set status='stopped', stopped_at=coalesce(stopped_at, now()) where task_id=$1 and status in ('supervisor_spawned','running')", [task.task_id])
+    await append("skipped requeue for terminal attempt", { task_id: task.task_id, failure_class: failureClass, summary })
+    return
+  }
   await recordFailure(client, task, failureClass, summary, strategy, boundedLogs)
   const workerRows = (await client.query("select pid, metadata from worker_processes where task_id=$1 and status in ('supervisor_spawned','running')", [task.task_id])).rows
   for (const worker of workerRows) {
@@ -83,7 +91,7 @@ async function requeueOrBlock(client, task, failureClass, summary, strategy, bou
     if (metadata.supervisor_pid) killProcessTree(metadata.supervisor_pid)
   }
   const context = { failure_class: failureClass, summary, recommended_strategy: strategy, watchdog: true }
-  if (Number(task.attempt || 0) < Number(task.max_retries || 2)) {
+  if (Number(task.attempt || 0) < Number(task.max_retries || DEFAULT_MAX_RETRIES)) {
     await client.query("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', $2::jsonb), updated_at=now() where task_id=$1", [task.task_id, JSON.stringify(context)])
     await client.query("update handoffs set lifecycle_status='pending', claimed_at=null where task_id=$1 and lifecycle_status='claimed'", [task.task_id])
     await client.query("update worker_processes set status='stale', stopped_at=coalesce(stopped_at, now()) where task_id=$1 and status in ('supervisor_spawned','running')", [task.task_id])
@@ -128,10 +136,11 @@ async function checkDatabase() {
     for (const worker of workers) {
       const ageSeconds = Math.max(0, Math.floor((Date.now() - new Date(worker.started_at).getTime()) / 1000))
       const metadata = worker.metadata || {}
-      const stdout = await payloadLines(path.join(selectedFolderPath, metadata.stdout_log || `.agent-runtime/current/scheduler/logs/${worker.worker_id}.stdout.log`))
-      const stderr = await payloadLines(path.join(selectedFolderPath, metadata.stderr_log || `.agent-runtime/current/scheduler/logs/${worker.worker_id}.stderr.log`))
+      const selected = worker.selected_folder || selectedFolderPath
+      const stdout = await payloadLines(path.join(selected, metadata.stdout_log || `.agent-runtime/current/scheduler/logs/${worker.worker_id}.stdout.log`))
+      const stderr = await payloadLines(path.join(selected, metadata.stderr_log || `.agent-runtime/current/scheduler/logs/${worker.worker_id}.stderr.log`))
       const alive = await processAlive(worker.pid)
-      const task = { task_id: worker.task_id, run_id: worker.task_run_id || worker.run_id, attempt: worker.attempt || 0, max_retries: worker.max_retries || 2, heartbeat_at: worker.task_heartbeat_at }
+      const task = { task_id: worker.task_id, run_id: worker.task_run_id || worker.run_id, attempt: worker.attempt || 0, max_retries: worker.max_retries || DEFAULT_MAX_RETRIES, heartbeat_at: worker.task_heartbeat_at }
       if (["done", "handoff", "review", "blocked", "failed", "cancelled"].includes(worker.task_status)) {
         const metadata = worker.metadata || {}
         killProcessTree(metadata.child_pid || worker.pid)
@@ -152,7 +161,7 @@ async function checkDatabase() {
     const blocked = (await client.query("select * from tasks where status='blocked' and metadata->'blocked_context'->>'failure_class' in ('dependency_unavailable','stuck_subagent','missing_handoff','timeout','unknown') limit 100")).rows
     for (const task of blocked) {
       const context = task.metadata?.blocked_context || {}
-      if (Number(task.attempt || 0) < Number(task.max_retries || 2)) await requeueOrBlock(client, task, context.failure_class || "unknown", `blocked recoverable infrastructure failure: ${context.summary || 'no summary'}`, "retry after watchdog recovery")
+      if (Number(task.attempt || 0) < Number(task.max_retries || DEFAULT_MAX_RETRIES)) await requeueOrBlock(client, task, context.failure_class || "unknown", `blocked recoverable infrastructure failure: ${context.summary || 'no summary'}`, "retry after watchdog recovery")
       else {
         await client.query("update handoffs set lifecycle_status='failed', completed_at=coalesce(completed_at, now()) where task_id=$1 and lifecycle_status in ('pending','claimed')", [task.task_id])
         await append("remaining blocker", { task_id: task.task_id, failure_class: context.failure_class || "unknown", summary: context.summary || "no summary" })
@@ -161,10 +170,16 @@ async function checkDatabase() {
 
     const claimedHandoffs = (await client.query("select h.*, t.status as task_status, t.parent_task_id, t.attempt, t.max_retries from handoffs h join tasks t on t.task_id=h.task_id where h.lifecycle_status in ('pending','claimed') and t.status in ('running','handoff','ready','retrying') limit 200")).rows
     for (const handoff of claimedHandoffs) {
-      const sessionPath = path.join(runtime, "sessions", handoff.task_id, `${handoff.to_agent}.json`)
+      if (handoff.task_status === "handoff") {
+        await client.query("update handoffs set lifecycle_status='processed', completed_at=coalesce(completed_at, now()) where task_id=$1 and lifecycle_status in ('pending','claimed')", [handoff.task_id])
+        continue
+      }
+      const payload = handoff.payload || {}
+      const selected = payload.selected_folder || payload.resolved_selected_folder || selectedFolderPath
+      const sessionPath = path.join(selected, ".agent-runtime/current/sessions", handoff.task_id, `${handoff.to_agent}.json`)
       const exists = await fs.stat(sessionPath).then(() => true).catch(() => false)
       if (handoff.lifecycle_status === "claimed" && !exists) {
-        await requeueOrBlock(client, { task_id: handoff.task_id, run_id: handoff.run_id, attempt: handoff.attempt || 0, max_retries: handoff.max_retries || 2 }, "missing_handoff", "missing child/parent handoff or session artifact", "restart child with prior handoff context")
+        await requeueOrBlock(client, { task_id: handoff.task_id, run_id: handoff.run_id, attempt: handoff.attempt || 0, max_retries: handoff.max_retries || DEFAULT_MAX_RETRIES }, "missing_handoff", "missing child/parent handoff or session artifact", "restart child with prior handoff context")
       }
     }
   } finally {

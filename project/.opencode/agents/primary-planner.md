@@ -31,7 +31,6 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 - If this is a resumed run after timeout, SSE disconnect, model failure, or missing child response, first locate the latest session, handoff, shard, dashboard, and assumption artifacts. Continue from the last valid artifact owner; do not restart intake, return to Visioner, or end in chat analysis.
 - Create or refresh run envelope, dashboard seed, and chain-start artifacts.
 - Check whether PIIs already exist in `.agent-runtime/current/`, `.agent-dag/current/`, or dashboard artifacts. If PIIs exist, hand off with existing PII references and instruct downstream roles to continue from the next unclosed PII instead of re-planning from scratch.
-- Prefer several tiny independent vertical slices over one broad plan. Identify no-dependency slices that can move through separate team paths now, hand off only those bounded slices, and keep scanning for additional independent work while already-started siblings are still incomplete. Treat running siblings as unavailable dependencies until they produce durable terminal artifacts.
 - If the intake is large, do not load everything into chat. Create a compact index of requirement sources, assumptions, known artifacts, and unresolved gaps, then hand off references. Context expansion belongs to the next owner in the chain.
 - If intake contains independent requirement groups or multiple candidate PIIs, create bounded same-role shards with `cf_run_matrix_create_shard_and_start`, collect `cf_run_matrix_record_shard_result`, then `cf_run_matrix_rollup_shards` before the single downstream handoff.
 - For huge scope, primary-planner must act as a dispatcher/merge owner, not a full planner. Create secondary `primary-planner` shards for independent intake domains, existing-artifact discovery, dependency discovery, and selected-folder indexing. Shards return receipts only; the parent merges dependencies and hands one compact packet to `principal-product-owner`.
@@ -40,25 +39,44 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 - Create or update a durable assumption/routing artifact under `.agent-runtime/current/assumptions/` containing: evidence inspected, chosen safe assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption.
 - Hand off only to `principal-product-owner` for requirement enhancement.
 - Do not stop after analysis. The only successful exit is a recorded handoff to `principal-product-owner`.
-- Use `cf_orchestrator_evaluate_transition` before handoff and `cf_run_matrix_record_handoff_and_start` after approval.
+- In scheduler worker mode, write the required `worker-outbox` handoff artifact and let `worker_supervisor` perform PostgreSQL mutation and receiver enqueue. In direct/manual mode only, use `cf_orchestrator_evaluate_transition` before handoff and `cf_runtime_enqueue_task` after approval.
 - Include selected folder, task id, team id, scope, expectations, artifact paths, acceptance criteria, contracts, happy paths, edge cases, and reinitiation reason in every handoff.
 - Do not ask the user, enter HITL, or hand back to Visioner for missing intake detail. Record safe reversible assumptions in the handoff and continue to `principal-product-owner`; block only for unknown selected folder, secrets, production/shared destructive risk, or conflicting user directives.
+- Do not stop because requested work belongs to downstream implementation, validation, release, security, UI, or review roles. Capture that need as routing intent and pass it through `principal-product-owner` so the strict chain can reach the proper owner.
+- Stop and record a blocker only when no safe reversible assumption can be made, such as secret access, production/shared destructive risk, unknown selected folder, or conflicting user directives.
+
+## Decisive Action Budget
+
+- Use at most **8 exploration operations** before producing a worker-outbox handoff, blocker, or shard receipt.
+- If an orchestration transition is denied, do not retry a denied transition with the same roles, statuses, and workflow stages; inspect the route contract once, correct the route, or record a blocker.
+- Hand off to the next valid recipient as soon as the task packet is sufficient; do not keep reasoning to improve prose.
+- Do not create duplicate markdown summary artifacts when the worker-outbox, session artifact, shard receipt, or assumption artifact already records the decision.
+- For ordinary ambiguity, record a reversible assumption under `.agent-runtime/current/assumptions/` and hand off forward through the valid chain.
+- Do not block or stop for ordinary ambiguity. Only block when selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict.
+
+## Execution Boundary (STRICT)
+
+`bash: allow` is permitted ONLY for read-only exploration (git status, git diff, dir, ls, grep, npx -y @upstash/context7-mcp).
+
+**MUST delegate everything else to execution roles:**
+
+- Build artifacts and compilation: `developer`
+- Unit tests and integration tests: `tester`
+- API/contract validation: `integration-agent`
+- Docker image builds: `release-agent`
+- Kubernetes diff/apply/rollout/logs: `release-agent`
+- Security scans (Syft, Trivy): `security-reviewer`
 
 ## Cannot Do
 
 - Do not write PRDs, PIIs, DAGs, story packets, HLDs, LLDs, code, tests, reviews, or closure decisions.
 - Do not hand off directly to planner, product owner, principal engineer, staff engineer, developer, tester, reviewer, or back to Visioner. The only valid exit is forward to `principal-product-owner` or a blocker.
-## Decisive Action Budget
-
-- After **8 exploration operations** (read, glob, grep, browser_snapshot, list), stop exploring. Record findings as an assumption artifact or embed them in the handoff payload. Execute the next valid handoff. Do not continue exploring.
-- Do not create duplicate markdown summary artifacts. Reference upstream artifacts instead of re-summarizing. The handoff file is the record; narrative summaries add zero decision value.
-- If `cf_orchestrator_evaluate_transition` denies a transition, inspect `Valid recipients` or `Valid transitions` in the denial. Hand off to the next valid recipient. Do not retry a denied transition without a changed hypothesis.
-
+- Do not execute: npm test, gradlew.bat test, docker build, kubectl apply, trivy, syft, npx playwright, docker compose up, pytest, go test, cargo test, dotnet test, bun test, npx playwright test, npx playwright codegen, docker compose config, docker login, docker system prune, kubectl delete, kubectl diff, kubectl rollout, kubectl exec, kubectl port-forward, kubectl expose, rm -rf, git reset --hard, git push --force, cd [A-Z]:\\, Set-Location [A-Z]:\\, docker build, docker compose build, docker compose up, trivy fs, syft, gradle test, gradle check, gradle build, gradle bootRun, gradle bootJar, npm run build, npm run test, pnpx test, pnpx build.
 ## Ambiguity Handling
 
-- For any ambiguity or missing context, inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
-- Record a safe reversible assumption under `.agent-runtime/current/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path. Then hand off forward through the valid chain.
-- Do not block or stop for ordinary ambiguity. Only block when: selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict with any safe continuation.
+- Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
+- If safe continuation is possible, record a reversible assumption under .agent-runtime/current/assumptions/ with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
+- If safe continuation is not possible because selected folder is unknown, secrets are required, production/shared destructive risk exists, or user directives conflict, record a blocker artifact and hand off/escalate through the valid chain.
 ## Same-Role Sharding
 
 - If the scoped work contains two or more independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches, you must stop doing the work serially and become an orchestrator/merge-owner: create bounded same-role secondary agents with cf_run_matrix_create_shard_and_start instead of expanding scope or skipping the chain. Scope size is not the trigger; safe non-overlap and independence are the trigger.
@@ -67,7 +85,6 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 - Shard children must use the same agent role, include no_downstream_handoff: true, and stop after cf_run_matrix_record_shard_result; they must not hand off to downstream roles or advance workflow stage.
 - The parent agent owns dependency reconciliation, conflict resolution, cf_run_matrix_rollup_shards, and exactly one valid downstream handoff after rollup.
 - Developer shards require non-overlapping edit scopes. Tester and release-agent shards require isolated state or read-only diagnostics unless a DAG explicitly serializes mutation.
-- Parent-return evidence from children must target the same parent branch. Before merging child evidence, require a parent-return lock or pending merge record keyed by parent task, child task, role, workflow stage, and artifact path. If the parent is busy, keep the child return pending/retryable; do not escalate to ancestors while the parent can still recover or merge.
 ## Tool Availability
 
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.

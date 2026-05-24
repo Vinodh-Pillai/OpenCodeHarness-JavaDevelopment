@@ -5,7 +5,7 @@ const crypto = require("node:crypto")
 const { spawn } = require("node:child_process")
 const { Client } = require("pg")
 const { root, runtimeRoot, runtimeRelative, killProcessTree } = require("./runtime_paths")
-const { createPubSubListener, redisEnabled, redisUrl } = require("./redis_accelerator")
+const { createPubSubListener, redisEnabled, redisUrl, redisStatus } = require("./redis_accelerator")
 
 const runtime = runtimeRoot()
 const promptDir = path.join(runtime, "scheduler/prompts")
@@ -42,6 +42,7 @@ const contextWindowTokens = process.env.OPENCODE_CONTEXT_WINDOW || process.env.C
 
 const schedulerId = "agent-orchestrator"
 const staleSchedulerSeconds = Number(process.env.CODEFACTORY_SCHEDULER_STALE_SECONDS || 300)
+const DEFAULT_MAX_RETRIES = Number(process.env.CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES || 10)
 
 const NEXT_ROLE_BY_ROLE = {
   "primary-planner": "principal-product-owner",
@@ -59,6 +60,13 @@ const NEXT_ROLE_BY_ROLE = {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function displaySelectedFolder(value) {
+  const text = String(value || "").trim()
+  if (!text || text === ".") return "."
+  if (path.isAbsolute(text)) return "."
+  return text.replaceAll("\\", "/")
 }
 
 function safeListenChannel(value) {
@@ -148,8 +156,34 @@ function createRedisWakeupListener() {
 async function buildPrompt(task, resolvedSelectedFolder) {
   const retryContext = task.metadata?.retry_context || null
   const outboxPath = path.posix.join(".agent-runtime/current/worker-outbox", `${task.task_id}.json`)
+  const startupReceiptPath = path.posix.join(".agent-runtime/current/sessions", task.task_id, `${task.role}.startup.json`)
   const taskCategory = task.metadata?.task_category || inferTaskCategory(task.role)
   const nextRoleHint = NEXT_ROLE_BY_ROLE[task.role] || "the next role allowed by chain-of-command.json"
+  const selectedFolderDisplay = displaySelectedFolder(task.selected_folder)
+  const taskPacket = {
+    required_action: task.required_action || "",
+    acceptance_criteria: task.acceptance_criteria || [],
+    read_scope: task.read_scope || [],
+    edit_scope: task.edit_scope || [],
+    execute_scope: task.execute_scope || [],
+  }
+  if (["route_only", "planning_route"].includes(taskCategory)) {
+    return [
+      "CodeFactory route-only worker bootstrap.",
+      "context_mode: route_only_fast_path",
+      `task_id: ${task.task_id}`,
+      `role: ${task.role}`,
+      `selected_folder: ${selectedFolderDisplay}`,
+      `run_id: ${task.run_id}`,
+      `worker_outbox_path: ${outboxPath}`,
+      `next_role_hint: ${nextRoleHint}`,
+      `task_packet: ${JSON.stringify(taskPacket)}`,
+      "Do not read application source, do not plan, do not call runtime/orchestration tools.",
+      "Immediately write exactly one worker-outbox JSON with type=handoff, next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true.",
+      "Finish after worker_outbox_path exists. The supervisor will mutate PostgreSQL and launch the receiver.",
+      retryContext ? `retry_context: ${JSON.stringify(retryContext)}` : "retry_context: none",
+    ].join("\n")
+  }
   return [
     "CodeFactory scheduler worker bootstrap.",
     "context_mode: slim",
@@ -160,7 +194,7 @@ async function buildPrompt(task, resolvedSelectedFolder) {
     `role: ${task.role}`,
     "worker_runner_agent: build",
     `delegate_role: ${task.role}`,
-    `selected_folder: ${task.selected_folder}`,
+    `selected_folder: ${selectedFolderDisplay}`,
     `resolved_selected_folder: ${resolvedSelectedFolder}`,
     `run_id: ${task.run_id}`,
     `visioner_task_id: ${task.visioner_task_id || ""}`,
@@ -169,15 +203,21 @@ async function buildPrompt(task, resolvedSelectedFolder) {
     "runtime_reference: postgres tasks/handoffs tables",
     "artifact_mirror_root: .agent-runtime/current",
     "Artifact paths are relative to the selected application folder.",
+    "Treat selected_folder as project-relative context only. Use resolved_selected_folder only as process cwd/display context; do not put absolute paths in worker-outbox JSON, handoff payloads, artifacts, read_scope, edit_scope, or execute_scope.",
     "Write .agent-runtime artifacts under resolved_selected_folder only; do not write runtime artifacts in the harness repo.",
     `session_reference: .agent-runtime/current/sessions/${task.task_id}/${task.role}.json`,
+    `startup_receipt_path: ${startupReceiptPath}`,
     "The worker_supervisor has already claimed this DB task before launching you.",
     "Supervisor owns heartbeat, lease extension, and output-based progress detection. Do not call heartbeat tools.",
     "Do not call cf_runtime_enqueue_task from this worker. Core delegation is handled by worker_supervisor after it reads your worker-outbox artifact.",
     "Read only task-relevant rules, artifacts, and source files. Do not load unrelated agents, skills, or broad history unless the task packet requires it.",
     `worker_outbox_path: ${outboxPath}`,
     `next_role_hint: ${nextRoleHint}`,
-    "Write exactly one worker-outbox JSON artifact at worker_outbox_path before exit. Do not reuse, edit, rename, or infer from any other worker-outbox file.",
+    `task_packet: ${JSON.stringify(taskPacket)}`,
+    "Mandatory first action after reading this prompt: write startup_receipt_path JSON before any directory reads, source reads, analysis, planning, or tool calls. Include task_id, role, selected_folder, status='started', worker_outbox_path, next_role_hint, and stop_condition.",
+    "Do not call orchestration, runtime enqueue, heartbeat, or runtime completion tools from this worker; the supervisor performs those mutations after reading worker_outbox_path.",
+    "Use task_packet as the bounded source of work. If task_packet is sufficient to route the next handoff, write worker_outbox_path before reading application source files. If it is not sufficient, write a blocker worker_outbox_path before exit instead of reasoning without an artifact.",
+    `Write exactly one worker-outbox JSON artifact at ${outboxPath} before exit. Do not reuse, edit, rename, or infer from any other worker-outbox file.`,
     "The worker-outbox JSON must include type=handoff to continue to the next role, type=result for terminal evidence, or type=blocker for a safe stop.",
     "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true unless this is a parent-return handoff.",
     `For ${task.role} work, the next_role must be ${nextRoleHint}; do not mark done while delegated work remains.`,
@@ -214,6 +254,7 @@ async function resolveSelectedFolder(selectedFolder) {
       return absolute
     }
   } catch {}
+  if (value === ".") throw new Error("selected_folder '.' is not valid in persisted scheduler tasks; enqueue the canonical selected project path")
   if (!path.isAbsolute(value) && !value.includes("..")) {
     const absolute = path.resolve(root, value)
     const stat = await fs.stat(absolute).catch(() => null)
@@ -266,7 +307,7 @@ async function reapStale(client) {
       await client.query("update task_locks set status='stale' where task_id=$1 and status='active'", [task.task_id])
       await client.query("update edit_locks set status='stale' where task_id=$1 and status='active'", [task.task_id])
       await client.query("update parent_return_locks set status='stale' where child_task_id=$1 and status='active'", [task.task_id])
-    if (Number(task.attempt || 0) < Number(task.max_retries || 2)) {
+    if (Number(task.attempt || 0) < Number(task.max_retries || DEFAULT_MAX_RETRIES)) {
       await client.query("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', $2::jsonb), updated_at=now() where task_id=$1", [task.task_id, JSON.stringify(failure)])
     } else {
       await client.query("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', $2::jsonb), updated_at=now() where task_id=$1", [task.task_id, JSON.stringify(failure)])
@@ -302,8 +343,13 @@ async function poll() {
       roleActive[task.role] = (roleActive[task.role] || 0) + 1
       available -= 1
     }
+    const redisEvent = (await client.query("select payload from task_events where event_type='redis_acceleration_skipped' order by created_at desc limit 1")).rows[0]?.payload || null
+    const redisAcceleration = { ...redisStatus(), authoritative: false }
+    if (!redisAcceleration.last_error && redisEvent?.last_error) redisAcceleration.last_error = redisEvent.last_error
+    if (!redisAcceleration.last_error && redisEvent?.error) redisAcceleration.last_error = redisEvent.error
+    if (redisAcceleration.reachable === null && redisEvent?.reachable === false) redisAcceleration.reachable = false
     const state = { scheduler_id: schedulerId, status: "running", last_poll_at: new Date().toISOString(), global_concurrency: config.globalConcurrency, role_concurrency: config.roleConcurrency, launcher_configured: Boolean(config.launcherTemplate), source_of_truth: "postgres" }
-    await client.query("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ($1,'running',now(),now(),$2,$3::jsonb,$4::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [state.scheduler_id, config.globalConcurrency, JSON.stringify(config.roleConcurrency), JSON.stringify({ source_of_truth: "postgres", redis_acceleration: { enabled: config.redisEnabled, url_configured: Boolean(process.env.CODEFACTORY_REDIS_URL) }, spawned, reaped, max_spawn_per_poll: config.maxSpawnPerPoll, action_bias: "bounded_parallel" })])
+    await client.query("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ($1,'running',now(),now(),$2,$3::jsonb,$4::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [state.scheduler_id, config.globalConcurrency, JSON.stringify(config.roleConcurrency), JSON.stringify({ source_of_truth: "postgres", redis_acceleration: redisAcceleration, spawned, reaped, max_spawn_per_poll: config.maxSpawnPerPoll, default_max_retries: DEFAULT_MAX_RETRIES, action_bias: "bounded_parallel" })])
     return spawned
   } finally {
     if (schedulerLocked) await client.query("select pg_advisory_unlock(hashtext('codefactory:scheduler:agent-orchestrator'))").catch(() => {})

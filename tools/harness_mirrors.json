@@ -1,0 +1,34 @@
+[
+  {
+    "source": "codefactory-platform/backend/scheduler_daemon.js",
+    "mirrors": ["global/.config/opencode/scheduler/scheduler_daemon.js"]
+  },
+  {
+    "source": "codefactory-platform/backend/redis_accelerator.js",
+    "mirrors": ["global/.config/opencode/scheduler/redis_accelerator.js"]
+  },
+  {
+    "source": "codefactory-platform/backend/worker_supervisor.js",
+    "mirrors": ["global/.config/opencode/scheduler/worker_supervisor.js"]
+  },
+  {
+    "source": "codefactory-platform/backend/handoff_router.js",
+    "mirrors": ["global/.config/opencode/scheduler/handoff_router.js"]
+  },
+  {
+    "source": "codefactory-platform/docker-compose.postgres.yml",
+    "mirrors": ["global/.config/opencode/scheduler/docker-compose.postgres.yml"]
+  },
+  {
+    "source": ".opencode/tools/cf_runtime.ts",
+    "mirrors": ["project/.opencode/tools/cf_runtime.ts", "global/.config/opencode/tools/cf_runtime.ts"]
+  },
+  {
+    "source": ".opencode/opencode.jsonc",
+    "mirrors": ["project/opencode.jsonc", "global/.config/opencode/opencode.jsonc"]
+  },
+  {
+    "source": ".opencode/agents/primary-planner.md",
+    "mirrors": ["project/.opencode/agents/primary-planner.md", "global/.config/opencode/agents/primary-planner.md"]
+  }
+]

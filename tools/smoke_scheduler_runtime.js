@@ -33,6 +33,8 @@ function request(path, body) {
 async function main() {
   const suffix = Date.now()
   const taskId = `smoke-postgres-${suffix}`
+  const selectedFolder = process.cwd()
+  const artifactPath = "tools/smoke_scheduler_runtime.js"
   const enqueue = await request("/tasks/enqueue", {
     run_id: `smoke-run-${suffix}`,
     task_id: taskId,
@@ -40,14 +42,18 @@ async function main() {
     from_agent: "staff-engineer",
     to_agent: "developer",
     role: "developer",
-    selected_folder: ".",
+    selected_folder: selectedFolder,
     workflow_stage: "developer_ready_story",
     next_workflow_stage: "implementation",
-    required_action: "Postgres scheduler smoke fixture",
+    required_action: "spawn_required: true - Postgres scheduler smoke fixture",
     acceptance_criteria: ["Given an enqueued task, when claimed, then it is running in PostgreSQL"],
+    artifact_paths: [artifactPath],
+    max_retries: 10,
+    metadata: { route_only: false },
     orchestration_receipt: "smoke-receipt",
   })
   if (!enqueue.ok || enqueue.started !== false) throw new Error("enqueue did not create ready unstarted task")
+  if (enqueue.task?.selected_folder === "." || enqueue.task?.max_retries !== 10) throw new Error(`enqueue persisted wrong selected_folder/max_retries: ${JSON.stringify(enqueue.task)}`)
 
   const claim = await request("/tasks/claim", {
     task_id: taskId,

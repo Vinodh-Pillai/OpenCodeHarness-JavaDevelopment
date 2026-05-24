@@ -8,6 +8,7 @@ const taskId = "smoke-pg-staff-to-developer"
 const claimId = "claim-smoke-pg"
 const workerId = "worker-smoke-pg"
 const sessionId = "developer-smoke-pg"
+const selectedFolder = process.cwd()
 
 async function main() {
   const client = new Client({ connectionString })
@@ -19,10 +20,10 @@ async function main() {
   await client.query("delete from task_failures where task_id=$1", [taskId])
   await client.query("delete from handoffs where task_id=$1", [taskId])
   await client.query("delete from tasks where task_id=$1", [taskId])
-  await client.query("insert into runs(run_id, selected_folder, status) values ($1, '.', 'active') on conflict (run_id) do update set resumed_at=now()", [runId])
+  await client.query("insert into runs(run_id, selected_folder, status) values ($1, $2, 'active') on conflict (run_id) do update set resumed_at=now(), selected_folder=excluded.selected_folder", [runId, selectedFolder])
   await client.query(
-    "insert into tasks(task_id, run_id, parent_task_id, role, selected_folder, status, workflow_stage, next_workflow_stage, required_action, acceptance_criteria, max_retries) values ($1, $2, 'smoke-parent', 'developer', '.', 'ready', 'principal_technical_review', 'developer_ready_story', 'spawn_required: true - smoke developer task', $3::jsonb, 2)",
-    [taskId, runId, JSON.stringify(["Given ready task When worker claims Then task is running"])]
+    "insert into tasks(task_id, run_id, parent_task_id, role, selected_folder, status, workflow_stage, next_workflow_stage, required_action, acceptance_criteria, max_retries, metadata) values ($1, $2, 'smoke-parent', 'developer', $3, 'ready', 'principal_technical_review', 'developer_ready_story', 'spawn_required: true - smoke developer task', $4::jsonb, 10, $5::jsonb)",
+    [taskId, runId, selectedFolder, JSON.stringify(["Given ready task When worker claims Then task is running"]), JSON.stringify({ route_only: false })]
   )
   await client.query(
     "insert into handoffs(handoff_id, run_id, task_id, from_agent, to_agent, workflow_stage, next_workflow_stage, payload) values ($1, $2, $3, 'staff-engineer', 'developer', 'principal_technical_review', 'developer_ready_story', $4::jsonb)",
@@ -43,9 +44,10 @@ async function main() {
     "update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_build_object('retry_context', jsonb_build_object('previous_attempt', 1, 'claim_id', $2::text, 'session_id', $3::text, 'failure_class', 'stuck_subagent', 'recommended_strategy', 'restart with prior attempt context')) where task_id=$1::text and attempt < max_retries",
     [taskId, claimId, sessionId]
   )
-  const final = await client.query("select status, metadata->'retry_context'->>'previous_attempt' as previous_attempt from tasks where task_id=$1", [taskId])
+  const final = await client.query("select status, selected_folder, max_retries, metadata->'retry_context'->>'previous_attempt' as previous_attempt from tasks where task_id=$1", [taskId])
   await client.end()
   if (final.rows[0]?.status !== "ready" || final.rows[0]?.previous_attempt !== "1") throw new Error(`unexpected final state ${JSON.stringify(final.rows[0])}`)
+  if (final.rows[0]?.selected_folder === "." || Number(final.rows[0]?.max_retries) !== 10) throw new Error(`unexpected selected_folder/max_retries ${JSON.stringify(final.rows[0])}`)
   console.log("postgres scheduler smoke passed: ready -> running -> heartbeat -> stale requeue with retry context")
 }
 

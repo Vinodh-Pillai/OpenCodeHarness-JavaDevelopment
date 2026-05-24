@@ -1,13 +1,32 @@
 const net = require("node:net")
 
 const DEFAULT_REDIS_URL = "redis://192.168.4.102:30379"
+const REDIS_DISABLED_VALUES = new Set(["0", "false", "no", "off", "disabled"])
+const status = {
+  enabled: false,
+  url_configured: false,
+  reachable: null,
+  last_error: null,
+}
 
 function redisEnabled() {
-  return process.env.CODEFACTORY_REDIS_ENABLED === "1" || Boolean(process.env.CODEFACTORY_REDIS_URL)
+  const flag = String(process.env.CODEFACTORY_REDIS_ENABLED || "").trim().toLowerCase()
+  return !REDIS_DISABLED_VALUES.has(flag)
 }
 
 function redisUrl() {
   return process.env.CODEFACTORY_REDIS_URL || DEFAULT_REDIS_URL
+}
+
+function updateRedisStatus(patch = {}) {
+  status.enabled = redisEnabled()
+  status.url_configured = Boolean(redisUrl())
+  Object.assign(status, patch)
+  return { ...status }
+}
+
+function redisStatus() {
+  return updateRedisStatus()
 }
 
 function parseRedisUrl(value = redisUrl()) {
@@ -64,7 +83,7 @@ function runRedisCommand(parts, timeoutMs = Number(process.env.CODEFACTORY_REDIS
 }
 
 async function publishRuntimeEvent(eventType, payload = {}) {
-  if (!redisEnabled()) return { enabled: false, published: false }
+  if (!redisEnabled()) return updateRedisStatus({ enabled: false, published: false })
   const stream = process.env.CODEFACTORY_REDIS_STREAM || "cf:runtime-events"
   const channel = process.env.CODEFACTORY_REDIS_CHANNEL || "cf:scheduler-wakeup"
   const event = { event_type: eventType, ts: new Date().toISOString(), ...payload }
@@ -72,9 +91,9 @@ async function publishRuntimeEvent(eventType, payload = {}) {
   try {
     await runRedisCommand(["XADD", stream, "*", ...fields])
     await runRedisCommand(["PUBLISH", channel, JSON.stringify(event)])
-    return { enabled: true, published: true, stream, channel }
+    return updateRedisStatus({ reachable: true, last_error: null, published: true, stream, channel })
   } catch (error) {
-    return { enabled: true, published: false, error: error.message, stream, channel }
+    return updateRedisStatus({ reachable: false, last_error: error.message, published: false, error: error.message, stream, channel })
   }
 }
 
@@ -90,14 +109,18 @@ function createPubSubListener(onMessage) {
     if (buffer.length > 16384) buffer = buffer.slice(-4096)
   })
   socket.on("connect", () => {
+    updateRedisStatus({ reachable: true, last_error: null })
     const commands = []
     if (target.password) commands.push(["AUTH", target.password])
     if (target.db) commands.push(["SELECT", target.db])
     commands.push(["SUBSCRIBE", channel])
     socket.write(commands.map(encodeCommand).join(""))
   })
-  socket.on("error", (error) => onMessage(`redis_error:${error.message}`))
+  socket.on("error", (error) => {
+    updateRedisStatus({ reachable: false, last_error: error.message })
+    onMessage(`redis_error:${error.message}`)
+  })
   return { channel, close: () => socket.destroy() }
 }
 
-module.exports = { redisEnabled, redisUrl, publishRuntimeEvent, createPubSubListener }
+module.exports = { redisEnabled, redisUrl, redisStatus, publishRuntimeEvent, createPubSubListener }

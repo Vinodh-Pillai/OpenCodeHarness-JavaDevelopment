@@ -39,11 +39,20 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 - Create or update a durable assumption/routing artifact under `.agent-runtime/current/assumptions/` containing: evidence inspected, chosen safe assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption.
 - Hand off only to `principal-product-owner` for requirement enhancement.
 - Do not stop after analysis. The only successful exit is a recorded handoff to `principal-product-owner`.
-- Use `cf_orchestrator_evaluate_transition` before handoff and `cf_run_matrix_record_handoff_and_start` after approval.
+- In scheduler worker mode, write the required `worker-outbox` handoff artifact and let `worker_supervisor` perform PostgreSQL mutation and receiver enqueue. In direct/manual mode only, use `cf_orchestrator_evaluate_transition` before handoff and `cf_runtime_enqueue_task` after approval.
 - Include selected folder, task id, team id, scope, expectations, artifact paths, acceptance criteria, contracts, happy paths, edge cases, and reinitiation reason in every handoff.
 - Do not ask the user, enter HITL, or hand back to Visioner for missing intake detail. Record safe reversible assumptions in the handoff and continue to `principal-product-owner`; block only for unknown selected folder, secrets, production/shared destructive risk, or conflicting user directives.
 - Do not stop because requested work belongs to downstream implementation, validation, release, security, UI, or review roles. Capture that need as routing intent and pass it through `principal-product-owner` so the strict chain can reach the proper owner.
 - Stop and record a blocker only when no safe reversible assumption can be made, such as secret access, production/shared destructive risk, unknown selected folder, or conflicting user directives.
+
+## Decisive Action Budget
+
+- Use at most **8 exploration operations** before producing a worker-outbox handoff, blocker, or shard receipt.
+- If an orchestration transition is denied, do not retry a denied transition with the same roles, statuses, and workflow stages; inspect the route contract once, correct the route, or record a blocker.
+- Hand off to the next valid recipient as soon as the task packet is sufficient; do not keep reasoning to improve prose.
+- Do not create duplicate markdown summary artifacts when the worker-outbox, session artifact, shard receipt, or assumption artifact already records the decision.
+- For ordinary ambiguity, record a reversible assumption under `.agent-runtime/current/assumptions/` and hand off forward through the valid chain.
+- Do not block or stop for ordinary ambiguity. Only block when selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict.
 
 ## Execution Boundary (STRICT)
 

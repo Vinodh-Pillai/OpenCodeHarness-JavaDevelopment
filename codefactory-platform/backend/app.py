@@ -15,7 +15,7 @@ from psycopg.rows import dict_row
 
 logging.basicConfig(level=logging.INFO, format="[backend] %(asctime)s %(levelname)s %(message)s")
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SELECTED_FOLDER = Path(os.environ.get("CODEFACTORY_SELECTED_FOLDER") or r"C:\Users\vinog\Documents\projects\StickAnimation").resolve()
+DEFAULT_SELECTED_FOLDER = Path(os.environ.get("CODEFACTORY_SELECTED_FOLDER") or os.getcwd() or ROOT).resolve()
 RUNTIME = DEFAULT_SELECTED_FOLDER / ".agent-runtime" / "current"
 DASHBOARD = RUNTIME / "dashboard" / "task-matrix.json"
 LOG_DIR = RUNTIME / "scheduler" / "logs"
@@ -84,7 +84,7 @@ def scheduler_wakeup_channel():
 
 
 def redis_enabled():
-    return os.environ.get("CODEFACTORY_REDIS_ENABLED") == "1" or bool(os.environ.get("CODEFACTORY_REDIS_URL"))
+    return str(os.environ.get("CODEFACTORY_REDIS_ENABLED") or "").strip().lower() not in {"0", "false", "no", "off", "disabled"}
 
 
 def redis_url():
@@ -131,7 +131,7 @@ def redis_command(parts, timeout=0.25):
 
 def publish_redis_runtime_event(event_type, payload):
     if not redis_enabled():
-        return {"enabled": False, "published": False}
+        return {"enabled": False, "published": False, "url_configured": bool(redis_url())}
     event = {"event_type": event_type, "ts": time.time(), **(payload or {})}
     fields = []
     for key, value in event.items():
@@ -142,9 +142,9 @@ def publish_redis_runtime_event(event_type, payload):
         timeout = float(os.environ.get("CODEFACTORY_REDIS_TIMEOUT_SECONDS") or 0.25)
         redis_command(["XADD", stream, "*", *fields], timeout=timeout)
         redis_command(["PUBLISH", channel, json.dumps(event)], timeout=timeout)
-        return {"enabled": True, "published": True, "stream": stream, "channel": channel}
+        return {"enabled": True, "published": True, "stream": stream, "channel": channel, "url_configured": bool(redis_url()), "reachable": True, "last_error": None}
     except Exception as error:
-        return {"enabled": True, "published": False, "stream": stream, "channel": channel, "error": str(error)}
+        return {"enabled": True, "published": False, "stream": stream, "channel": channel, "error": str(error), "url_configured": bool(redis_url()), "reachable": False, "last_error": str(error)}
 
 
 def notify_scheduler(conn, event_type, task_id=None, role=None):
@@ -188,6 +188,35 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
 
 
+def copytree_best_effort(source, target):
+    skipped = []
+    source = Path(source).resolve()
+    target = Path(target).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    for root_dir, dir_names, file_names in os.walk(source):
+        root_path = Path(root_dir).resolve()
+        if root_path == target or target in root_path.parents:
+            dir_names[:] = []
+            continue
+        rel_root = root_path.relative_to(source)
+        out_root = target / rel_root
+        try:
+            out_root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            skipped.append({"path": str(out_root), "error": str(exc)})
+            dir_names[:] = []
+            continue
+        for name in file_names:
+            src = root_path / name
+            dst = out_root / name
+            try:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(str(src), str(dst))
+            except OSError as exc:
+                skipped.append({"path": str(src), "error": str(exc)})
+    return skipped
+
+
 def selected_runtime_root(selected_folder=None):
     folder = Path(selected_folder or DEFAULT_SELECTED_FOLDER).resolve()
     return folder / ".agent-runtime" / "current"
@@ -213,13 +242,20 @@ def load_project_registry():
 
 
 def normalize_selected_folder(value):
+    if value == ".":
+        raise ValueError("selected_folder '.' is not valid for persisted scheduler tasks; pass the selected project folder or omit it to use cwd")
     if not value:
-        raise ValueError("selected_folder absolute path is required")
+        return str(DEFAULT_SELECTED_FOLDER.resolve())
     selected = str(value)
     registry = load_project_registry()
     projects = registry.get("projects", {}) if isinstance(registry, dict) else {}
     if selected in projects:
-        return selected
+        project = projects[selected]
+        path_value = project.get("path") if isinstance(project, dict) else project
+        resolved = Path(path_value).resolve()
+        if not resolved.exists() or not resolved.is_dir():
+            raise ValueError(f"registered selected_folder does not exist or is not a directory: {resolved}")
+        return str(resolved)
     candidate = Path(selected)
     if candidate.is_absolute():
         resolved = candidate.resolve()
@@ -230,6 +266,8 @@ def normalize_selected_folder(value):
 
 
 def resolve_selected_folder(value):
+    if value in {".", ""} or value is None:
+        return str(DEFAULT_SELECTED_FOLDER.resolve())
     selected = normalize_selected_folder(value)
     projects = load_project_registry().get("projects", {})
     if selected in projects:
@@ -251,7 +289,11 @@ def run_iteration(conn, run_id, body):
 
 def decorate_runtime_row(item):
     if item and "selected_folder" in item:
-        item["resolved_selected_folder"] = resolve_selected_folder(item.get("selected_folder"))
+        try:
+            item["resolved_selected_folder"] = resolve_selected_folder(item.get("selected_folder"))
+        except Exception:
+            item["resolved_selected_folder"] = item.get("selected_folder")
+            item["selected_folder_missing"] = True
     if item and item.get("created_at"):
         try:
             item["age_seconds"] = int(time.time() - item["created_at"].timestamp())
@@ -367,12 +409,73 @@ def spawn_required_from(body):
     return "spawn_required: false" not in text
 
 
+def is_initial_visioner_route(body):
+    return (
+        body.get("from_agent") == "visioner"
+        and body.get("to_agent") == "primary-planner"
+        and body.get("workflow_stage") == "intake"
+        and body.get("next_workflow_stage") == "delegated_to_primary_planner"
+    )
+
+
+def route_only_from(body, metadata):
+    if body.get("route_only") is True or metadata.get("route_only") is True:
+        return True
+    if "route_only" in body or "route_only" in metadata:
+        return False
+    return is_initial_visioner_route(body)
+
+
+def declared_artifact_paths(body):
+    declared = []
+    for field in ("artifact_paths", "artifacts", "expected_artifacts"):
+        if field not in body:
+            continue
+        value = body.get(field)
+        if value is None:
+            continue
+        items = value if isinstance(value, list) else [value]
+        for item in items:
+            if isinstance(item, str):
+                declared.append(item)
+            elif isinstance(item, dict):
+                path_value = item.get("path") or item.get("artifact_path") or item.get("file")
+                if path_value:
+                    declared.append(str(path_value))
+    return declared
+
+
+def path_under(path, folder):
+    try:
+        Path(path).resolve().relative_to(Path(folder).resolve())
+        return True
+    except Exception:
+        return False
+
+
+def missing_declared_artifacts(body, selected_folder):
+    if not (body.get("from_agent") and body.get("to_agent") and body.get("from_agent") != body.get("to_agent") and spawn_required_from(body)):
+        return []
+    selected = Path(selected_folder).resolve()
+    missing = []
+    for artifact_path in declared_artifact_paths(body):
+        candidate = Path(artifact_path)
+        resolved = candidate.resolve() if candidate.is_absolute() else (selected / candidate).resolve()
+        if not path_under(resolved, selected) or not resolved.exists():
+            missing.append(artifact_path)
+    return missing
+
+
 def tail_text(path, limit=40000):
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except Exception:
         return ""
     return text[-limit:]
+
+
+def default_log_tail_limit():
+    return int(os.environ.get("CODEFACTORY_LOG_TAIL_BYTES") or 12000)
 
 
 def log_payload_text(path):
@@ -691,11 +794,21 @@ def enqueue_task(body):
     role = body.get("role") or body.get("to_agent") or body.get("agent_role")
     parent_task_id = body.get("parent_task_id")
     selected_folder = normalize_selected_folder(body.get("selected_folder"))
+    body = {**body, "selected_folder": selected_folder}
+    missing_artifacts = missing_declared_artifacts(body, selected_folder)
+    if missing_artifacts:
+        raise ValueError(f"missing declared artifacts: {json.dumps(missing_artifacts)}")
     with connect() as conn:
         visioner_task_id = body.get("visioner_task_id") or parent_task_id or f"{run_id}-visioner"
         iteration = run_iteration(conn, run_id, {**body, "visioner_task_id": visioner_task_id})
         previous = conn.execute("select run_id from runs where visioner_task_id=%s and iteration < %s order by iteration desc limit 1", [visioner_task_id, iteration]).fetchone()
-        metadata = {**(body.get("metadata", {}) or {}), "source_of_truth": "postgres", "redis_acceleration": {"enabled": redis_enabled(), "authoritative": False}, "action_bias": {"execute_now": True, "enqueue_independent_tasks_immediately": True, "do_not_wait_for_full_plan": True}}
+        metadata_input = body.get("metadata", {}) or {}
+        if not isinstance(metadata_input, dict):
+            metadata_input = {}
+        metadata = {**metadata_input, "source_of_truth": "postgres", "redis_acceleration": {"enabled": redis_enabled(), "url_configured": bool(redis_url()), "authoritative": False}, "action_bias": {"execute_now": True, "enqueue_independent_tasks_immediately": True, "do_not_wait_for_full_plan": True}}
+        metadata["route_only"] = route_only_from(body, metadata_input)
+        if not metadata["route_only"] and metadata.get("task_category") in {"route_only", "planning_route"}:
+            metadata["task_category"] = "standard"
         metadata.setdefault("work_label", positive_work_label(run_id))
         metadata.setdefault("display_name", f"{run_id} · {metadata['work_label']}")
         conn.execute("insert into runs(run_id, selected_folder, root_task_id, iteration, visioner_task_id, previous_run_id, status, metadata) values (%s,%s,%s,%s,%s,%s,'active',%s::jsonb) on conflict (run_id) do update set resumed_at=now(), selected_folder=excluded.selected_folder, root_task_id=coalesce(runs.root_task_id, excluded.root_task_id), iteration=excluded.iteration, visioner_task_id=excluded.visioner_task_id, previous_run_id=excluded.previous_run_id, metadata=runs.metadata || excluded.metadata", [run_id, selected_folder, body.get("root_task_id") or parent_task_id, iteration, visioner_task_id, previous["run_id"] if previous else body.get("previous_run_id"), json.dumps(metadata)])
@@ -703,7 +816,7 @@ def enqueue_task(body):
             parent_task_id = visioner_task_id
             conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, required_action, acceptance_criteria, metadata) values (%s,%s,null,%s,%s,'visioner',%s,'done','intake','delegated_to_primary_planner','Intake captured and delegated to primary-planner','[]'::jsonb,%s::jsonb) on conflict (task_id) do update set status='done', updated_at=now()", [parent_task_id, run_id, visioner_task_id, iteration, selected_folder, json.dumps({"source_of_truth": "postgres", "intake_parent": True})])
         spawn_required = spawn_required_from(body)
-        task = conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,%s) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, visioner_task_id=excluded.visioner_task_id, iteration=excluded.iteration, role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, spawn_required=excluded.spawn_required, updated_at=now() returning *", [task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, body.get("workflow_stage"), body.get("next_workflow_stage"), json.dumps(body.get("read_scope", [])), json.dumps(body.get("edit_scope", [])), json.dumps(body.get("execute_scope", [])), body.get("required_action", ""), json.dumps(body.get("acceptance_criteria", [])), int(body.get("max_retries", 2)), json.dumps(metadata), spawn_required]).fetchone()
+        task = conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,%s) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, visioner_task_id=excluded.visioner_task_id, iteration=excluded.iteration, role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, spawn_required=excluded.spawn_required, updated_at=now() returning *", [task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, body.get("workflow_stage"), body.get("next_workflow_stage"), json.dumps(body.get("read_scope", [])), json.dumps(body.get("edit_scope", [])), json.dumps(body.get("execute_scope", [])), body.get("required_action", ""), json.dumps(body.get("acceptance_criteria", [])), int(body.get("max_retries", 10)), json.dumps(metadata), spawn_required]).fetchone()
         task = decorate_runtime_row(dict(task))
         if body.get("from_agent") and body.get("to_agent"):
             handoff_id = body.get("handoff_id") or f"handoff-{uuid.uuid4()}"
@@ -773,7 +886,7 @@ def reap_stale(body):
             failure_id = f"failure-{uuid.uuid4()}"
             failure = {"failure_class": body.get("failure_class", "stuck_subagent"), "summary": body.get("reason") or "lease_expired_or_worker_stale", "recommended_strategy": body.get("recommended_strategy", "restart with prior attempt context")}
             conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,%s,%s,'[]'::jsonb)", [failure_id, task["run_id"], task["task_id"], task["attempt"], failure["failure_class"], failure["summary"], task.get("heartbeat_at"), failure["recommended_strategy"]])
-            if int(task.get("attempt") or 0) < int(task.get("max_retries") or 2):
+            if int(task.get("attempt") or 0) < int(task.get("max_retries") or os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or 10):
                 conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(failure), task["task_id"]])
                 requeued.append(task["task_id"])
                 notify_scheduler(conn, "task_requeued", task["task_id"], task.get("role"))
@@ -864,6 +977,9 @@ def dashboard_html():
     html = html.replace("<select id=\"stream\"><option value=\"stdout\">stdout</option><option value=\"stderr\">stderr</option></select>", "<div class=\"logToolbar\"><select id=\"stream\"><option value=\"chat\">chat</option><option value=\"stdout\">stdout</option><option value=\"stderr\">stderr</option></select><span id=\"logHint\" class=\"logHint\">select a worker</span></div>")
     html = html.replace("function esc(v){return String(v??'').replace", "function meta(o){if(!o)return {};if(typeof o==='object')return o;try{return JSON.parse(o)}catch{return {}}}function esc(v){return String(v??'').replace")
     html = html.replace("function meta(o){if(!o)return {};if(typeof o==='object')return o;try{return JSON.parse(o)}catch{return {}}}function esc", "function meta(o){if(!o)return {};if(typeof o==='object')return o;try{return JSON.parse(o)}catch{return {}}}function dur(s){s=Number(s||0);if(!s)return 'n/a';const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}h ${m}m`:m?`${m}m ${sec}s`:`${sec}s`}function esc")
+    html = html.replace("let state={runs:[],tasks:[],handoffs:[],attempts:[],workers:[],events:[]},selectedRun=null,selectedIteration=null,selectedWorker=null;", "let state={runs:[],tasks:[],handoffs:[],attempts:[],workers:[],events:[]},selectedRun=null,selectedIteration=null,selectedWorker=null,selectedTask=null,selectedAttempt=null;")
+    html = html.replace("async function api(p){const r=await fetch(p);return await r.json()}", "async function api(p){const r=await fetch(p);return await r.json()}async function postJson(p,b){let token=localStorage.getItem('codefactoryToken')||'local-dev',r=await fetch(p,{method:'POST',headers:{'content-type':'application/json','authorization':`Bearer ${token}`},body:JSON.stringify(b||{})});if(r.status===401){const next=prompt('CodeFactory API token','');if(next){localStorage.setItem('codefactoryToken',next);r=await fetch(p,{method:'POST',headers:{'content-type':'application/json','authorization':`Bearer ${next}`},body:JSON.stringify(b||{})})}}const d=await r.json().catch(()=>({ok:false,error:r.statusText}));if(!r.ok||d.ok===false)throw new Error(d.detail||d.error||r.statusText);return d}")
+    html = html.replace("function renderRuns(){runs.innerHTML='';const all=state.runs||[];if(!all.length){runs.innerHTML='<div class=\"empty\">No runs yet</div>';return}function card(r){const rt=byRun(r.run_id),active=rt.filter(t=>['running','ready','retrying'].includes(t.status)).length,el=document.createElement('div');el.className='runCard '+(r.run_id===selectedRun?'active':'');const m=meta(r.metadata);el.innerHTML=`<div class=\"title\">${esc(m.display_name||r.run_id)}</div><div class=\"meta\">iteration ${r.iteration||1} · ${rt.length} tasks · ${active} active · ${esc(r.status||'')} ${esc(r.outcome||'')}</div><span class=\"chip\">timer ${dur(r.elapsed_seconds||r.age_seconds)}</span> <span class=\"chip\">context ${esc(r.context_window_tokens||'n/a')}</span>`;el.onclick=()=>selectRun(r.run_id);return el}", "function renderRuns(){runs.innerHTML='';const all=state.runs||[];if(!all.length){runs.innerHTML='<div class=\"empty\">No runs yet</div>';return}function card(r){const rt=byRun(r.run_id),active=rt.filter(t=>['running','ready','retrying'].includes(t.status)).length,el=document.createElement('div');el.className='runCard '+(r.run_id===selectedRun?'active':'');const m=meta(r.metadata);el.innerHTML=`<div class=\"title\">${esc(m.display_name||r.run_id)}</div><div class=\"meta\">iteration ${r.iteration||1} · ${rt.length} tasks · ${active} active · ${esc(r.status||'')} ${esc(r.outcome||'')}</div><span class=\"chip\">timer ${dur(r.elapsed_seconds||r.age_seconds)}</span> <span class=\"chip\">context ${esc(r.context_window_tokens||'n/a')}</span> <button class=\"dangerBtn\" data-delete-run=\"${esc(r.run_id)}\">Delete Run</button>`;el.onclick=()=>selectRun(r.run_id);el.querySelector('[data-delete-run]').onclick=e=>{e.stopPropagation();deleteRun(r.run_id)};return el}")
     html = html.replace("const runs=state.runs||[],tasks=state.tasks||[],workers=state.workers||[];", "const runs=state.runs||[],tasks=state.tasks||[],workers=state.workers||[],activeRuns=state.active_runs||runs.filter(r=>r.status==='active'),completed=state.completed_runs||{success:[],failure:[]};")
     html = html.replace("el.innerHTML=`<div class=\"title\">${esc(r.run_id)}</div><div class=\"meta\">iteration ${r.iteration||1} · ${tasks.length} tasks · ${active} active<br>${esc(r.selected_folder||'')}</div><span class=\"pill\">visioner ${esc(r.visioner_task_id||'n/a')}</span>`;", "const m=meta(r.metadata);el.innerHTML=`<div class=\"title\">${esc(m.display_name||r.run_id)}</div><div class=\"meta\">iteration ${r.iteration||1} · ${tasks.length} tasks · ${active} active<br>${esc(r.selected_folder||'')}</div><span class=\"pill\">${esc(m.work_label||'positive work')}</span> <span class=\"pill\">visioner ${esc(r.visioner_task_id||'n/a')}</span>`;")
     html = html.replace(".panelHead h2{font-size:14px;margin:0;text-transform:uppercase;letter-spacing:1.4px}", ".panelHead h2{font-size:14px;margin:0;text-transform:uppercase;letter-spacing:1.4px}.runGroup{margin-bottom:12px}.runGroup summary{cursor:pointer;color:var(--cyan);font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:8px 0}")
@@ -885,6 +1001,14 @@ def dashboard_html():
     html = html.replace("worker ${esc(w.status)} · pid ${esc(w.pid||'')} · heartbeat ${esc(w.heartbeat_age_seconds??'')}s<br>${esc(w.resolved_selected_folder||w.selected_folder||'')}", "worker ${esc(w.status)} · pid ${esc(w.pid||'')} · running ${dur(w.running_seconds)} · heartbeat ${dur(w.heartbeat_age_seconds)}<br>context ${esc(w.context_window_tokens||'n/a')} · task ${esc(w.task_id||'')}")
     html = html.replace("const text=(d.chat_log||d.payload_log||'').trim();", "const text=(d.display_log||d.chat_log||d.payload_log||'').trim();")
     html = html.replace("`${stream.value} · ${text.split('\\n').length} lines · newest below`", "`${stream.value} · ${text.split('\\n').length} lines · runtime ${dur(d.running_seconds)} · context ${esc(d.context_window_tokens||'n/a')}`")
+    html = html.replace("<span class=\"chip\">context ${esc(r.context_window_tokens||'n/a')}</span>`;el.onclick=()=>selectRun(r.run_id);return el}function group", "<span class=\"chip\">context ${esc(r.context_window_tokens||'n/a')}</span> <button class=\"dangerBtn\" data-delete-run=\"${esc(r.run_id)}\">Delete Run</button>`;el.onclick=()=>selectRun(r.run_id);const b=el.querySelector('[data-delete-run]');if(b)b.onclick=e=>{e.stopPropagation();deleteRun(r.run_id)};return el}function group")
+    html = html.replace("function showTask(id){const t=state.tasks.find(x=>x.task_id===id),atts=state.attempts.filter(a=>a.task_id===id).sort((a,b)=>a.attempt-b.attempt),hs=state.handoffs.filter(h=>h.task_id===id);selection.innerHTML=`<div class=\"title\">${esc(t.role)} · ${esc(t.task_id)}</div><div class=\"meta\">status ${esc(t.status)} · run ${esc(t.run_id)} · iteration ${esc(t.iteration||1)}<br>parent ${esc(t.parent_task_id||'none')} · visioner ${esc(t.visioner_task_id||'none')}<br>running ${dur(t.running_seconds)} · age ${dur(t.age_seconds)} · heartbeat ${dur(t.heartbeat_age_seconds)}<br>${esc(t.selected_folder||'')}</div><div class=\"sectionTitle\">Linked attempts</div>${atts.map(a=>`<span class=\"pill\">#${esc(a.attempt)} ${esc(a.status)} prev ${esc(a.previous_attempt_id||'none')}</span>`).join('')||'<span class=\"small\">none</span>'}<div class=\"sectionTitle\">Handoffs</div>${hs.map(h=>`<span class=\"pill\">${esc(h.from_agent)} -> ${esc(h.to_agent)} ${esc(h.lifecycle_status)}</span>`).join('')||'<span class=\"small\">none</span>'}`;const w=state.workers.find(w=>w.task_id===id);if(w)showWorker(w.worker_id,false)}", "function showTask(id){const t=state.tasks.find(x=>x.task_id===id);if(!t)return;selectedTask=id;selectedAttempt=null;selectedWorker=null;const atts=state.attempts.filter(a=>a.task_id===id).sort((a,b)=>a.attempt-b.attempt),hs=state.handoffs.filter(h=>h.task_id===id),blocked=t.status==='blocked'?`<button class=\"actionBtn\" onclick=\"restartBlockedTask('${esc(t.task_id)}')\">Restart Blocked</button>`:'';selection.innerHTML=`<div class=\"title\">${esc(t.role)} · ${esc(t.task_id)}</div><div class=\"meta\">status ${esc(t.status)} · run ${esc(t.run_id)} · iteration ${esc(t.iteration||1)}<br>parent ${esc(t.parent_task_id||'none')} · visioner ${esc(t.visioner_task_id||'none')}<br>running ${dur(t.running_seconds)} · age ${dur(t.age_seconds)} · heartbeat ${dur(t.heartbeat_age_seconds)}<br>${esc(t.selected_folder||'')}</div>${blocked}<div class=\"sectionTitle\">Linked attempts</div>${atts.map(a=>`<span class=\"pill clickable\" data-attempt=\"${esc(a.attempt)}\">#${esc(a.attempt)} ${esc(a.status)} prev ${esc(a.previous_attempt_id||'none')}</span>`).join('')||'<span class=\"small\">none</span>'}<div class=\"sectionTitle\">Handoffs</div>${hs.map(h=>`<span class=\"pill\">${esc(h.from_agent)} -> ${esc(h.to_agent)} ${esc(h.lifecycle_status)}</span>`).join('')||'<span class=\"small\">none</span>'}`;selection.querySelectorAll('[data-attempt]').forEach(a=>a.onclick=()=>showTaskLog(id,a.dataset.attempt));renderGraph();showTaskLog(id)}")
+    html = html.replace("async function showWorker(id,update=true){selectedWorker=id;const w=state.workers.find(x=>x.worker_id===id),t=state.tasks.find(x=>x.task_id===w?.task_id);if(update&&w)selection.innerHTML=", "async function showWorker(id,update=true){selectedTask=null;selectedAttempt=null;selectedWorker=id;const w=state.workers.find(x=>x.worker_id===id),t=state.tasks.find(x=>x.task_id===w?.task_id);if(update&&w)selection.innerHTML=")
+    html = html.replace("async function loadLog(){const hint=document.getElementById('logHint');", "async function loadLog(){if(selectedTask)return showTaskLog(selectedTask,selectedAttempt);const hint=document.getElementById('logHint');")
+    html = html.replace("function renderAll(){renderRuns();renderIterationSelect();renderGraph();renderWorkers();systemStatus.textContent=`${state.runs.length} runs · ${state.tasks.filter(t=>t.status==='running').length} running agents`}", "async function restartBlockedTask(taskId){if(!confirm(`Restart blocked task ${taskId}?`))return;try{const d=await postJson('/tasks/restart-blocked',{task_id:taskId});alert(`Restarted ${d.result?.count??0} blocked task(s).`);await load();showTask(taskId)}catch(e){alert(`Restart failed: ${e.message}`)}}async function restoreRunFiles(runId,selectedFolder,backupPath){return postJson('/runtime/restore-run-files',{run_id:runId,selected_folder:selectedFolder,backup_path:backupPath})}async function deleteRun(runId){const r=(state.runs||[]).find(x=>x.run_id===runId);if(!confirm(`Delete run ${runId}? This removes it from PostgreSQL and copies current runtime files to a backup first.`))return;try{const d=await postJson('/runtime/delete-run',{run_id:runId,selected_folder:r?.selected_folder});const backup=d.result?.backup?.backup_path;if(confirm(`Run ${runId} deleted. Restore copied runtime files from backup now?`)){await restoreRunFiles(runId,r?.selected_folder,backup);alert('Runtime files restored.')}await load()}catch(e){alert(`Delete failed: ${e.message}`)}}async function showTaskLog(taskId,attempt=null){selectedTask=taskId;selectedAttempt=attempt;selectedWorker=null;const hint=document.getElementById('logHint'),q=`task_id=${encodeURIComponent(taskId)}&stream=${encodeURIComponent(stream.value)}${attempt!=null?`&attempt=${encodeURIComponent(attempt)}`:''}`;const d=await api(`/api/task-logs?${q}`),text=(d.log||'').trim();log.textContent=text||d.empty_reason||'waiting for task log';log.classList.toggle('empty',!text);if(hint)hint.textContent=`task ${taskId}${d.attempt!=null?` attempt ${d.attempt}`:''} · ${stream.value} · ${text?text.split('\\n').length:0} lines${d.from_bounded_logs?' · bounded logs':''}`;renderGraph()}function renderAll(){renderRuns();renderIterationSelect();renderGraph();renderWorkers();systemStatus.textContent=`${state.runs.length} runs · ${state.tasks.filter(t=>t.status==='running').length} running agents`}")
+    html = html.replace("</style></head>", ".flowPanel .graph{overflow-y:auto!important;overflow-x:hidden!important}.flowPanel .lane,.graph>.lane{display:flex!important;flex-direction:column!important;flex-wrap:nowrap!important;align-items:stretch!important;gap:12px!important;min-width:0!important;width:100%!important;padding:12px!important}.flowPanel .node,.graph>.lane>.node{width:100%!important;max-width:100%!important;min-height:unset!important}.flowPanel .node:after,.graph>.lane>.node:after{right:auto!important;top:auto!important;left:24px!important;bottom:-12px!important;width:2px!important;height:12px!important;background:linear-gradient(var(--cyan),transparent)!important}.flowPanel .node:last-child:after,.graph>.lane>.node:last-child:after{display:none!important}</style></head>")
+    html = html.replace("</style></head>", ".actionBtn,.dangerBtn{border:1px solid #ffffff22;border-radius:999px;padding:5px 9px;background:#ffffff10;color:var(--text);cursor:pointer;font-size:11px}.dangerBtn{border-color:#ff4d6d66;color:#ffd7df;margin-left:6px}.clickable{cursor:pointer}</style></head>")
+    html = html.replace("graph.querySelectorAll('.node').forEach(n=>n.onclick=()=>showTask(n.dataset.task))", "const lane=graph.querySelector('.lane');if(lane){lane.style.display='flex';lane.style.flexDirection='column';lane.style.flexWrap='nowrap';lane.style.alignItems='stretch';lane.style.width='100%';lane.style.minWidth='0';lane.querySelectorAll('.node').forEach(n=>{n.style.width='100%';n.style.maxWidth='100%';n.style.flex='0 0 auto'})}graph.querySelectorAll('.node').forEach(n=>n.onclick=()=>showTask(n.dataset.task))")
     return html
 
 
@@ -943,6 +1067,153 @@ def archive_run(body):
         archive = conn.execute("select * from run_archives where archive_id=%s", [archive_id]).fetchone()
         updated = conn.execute("select * from runs where run_id=%s", [run_id]).fetchone()
         return {"run": dict(updated), "archive": dict(archive), "archived_paths": archived}
+
+
+def backup_current_runtime(selected_folder, run_id, reason):
+    selected = Path(resolve_selected_folder(selected_folder)).resolve()
+    current = selected / ".agent-runtime" / "current"
+    backup_dir = selected / ".agent-archive" / "runtime-backups" / "deleted-runs" / safe_name(run_id) / time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    backup_current = backup_dir / "current"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    metadata = {"run_id": run_id, "reason": reason, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "source": selected_relative(current, selected)}
+    if current.exists():
+        metadata["skipped"] = copytree_best_effort(current, backup_current)
+        metadata["current_existed"] = True
+    else:
+        metadata["current_existed"] = False
+    write_json(backup_dir / "metadata.json", metadata)
+    return {"backup_path": selected_relative(backup_current, selected), "metadata_path": selected_relative(backup_dir / "metadata.json", selected), "current_existed": metadata["current_existed"]}
+
+
+def delete_run(body):
+    run_id = body.get("run_id")
+    if not run_id:
+        raise ValueError("run_id is required")
+    with connect() as conn:
+        run = conn.execute("select * from runs where run_id=%s", [run_id]).fetchone()
+        if not run:
+            raise ValueError(f"run not found: {run_id}")
+        selected_folder = body.get("selected_folder") or run["selected_folder"]
+        active_other = conn.execute("select run_id from runs where run_id<>%s and selected_folder=%s and status='active' limit 1", [run_id, run["selected_folder"]]).fetchone()
+        if active_other and not body.get("force"):
+            raise ValueError(f"selected folder has active run {active_other['run_id']}; pass force=true to delete shared runtime files")
+        backup = backup_current_runtime(selected_folder, run_id, "delete-run")
+        current = selected_runtime_root(resolve_selected_folder(selected_folder))
+        deleted = conn.execute("delete from runs where run_id=%s returning run_id", [run_id]).fetchone()
+        mark_dashboard_sync_pending(conn)
+        if current.exists():
+            shutil.rmtree(str(current))
+        return {"deleted_run_id": deleted["run_id"] if deleted else run_id, "backup": backup, "deleted_runtime_path": selected_relative(current, resolve_selected_folder(selected_folder)), "source_of_truth": "postgres"}
+
+
+def cleanup_selected_folder(body):
+    run_id = body.get("run_id")
+    selected_folder = body.get("selected_folder")
+    if not run_id:
+        raise ValueError("run_id is required")
+    if body.get("preserve_postgres") is not True:
+        raise ValueError("preserve_postgres=true is required")
+    with connect() as conn:
+        run = conn.execute("select * from runs where run_id=%s", [run_id]).fetchone()
+        if not run:
+            raise ValueError(f"run not found: {run_id}")
+        selected_folder = selected_folder or run["selected_folder"]
+        selected = Path(resolve_selected_folder(selected_folder)).resolve()
+        run_selected = Path(resolve_selected_folder(run["selected_folder"])).resolve()
+        if selected != run_selected:
+            raise ValueError("selected_folder does not match run selected_folder")
+        active = conn.execute("select task_id from tasks where run_id=%s and status in ('ready','retrying','claimed','running','handoff','review') limit 1", [run_id]).fetchone()
+        if active and not body.get("force"):
+            raise ValueError(f"run has active task {active['task_id']}; pass force=true to clean local files")
+        backup = backup_current_runtime(str(selected), run_id, "cleanup-selected-folder")
+        current = selected / ".agent-runtime" / "current"
+        dag_current = selected / ".agent-dag" / "current"
+        deleted = []
+        for target in [current, dag_current]:
+            if target.exists():
+                shutil.rmtree(str(target))
+                deleted.append(selected_relative(target, selected))
+        conn.execute("update runs set status='completed', outcome=coalesce(outcome,'failure'), completed_at=coalesce(completed_at, now()), metadata=metadata || %s::jsonb where run_id=%s", [json.dumps({"cleanup_selected_folder": True, "backup": backup, "preserve_postgres": True}), run_id])
+        conn.execute("insert into task_events(event_id, run_id, event_type, payload) values (%s,%s,'selected_folder_cleanup',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, json.dumps({"deleted": deleted, "backup": backup, "preserve_postgres": True})])
+        mark_dashboard_sync_pending(conn)
+        return {"run_id": run_id, "deleted": deleted, "backup": backup, "source_of_truth": "postgres_preserved"}
+
+
+def restore_run_files(body):
+    selected_folder = body.get("selected_folder") or DEFAULT_SELECTED_FOLDER
+    selected = Path(resolve_selected_folder(selected_folder)).resolve()
+    backup_path = body.get("backup_path")
+    run_id = body.get("run_id")
+    if backup_path:
+        backup = Path(backup_path)
+        if backup.is_absolute():
+            raise ValueError("backup_path must be project-relative")
+        source = (selected / backup).resolve()
+    elif run_id:
+        roots = sorted((selected / ".agent-archive" / "runtime-backups" / "deleted-runs" / safe_name(run_id)).glob("*/current"))
+        if not roots:
+            raise ValueError(f"backup not found for run_id: {run_id}")
+        source = roots[-1].resolve()
+    else:
+        raise ValueError("backup_path or run_id is required")
+    backup_root = (selected / ".agent-archive" / "runtime-backups").resolve()
+    if not source.exists() or backup_root not in source.parents:
+        raise ValueError("backup_path must exist under .agent-runtime/backups")
+    current = selected / ".agent-runtime" / "current"
+    displaced = None
+    if current.exists():
+        displaced_dir = selected / ".agent-archive" / "runtime-backups" / "restore-overwritten" / safe_name(run_id or "manual") / time.strftime("%Y%m%d-%H%M%S", time.gmtime()) / "current"
+        copytree_best_effort(current, displaced_dir)
+        displaced = selected_relative(displaced_dir, selected)
+        shutil.rmtree(str(current))
+    copytree_best_effort(source, current)
+    return {"restored_from": selected_relative(source, selected), "restored_to": selected_relative(current, selected), "displaced_backup": displaced}
+
+
+def restart_blocked_tasks(body):
+    task_id = body.get("task_id")
+    run_id = body.get("run_id")
+    if not task_id and not run_id:
+        raise ValueError("task_id or run_id is required")
+    params = []
+    where = ["status='blocked'"]
+    if task_id:
+        where.append("task_id=%s")
+        params.append(task_id)
+    if run_id:
+        where.append("run_id=%s")
+        params.append(run_id)
+    retry_context = {"reason": body.get("reason") or "manual restart-blocked", "restarted_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    with connect() as conn:
+        tasks = rows(conn.execute(f"update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{{}}'::jsonb), '{{retry_context}}', %s::jsonb), updated_at=now() where {' and '.join(where)} returning *", [json.dumps(retry_context), *params]))
+        for task in tasks:
+            conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_restart_blocked',%s::jsonb)", [f"evt-{uuid.uuid4()}", task["run_id"], task["task_id"], json.dumps(retry_context)])
+            notify_scheduler(conn, "task_requeued", task["task_id"], task.get("role"))
+        mark_dashboard_sync_pending(conn)
+        return {"restarted": tasks, "count": len(tasks)}
+
+
+def task_logs(query):
+    task_id = query.get("task_id", [""])[0]
+    if not task_id:
+        raise ValueError("task_id is required")
+    attempt = query.get("attempt", [None])[0]
+    stream = query.get("stream", ["chat"])[0]
+    if stream not in {"stdout", "stderr", "chat"}:
+        raise ValueError("stream must be stdout, stderr, or chat")
+    with connect() as conn:
+        if attempt is not None:
+            row = conn.execute("select a.*, t.selected_folder from task_attempts a join tasks t on t.task_id=a.task_id where a.task_id=%s and a.attempt=%s order by a.started_at desc limit 1", [task_id, int(attempt)]).fetchone()
+        else:
+            row = conn.execute("select a.*, t.selected_folder from task_attempts a join tasks t on t.task_id=a.task_id where a.task_id=%s order by a.attempt desc, a.started_at desc limit 1", [task_id]).fetchone()
+    if not row:
+        return {"ok": True, "task_id": task_id, "attempt": attempt, "log": "", "path": None, "empty": True, "empty_reason": "task attempt not found"}
+    selected_folder = row.get("selected_folder")
+    path = runtime_path_for(selected_folder, "scheduler", "logs", f"{row.get('worker_id')}.{stream}.log") if row.get("worker_id") else None
+    log = tail_text(path) if path else ""
+    fallback = row.get("bounded_logs") or ""
+    display = log or fallback
+    return {"ok": True, "task_id": task_id, "attempt": row.get("attempt"), "stream": stream, "path": selected_relative(path, selected_folder) if path else None, "log": display, "from_bounded_logs": not bool(log) and bool(fallback), "empty": not bool(display)}
 
 
 def legacy_dashboard_html():
@@ -1018,6 +1289,7 @@ class Handler(BaseHTTPRequestHandler):
                 worker_rows = rows(conn.execute("select * from worker_processes where worker_id=%s limit 1", [worker_id]))
             selected_folder = worker_rows[0].get("selected_folder") if worker_rows else None
             path = runtime_path_for(selected_folder, "scheduler", "logs", f"{worker_id}.{stream}.log")
+            raw = query.get("raw", ["0"])[0] == "1"
             log, payload = log_payload_text(path)
             chat_path = runtime_path_for(selected_folder, "scheduler", "logs", f"{worker_id}.chat.log")
             chat_log = tail_text(chat_path).strip() if stream != "chat" else payload
@@ -1027,7 +1299,17 @@ class Handler(BaseHTTPRequestHandler):
             worker = decorate_runtime_row(worker_rows[0]) if worker_rows else {}
             metadata = to_json(worker.get("metadata")) or {}
             display_log = chat_log or payload
-            self._send(200, {"ok": True, "worker_id": worker_id, "stream": stream, "path": selected_relative(path, selected_folder), "empty": not bool(payload), "empty_reason": reason, "log": log, "payload_log": payload, "chat_log": chat_log, "display_log": display_log, "running_seconds": worker.get("running_seconds"), "age_seconds": worker.get("age_seconds"), "heartbeat_age_seconds": worker.get("heartbeat_age_seconds"), "context_window_tokens": context_window_tokens(metadata)})
+            display_tail = display_log[-default_log_tail_limit():]
+            body = {"ok": True, "worker_id": worker_id, "stream": stream, "path": selected_relative(path, selected_folder), "empty": not bool(display_log), "empty_reason": reason, "display_log": display_tail, "payload_log": display_tail, "chat_log": display_tail, "line_count": len(display_log.splitlines()), "truncated": len(display_log) > default_log_tail_limit(), "running_seconds": worker.get("running_seconds"), "age_seconds": worker.get("age_seconds"), "heartbeat_age_seconds": worker.get("heartbeat_age_seconds"), "context_window_tokens": context_window_tokens(metadata)}
+            if raw:
+                body.update({"log": log, "payload_log": payload, "chat_log": chat_log})
+            self._send(200, body)
+            return
+        if parsed.path == "/api/task-logs":
+            try:
+                self._send(200, task_logs(parse_qs(parsed.query)))
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
             return
         if parsed.path == "/api/runtime/reset-mirror":
             self._send(200, reset_runtime_mirror())
@@ -1080,6 +1362,12 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/scheduler/reap-stale":
             self._send(200, {"ok": True, "recovery": reap_stale(body)})
             return
+        if parsed.path == "/tasks/restart-blocked":
+            try:
+                self._send(200, {"ok": True, "result": restart_blocked_tasks(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
         if parsed.path == "/parent-return/lock":
             try:
                 result, error = acquire_parent_return_lock(body)
@@ -1091,6 +1379,24 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/runtime/archive-run":
             try:
                 self._send(200, {"ok": True, "result": archive_run(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/runtime/delete-run":
+            try:
+                self._send(200, {"ok": True, "result": delete_run(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/runtime/cleanup-selected-folder":
+            try:
+                self._send(200, {"ok": True, "result": cleanup_selected_folder(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/runtime/restore-run-files":
+            try:
+                self._send(200, {"ok": True, "result": restore_run_files(body)})
             except ValueError as exc:
                 self._send(400, {"ok": False, "error": str(exc)})
             return

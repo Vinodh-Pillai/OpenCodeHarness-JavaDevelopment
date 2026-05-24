@@ -28,6 +28,21 @@ function normalizeText(text) {
   return text.replace(/\r\n/g, "\n")
 }
 
+function validateHarnessMirrors() {
+  const manifest = readJson("tools/harness_mirrors.json")
+  assert(Array.isArray(manifest), "tools/harness_mirrors.json: manifest must be an array")
+  for (const entry of manifest) {
+    assert(entry.source && Array.isArray(entry.mirrors), "tools/harness_mirrors.json: each entry requires source and mirrors")
+    assert(!path.isAbsolute(entry.source) && !entry.source.includes(".."), `${entry.source}: mirror source must be project-relative`)
+    const source = normalizeText(readText(entry.source))
+    for (const mirror of entry.mirrors) {
+      assert(!path.isAbsolute(mirror) && !mirror.includes(".."), `${mirror}: mirror path must be project-relative`)
+      assert(exists(mirror), `${mirror}: missing harness mirror for ${entry.source}; run node tools/sync_harness_mirrors.js`)
+      assert(normalizeText(readText(mirror)) === source, `${mirror}: stale harness mirror for ${entry.source}; run node tools/sync_harness_mirrors.js`)
+    }
+  }
+}
+
 function collectValues(value, out = []) {
   if (Array.isArray(value)) {
     for (const item of value) collectValues(item, out)
@@ -63,7 +78,7 @@ function validateConfig(relativePath) {
   assert(config.agent?.build?.permission?.task === "allow", `${relativePath}: build agent must allow OpenCode delegated-agent diagnostics`)
   for (const [agentName, agentConfig] of Object.entries(config.agent || {})) {
     if (agentConfig?.model === "local-llm/Qwen/Qwen3.6-27B-FP8") {
-      assert(agentConfig.reasoningEffort === "medium", `${relativePath}: ${agentName} must use medium reasoning effort for Qwen3.6 balance`)
+      assert(agentConfig.reasoningEffort === "low", `${relativePath}: ${agentName} must use low reasoning effort to keep route-only orchestration fast`)
       assert(agentConfig.textVerbosity === "low", `${relativePath}: ${agentName} must use low text verbosity for terse output`)
     }
   }
@@ -316,6 +331,49 @@ function validateBackendEnforcement() {
     assert(supervisor.includes(required), `worker_supervisor.js: missing duplicate/terminal guard ${required}`)
   }
   assert(supervisor.includes("tasks.status in ('ready','retrying')"), "worker_supervisor.js: outbox conflict must not resurrect active/done tasks")
+}
+
+function validateRuntimeContractExpectations() {
+  const schema = readText("codefactory-platform/backend/schema.sql")
+  const app = readText("codefactory-platform/backend/app.py")
+  const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
+  const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
+  const watchdog = readText("codefactory-platform/backend/runtime_watchdog.js")
+  const redis = readText("codefactory-platform/backend/redis_accelerator.js")
+
+  assert(schema.includes("max_retries integer not null default 10"), "schema.sql: tasks.max_retries must default to 10")
+  assert(!schema.includes("selected_folder text not null default '.'"), "schema.sql: selected_folder must not persist '.' by default")
+  assert(app.includes('int(body.get("max_retries", 10))'), "app.py: enqueue_task must default max_retries to 10")
+  assert(supervisor.includes("maxRetries(payload.max_retries)") || supervisor.includes("Number(payload.max_retries || 10)"), "worker_supervisor.js: worker-outbox handoff enqueue must default max_retries to 10")
+  for (const [file, text] of [["scheduler_daemon.js", scheduler], ["runtime_watchdog.js", watchdog]]) {
+    assert(!text.includes("max_retries || 2"), `${file}: retry fallback must use configured/default max_retries 10, not 2`)
+  }
+
+  assert(app.includes('if value == ".":'), "app.py: normalize_selected_folder must explicitly reject persisted '.'")
+  assert(app.includes('raise ValueError("selected_folder'), "app.py: normalize_selected_folder must raise for invalid selected_folder")
+  assert(scheduler.includes("selected_folder '.' is not valid in persisted scheduler tasks"), "scheduler_daemon.js: scheduler must reject persisted selected_folder '.'")
+  for (const [file, text] of [["tools/smoke_scheduler_runtime.js", readText("tools/smoke_scheduler_runtime.js")], ["tools/smoke_postgres_scheduler_pg.js", readText("tools/smoke_postgres_scheduler_pg.js")], ["tools/smoke_worker_supervisor_heartbeat.js", readText("tools/smoke_worker_supervisor_heartbeat.js")], ["tools/smoke_postgres_scheduler.js", readText("tools/smoke_postgres_scheduler.js")]]) {
+    assert(!text.includes("selected_folder: \".\""), `${file}: smoke must not enqueue/persist selected_folder '.'`)
+    assert(!text.includes("selected_folder, '.',"), `${file}: smoke SQL must not persist selected_folder '.'`)
+  }
+
+  assert(app.includes("def is_initial_visioner_route"), "app.py: route_only default exception must be isolated to initial Visioner route")
+  assert(app.includes("def route_only_from"), "app.py: missing route_only default helper")
+  assert(app.includes("return is_initial_visioner_route(body)"), "app.py: route_only may default true only for initial Visioner route")
+  assert(app.includes('metadata["route_only"] = route_only_from(body, metadata_input)'), "app.py: enqueue must persist explicit route_only true/false")
+  assert(!app.includes('metadata.setdefault("route_only", True)'), "app.py: route_only must not default true globally")
+  assert(supervisor.includes("metadata.route_only === true"), "worker_supervisor.js: route-only fast path must require explicit true")
+
+  assert(app.includes("def declared_artifact_paths"), "app.py: missing declared artifact path extraction for enqueue gate")
+  assert(app.includes("def missing_declared_artifacts"), "app.py: missing artifact existence gate for enqueue")
+  assert(app.includes("missing_declared_artifacts(body, selected_folder)"), "app.py: enqueue validation must call artifact gate")
+  assert(app.includes("missing declared artifacts"), "app.py: artifact gate must return explicit enqueue error")
+  assert(readText("tools/smoke_scheduler_runtime.js").includes("artifact_paths"), "tools/smoke_scheduler_runtime.js: smoke must cover artifact-gated enqueue")
+
+  assert(redis.includes('const DEFAULT_REDIS_URL = "redis://192.168.4.102:30379"'), "redis_accelerator.js: missing default Redis URL")
+  assert(redis.includes("REDIS_DISABLED_VALUES") && redis.includes("!REDIS_DISABLED_VALUES.has(flag)"), "redis_accelerator.js: Redis must be enabled by default unless explicitly disabled")
+  assert(scheduler.includes("redis_acceleration") && scheduler.includes("redisStatus()"), "scheduler_daemon.js: scheduler status must expose Redis metadata")
+  assert(app.includes('"redis_acceleration": {"enabled": redis_enabled(), "url_configured": bool(redis_url()), "authoritative": False}'), "app.py: task metadata must record Redis enabled/default status")
 }
 
 function validateContextManifest() {
@@ -616,12 +674,13 @@ function validateSchedulerRuntime() {
     assert(schema.includes(required), `schema.sql: missing run archive schema ${required}`)
   }
   const daemons = readText("codefactory-platform/backend/runtime_daemons.js")
-  for (const required of ["runtime_watchdog.js", "runtime-watchdog", "setImmediate(() => process.exit(0))", "runtimeRoot(selectedFolderPath)", "request-restart", "restart-request.json", "restart-async", "restart-child", "restart-ops", "helper_pid", "timeout_seconds"]) {
+  for (const required of ["runtime_watchdog.js", "runtime-watchdog", "setImmediate(() => process.exit(0))", "runtimeRoot(selectedFolderPath)", "request-restart", "restart-request.json", "restart-async", "restart-child", "restart-ops", "helper_pid", "timeout_seconds", "markStaleRestartOps", "restart timed out after", "launcher: \"node\""]) {
     assert(daemons.includes(required), `runtime_daemons.js: missing deterministic daemon behavior ${required}`)
   }
+  assert(!daemons.includes("launcher: \"powershell\""), "runtime_daemons.js: restart-async must not use PowerShell launcher")
   assert(!daemons.includes("proc.on(\"exit\""), "runtime_daemons.js: daemon manager must not keep child exit listeners alive")
   const daemonPs1 = readText("codefactory-platform/backend/runtime_daemons.ps1")
-  for (const required of ["Start-Process", "Stop-CodeFactoryDaemons", "scheduler_daemon.js", "runtime_watchdog.js", "daemons.json"]) {
+  for (const required of ["Stop-CodeFactoryDaemons", "node \"codefactory-platform/backend/runtime_daemons.js\" start", "CODEFACTORY_DAEMON_POWERSHELL_CHILD", "daemons.json"]) {
     assert(daemonPs1.includes(required), `runtime_daemons.ps1: missing Windows launcher behavior ${required}`)
   }
   const watchdog = readText("codefactory-platform/backend/runtime_watchdog.js")
@@ -1063,6 +1122,7 @@ for (const required of [
   "codefactory-platform/backend/README.md",
   "docs/scheduler-runtime.md",
   "tools/smoke_scheduler_runtime.js",
+  "tools/smoke_runtime_contract_static.js",
   "tools/smoke_worker_supervisor_heartbeat.js",
   "tools/supervisor_child_smoke.js",
 ]) {
@@ -1073,6 +1133,7 @@ validateNoRuntimeHardcodedDefaults("project/.opencode/tools/cf_runtime.ts")
 validateNoRuntimeHardcodedDefaults("global/.config/opencode/tools/cf_runtime.ts")
 validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
 validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
+validateHarnessMirrors()
 validateSchedulerRuntime()
 validateNoShellMkdirInTools()
 validatePlatformAgnosticTools()
@@ -1082,6 +1143,7 @@ validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")
 validateMessageTool("project/.opencode/tools/cf_message.ts")
 validateMessageTool("global/.config/opencode/tools/cf_message.ts")
 validateBackendEnforcement()
+validateRuntimeContractExpectations()
 validateContextManifest()
 validateChainOfCommand()
 validateEdgeCaseContract("project/.opencode/rules/edge-case-ready-harness.md")

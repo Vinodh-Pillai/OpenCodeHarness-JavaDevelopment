@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")
-$SelectedFolder = if ($env:CODEFACTORY_SELECTED_FOLDER) { $env:CODEFACTORY_SELECTED_FOLDER } else { "C:\Users\vinog\Documents\projects\StickAnimation" }
+$SelectedFolder = if ($env:CODEFACTORY_SELECTED_FOLDER) { $env:CODEFACTORY_SELECTED_FOLDER } else { (Get-Location).Path }
 $Runtime = Join-Path $SelectedFolder ".agent-runtime\current\scheduler"
 $LogDir = Join-Path $Runtime "logs"
 $PidFile = Join-Path $Runtime "daemons.json"
@@ -25,7 +25,7 @@ function Stop-CodeFactoryDaemons {
   $killed = @()
   foreach ($proc in Get-CodeFactoryDaemonProcesses) {
     try {
-      Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop
+      & taskkill.exe /PID $proc.ProcessId /T /F | Out-Null
       $killed += @{ pid = $proc.ProcessId; command = $proc.CommandLine }
     } catch {}
   }
@@ -36,18 +36,8 @@ function Start-CodeFactoryDaemons {
   $env:CODEFACTORY_SELECTED_FOLDER = $SelectedFolder
   $env:CODEFACTORY_PG_URL = "postgresql://codefactory@192.168.4.102:30432/codefactory"
   $env:CODEFACTORY_PG_READONLY_URL = "postgresql://codefactory@192.168.4.102:30432/codefactory"
-  $backend = Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/app.py") -WorkingDirectory $Root -WindowStyle Hidden -PassThru
-  $scheduler = Start-Process -FilePath "node" -ArgumentList @("codefactory-platform/backend/scheduler_daemon.js") -WorkingDirectory $Root -WindowStyle Hidden -PassThru
-  $watchdog = Start-Process -FilePath "node" -ArgumentList @("codefactory-platform/backend/runtime_watchdog.js") -WorkingDirectory $Root -WindowStyle Hidden -PassThru
-  $state = @{
-    backend_pid = $backend.Id
-    agent_orchestrator_pid = $scheduler.Id
-    runtime_watchdog_pid = $watchdog.Id
-    selected_folder = $SelectedFolder
-    updated_at = (Get-Date).ToUniversalTime().ToString("o")
-  }
-  [System.IO.File]::WriteAllText($PidFile, ($state | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
-  @{ ok = $true; action = "start"; backend_pid = $backend.Id; agent_orchestrator_pid = $scheduler.Id; runtime_watchdog_pid = $watchdog.Id } | ConvertTo-Json -Depth 8
+  $env:CODEFACTORY_DAEMON_POWERSHELL_CHILD = "1"
+  & node "codefactory-platform/backend/runtime_daemons.js" start
 }
 
 if ($Action -eq "restart") {

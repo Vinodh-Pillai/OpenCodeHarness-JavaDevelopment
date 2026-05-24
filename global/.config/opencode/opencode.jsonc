@@ -64,41 +64,41 @@
   "small_model": "local-llm/Qwen/Qwen3.6-27B-FP8",
   "agent": {
     "build": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
-      "reasoningEffort": "medium",
+      "model": "openai/gpt-5.5",
+      "reasoningEffort": "low",
       "textVerbosity": "low",
       "permission": {
         "task": "allow"
       }
     },
     "plan": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
-      "reasoningEffort": "medium",
+      "model": "openai/gpt-5.5",
+      "reasoningEffort": "low",
       "textVerbosity": "low"
     },
     "general": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
-      "reasoningEffort": "medium",
+      "model": "openai/gpt-5.5",
+      "reasoningEffort": "low",
       "textVerbosity": "low"
     },
     "explore": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
-      "reasoningEffort": "medium",
+      "model": "openai/gpt-5.5",
+      "reasoningEffort": "low",
       "textVerbosity": "low"
     },
     "compaction": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
-      "reasoningEffort": "medium",
+      "model": "openai/gpt-5.5",
+      "reasoningEffort": "low",
       "textVerbosity": "low"
     },
     "summary": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
-      "reasoningEffort": "medium",
+      "model": "openai/gpt-5.5",
+      "reasoningEffort": "low",
       "textVerbosity": "low"
     },
     "title": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
-      "reasoningEffort": "medium",
+      "model": "openai/gpt-5.5",
+      "reasoningEffort": "low",
       "textVerbosity": "low"
     }
   },
