@@ -16,6 +16,7 @@ const heartbeatMs = Number(process.env.CODEFACTORY_WORKER_HEARTBEAT_MS || 30000)
 const leaseSeconds = Number(process.env.CODEFACTORY_WORKER_LEASE_SECONDS || 300)
 const spawnSettleMs = Number(process.env.CODEFACTORY_WORKER_SPAWN_SETTLE_MS || 5000)
 const outboxPollMs = Number(process.env.CODEFACTORY_WORKER_OUTBOX_POLL_MS || 1000)
+const missingOutboxSeconds = Number(process.env.CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS || 300)
 const progressHeartbeatMs = Number(process.env.CODEFACTORY_WORKER_PROGRESS_HEARTBEAT_MS || 5000)
 const rawLauncherTemplate = process.env.CODEFACTORY_OPENCODE_WORKER_COMMAND || "opencode run --agent build --dir {resolved_selected_folder} --format json Read {prompt_file} and delegate to CodeFactory role {role} using the durable scheduler contract for Vision-loop handoffs; native OpenCode sub-agent delegation remains for prompt-scoped plan/build parallelism; follow the prompt exactly."
 const launcherTemplate = sanitizeLauncherTemplate(rawLauncherTemplate)
@@ -153,17 +154,99 @@ async function readWorkerOutbox() {
   return { file, payload }
 }
 
+async function listUnexpectedOutboxes() {
+  const expected = `${args.task_id}.json`
+  const files = await fs.readdir(workerOutboxDir).catch(() => [])
+  return files.filter((file) => file.endsWith(".json") && file !== expected).sort()
+}
+
+function boundedText(value, limit = 500) {
+  const text = String(value || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim()
+  if (text.length <= limit) return text
+  return `${text.slice(0, limit - 3)}...`
+}
+
+function eventTimestamp(event) {
+  const value = Number(event?.timestamp || Date.now())
+  return new Date(Number.isFinite(value) ? value : Date.now()).toISOString()
+}
+
+function renderChatLine(rawLine) {
+  const line = String(rawLine || "").trim()
+  if (!line) return null
+  let event
+  try { event = JSON.parse(line) } catch { return `[${new Date().toISOString()}] raw: ${boundedText(line, 300)}` }
+  const part = event.part || {}
+  const ts = eventTimestamp(event)
+  if (event.type === "text") {
+    const text = boundedText(part.text || "")
+    return text ? `[${ts}] assistant: ${text}` : null
+  }
+  if (event.type === "tool_use") {
+    const state = part.state || {}
+    const input = state.input || {}
+    const target = input.filePath || input.command || input.url || input.target || ""
+    const status = state.status || "unknown"
+    const suffix = target ? ` ${boundedText(target, 180)}` : ""
+    const error = state.error ? ` error=${boundedText(state.error, 220)}` : ""
+    return `[${ts}] tool ${part.tool || "tool"}: ${status}${suffix}${error}`
+  }
+  if (event.type === "step_start") return `[${ts}] step: started`
+  if (event.type === "step_finish") {
+    const tokens = part.tokens?.total ? ` tokens=${part.tokens.total}` : ""
+    const reason = part.reason ? ` reason=${part.reason}` : ""
+    return `[${ts}] step: finished${reason}${tokens}`
+  }
+  return `[${ts}] event: ${event.type || "unknown"}`
+}
+
+function mirrorStdoutToChat(child, logs) {
+  if (!child?.stdout) return
+  let buffer = ""
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk.toString("utf8")
+    const lines = buffer.split(/\r?\n/)
+    buffer = lines.pop() || ""
+    for (const rawLine of lines) {
+      const rendered = renderChatLine(rawLine)
+      if (rendered) logs.chat.appendFile(`${rendered}\n`).catch(() => {})
+    }
+  })
+  child.stdout.on("end", () => {
+    const rendered = renderChatLine(buffer)
+    buffer = ""
+    if (rendered) logs.chat.appendFile(`${rendered}\n`).catch(() => {})
+  })
+}
+
 function startOutboxWatcher(client, claimInfo, child, onHandled) {
   if (!child) return null
   let checking = false
   let failureCount = 0
+  let missingLogged = false
+  const startedAt = Date.now()
   const timer = setInterval(async () => {
     if (checking) return
     checking = true
     try {
       if (onHandled.processing || onHandled.value) return
       const outbox = await readWorkerOutbox()
-      if (!outbox) return
+      if (!outbox) {
+        const ageSeconds = Math.floor((Date.now() - startedAt) / 1000)
+        if (ageSeconds >= missingOutboxSeconds) {
+          const unexpected = await listUnexpectedOutboxes()
+          const message = `expected worker-outbox missing after ${ageSeconds}s: .agent-runtime/current/worker-outbox/${args.task_id}.json${unexpected.length ? `; found ${unexpected.join(", ")}` : ""}`
+          if (!missingLogged) {
+            missingLogged = true
+            await appendSupervisorFailure(onHandled.logs, message)
+          }
+          await markOutboxFailure(client, claimInfo, onHandled.logs, message)
+          onHandled.value = true
+          clearInterval(timer)
+          killChildProcessTree(child)
+        }
+        return
+      }
       onHandled.processing = true
       const handled = await handleWorkerOutbox(client, claimInfo, outbox)
       if (!handled) return
@@ -238,19 +321,24 @@ async function openLogStreams() {
   await fs.mkdir(logDir, { recursive: true })
   const stdoutPath = path.join(logDir, `${args.worker_id}.stdout.log`)
   const stderrPath = path.join(logDir, `${args.worker_id}.stderr.log`)
+  const chatPath = path.join(logDir, `${args.worker_id}.chat.log`)
   const stdout = await fs.open(stdoutPath, "a")
   const stderr = await fs.open(stderrPath, "a")
+  const chat = await fs.open(chatPath, "a")
   await stdout.appendFile(`\n--- worker ${args.worker_id} ${new Date().toISOString()} stdout ---\n`)
   await stderr.appendFile(`\n--- worker ${args.worker_id} ${new Date().toISOString()} stderr ---\n`)
-  return { stdout, stderr, stdoutPath, stderrPath }
+  await chat.appendFile(`\n--- worker ${args.worker_id} ${new Date().toISOString()} chat ---\n`)
+  return { stdout, stderr, chat, stdoutPath, stderrPath, chatPath }
 }
 
 async function appendSupervisorFailure(logs, message) {
   await logs.stderr.appendFile(`[worker_supervisor] ${new Date().toISOString()} ${message}\n`)
+  await logs.chat.appendFile(`[${new Date().toISOString()}] supervisor error: ${boundedText(message)}\n`).catch(() => {})
 }
 
 async function appendSupervisorInfo(logs, message) {
   await logs.stderr.appendFile(`[worker_supervisor] ${new Date().toISOString()} ${message}\n`)
+  await logs.chat.appendFile(`[${new Date().toISOString()}] supervisor: ${boundedText(message)}\n`).catch(() => {})
 }
 
 async function claim(client) {
@@ -272,7 +360,7 @@ async function heartbeat(client, claimInfo, childPid) {
   if (!result.rows[0]) throw new Error("claim no longer active")
   await client.query("update task_attempts set heartbeat_at=now() where task_id=$1::text and claim_id=$2::text", [args.task_id, claimInfo.claim_id])
   await client.query("update task_locks set heartbeat_at=now(), lease_expires_at=now()+($3::text || ' seconds')::interval where task_id=$1::text and claim_id=$2::text and status='active'", [args.task_id, claimInfo.claim_id, String(leaseSeconds)])
-  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || workerCwd, childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: process.pid, child_pid: childPid || null, resolved_selected_folder: workerCwd, runtime_root: runtime, visioner_task_id: claimInfo.visioner_task_id || null, iteration: claimInfo.iteration || 1, prompt_file: resolvePromptFile(args.prompt_file), stdout_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.stdout.log`, stderr_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.stderr.log`, context_window_tokens: contextWindowTokens, lifecycle: "heartbeat" })])
+  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || workerCwd, childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: process.pid, child_pid: childPid || null, resolved_selected_folder: workerCwd, runtime_root: runtime, visioner_task_id: claimInfo.visioner_task_id || null, iteration: claimInfo.iteration || 1, prompt_file: resolvePromptFile(args.prompt_file), stdout_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.stdout.log`, stderr_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.stderr.log`, chat_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.chat.log`, context_window_tokens: contextWindowTokens, lifecycle: "heartbeat" })])
 }
 
 async function releaseLocks(client, taskId, claimId, sessionId) {
@@ -357,6 +445,7 @@ async function main() {
     await client.query("update worker_processes set status='spawn_failed', stopped_at=now(), exit_code=1, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{spawn_error}', to_jsonb($2::text)) where worker_id=$1", [args.worker_id, message])
     await logs.stdout.close()
     await logs.stderr.close()
+    await logs.chat.close()
     await client.end()
     process.exit(1)
   }
@@ -367,6 +456,7 @@ async function main() {
     installShutdownHandlers(child, logs)
     child.stdout?.pipe(logs.stdout)
     child.stderr?.pipe(logs.stderr)
+    mirrorStdoutToChat(child, logs)
     watchChildOutput(child, client, claimInfo)
   }
   if (child) {
@@ -380,6 +470,7 @@ async function main() {
       await markSpawnFailure(client, claimInfo, logs, `spawn error: ${spawnError.message}`)
       await logs.stdout.close()
       await logs.stderr.close()
+      await logs.chat.close()
       await client.end()
       process.exit(1)
     }
@@ -412,6 +503,7 @@ async function main() {
   await markExit(client, claimInfo, code, outboxHandled || terminalFound)
   await logs.stdout.close()
   await logs.stderr.close()
+  await logs.chat.close()
   await client.end()
   process.exit(code)
 }

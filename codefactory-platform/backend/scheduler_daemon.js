@@ -43,6 +43,20 @@ const contextWindowTokens = process.env.OPENCODE_CONTEXT_WINDOW || process.env.C
 const schedulerId = "agent-orchestrator"
 const staleSchedulerSeconds = Number(process.env.CODEFACTORY_SCHEDULER_STALE_SECONDS || 300)
 
+const NEXT_ROLE_BY_ROLE = {
+  "primary-planner": "principal-product-owner",
+  "principal-product-owner": "principal-planner",
+  "principal-planner": "principal-engineer",
+  "principal-engineer": "pir-initiator or staff-engineer, depending on the approved technical stage",
+  "pir-initiator": "product-owner",
+  "product-owner": "staff-engineer, principal-product-owner, principal-engineer, or visioner only when allowed by the route contract",
+  "staff-engineer": "developer, code-reviewer, product-owner, or principal-engineer only when allowed by the route contract",
+  developer: "staff-engineer, code-reviewer, tester, or ui-tester only when allowed by the route contract",
+  "code-reviewer": "developer or staff-engineer",
+  tester: "developer, ui-tester, product-owner, or test-lead",
+  "ui-tester": "developer, product-owner, or test-lead",
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -135,6 +149,7 @@ async function buildPrompt(task, resolvedSelectedFolder) {
   const retryContext = task.metadata?.retry_context || null
   const outboxPath = path.posix.join(".agent-runtime/current/worker-outbox", `${task.task_id}.json`)
   const taskCategory = task.metadata?.task_category || inferTaskCategory(task.role)
+  const nextRoleHint = NEXT_ROLE_BY_ROLE[task.role] || "the next role allowed by chain-of-command.json"
   return [
     "CodeFactory scheduler worker bootstrap.",
     "context_mode: slim",
@@ -161,10 +176,12 @@ async function buildPrompt(task, resolvedSelectedFolder) {
     "Do not call cf_runtime_enqueue_task from this worker. Core delegation is handled by worker_supervisor after it reads your worker-outbox artifact.",
     "Read only task-relevant rules, artifacts, and source files. Do not load unrelated agents, skills, or broad history unless the task packet requires it.",
     `worker_outbox_path: ${outboxPath}`,
-    "Write exactly one worker-outbox JSON artifact before exit. Use type=handoff to continue to the next role, type=result for terminal evidence, or type=blocker for a safe stop.",
-    "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, and artifacts.",
-    "For primary-planner product work, the next valid role is principal-product-owner; do not mark done while product work remains.",
-    "Finish only after the worker-outbox artifact exists. The supervisor will mutate PostgreSQL and enqueue the next task deterministically.",
+    `next_role_hint: ${nextRoleHint}`,
+    "Write exactly one worker-outbox JSON artifact at worker_outbox_path before exit. Do not reuse, edit, rename, or infer from any other worker-outbox file.",
+    "The worker-outbox JSON must include type=handoff to continue to the next role, type=result for terminal evidence, or type=blocker for a safe stop.",
+    "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true unless this is a parent-return handoff.",
+    `For ${task.role} work, the next_role must be ${nextRoleHint}; do not mark done while delegated work remains.`,
+    "Finish only after worker_outbox_path exists and contains valid JSON. The supervisor will mutate PostgreSQL and enqueue the next task deterministically.",
     retryContext ? `retry_context: ${JSON.stringify(retryContext)}` : "retry_context: none",
   ].join("\n")
 }

@@ -3,18 +3,26 @@ const fs = require("node:fs/promises")
 const path = require("node:path")
 const { spawn, execFile } = require("node:child_process")
 const { Client } = require("pg")
+const { root, runtimeRoot, runtimeRelative } = require("./runtime_paths")
+const { publishRuntimeEvent } = require("./redis_accelerator")
 
 const args = parseArgs(process.argv.slice(2))
-const root = path.resolve(process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd())
-const workerCwd = path.resolve(args.worker_cwd || root)
+const workerCwd = path.resolve(args.worker_cwd || process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd())
+const runtime = runtimeRoot(workerCwd)
 const connectionString = process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@192.168.4.102:30432/codefactory"
+const wakeupChannel = process.env.CODEFACTORY_SCHEDULER_WAKEUP_CHANNEL || "codefactory_scheduler_wakeup"
+const notifyEnabled = process.env.CODEFACTORY_SCHEDULER_NOTIFY !== "0"
 const heartbeatMs = Number(process.env.CODEFACTORY_WORKER_HEARTBEAT_MS || 30000)
 const leaseSeconds = Number(process.env.CODEFACTORY_WORKER_LEASE_SECONDS || 300)
 const spawnSettleMs = Number(process.env.CODEFACTORY_WORKER_SPAWN_SETTLE_MS || 5000)
+const outboxPollMs = Number(process.env.CODEFACTORY_WORKER_OUTBOX_POLL_MS || 1000)
+const missingOutboxSeconds = Number(process.env.CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS || 300)
+const progressHeartbeatMs = Number(process.env.CODEFACTORY_WORKER_PROGRESS_HEARTBEAT_MS || 5000)
 const rawLauncherTemplate = process.env.CODEFACTORY_OPENCODE_WORKER_COMMAND || "opencode run --agent build --dir {resolved_selected_folder} --format json Read {prompt_file} and delegate to CodeFactory role {role} using the durable scheduler contract for Vision-loop handoffs; native OpenCode sub-agent delegation remains for prompt-scoped plan/build parallelism; follow the prompt exactly."
 const launcherTemplate = sanitizeLauncherTemplate(rawLauncherTemplate)
-const logDir = path.join(root, "project/.agent-runtime/current/scheduler/logs")
-const workerOutboxDir = path.join(root, "project/.agent-runtime/current/worker-outbox")
+const logDir = path.join(runtime, "scheduler/logs")
+const workerOutboxDir = path.join(runtime, "worker-outbox")
+const contextWindowTokens = process.env.OPENCODE_CONTEXT_WINDOW || process.env.CODEFACTORY_CONTEXT_WINDOW_TOKENS || process.env.MODEL_CONTEXT_WINDOW_TOKENS || null
 
 function resolveExecutable(name) {
   if (!name || path.isAbsolute(name) || name.includes("/") || name.includes("\\")) return name
@@ -27,11 +35,6 @@ function resolveExecutable(name) {
     }
   }
   return name
-}
-
-function resolvePromptFile(value) {
-  if (!value) return ""
-  return path.isAbsolute(value) ? value : path.resolve(root, value)
 }
 
 function killChildProcessTree(child) {
@@ -54,6 +57,11 @@ function installShutdownHandlers(child, logs) {
     })
   }
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, shutdown)
+}
+
+function resolvePromptFile(value) {
+  if (!value) return ""
+  return path.isAbsolute(value) ? value : path.resolve(root, value)
 }
 
 function parseArgs(argv) {
@@ -100,9 +108,42 @@ async function appendClaimContext(claimInfo) {
     "worker_runtime_context:",
     `session_id: ${claimInfo.session_id}`,
     `worker_id: ${args.worker_id}`,
+    `context_window_tokens: ${contextWindowTokens || "unknown"}`,
     "Supervisor owns heartbeat, lease extension, progress detection, and PostgreSQL mutation. Do not call heartbeat tools.",
   ].join("\n")
   await fs.appendFile(promptFile, context, "utf8")
+}
+
+async function notifyScheduler(client, eventType, taskId, role) {
+  const redis = await publishRuntimeEvent(eventType, { task_id: taskId, role }).catch((error) => ({ enabled: true, published: false, error: error.message }))
+  if (redis?.enabled && !redis.published) console.error(`worker Redis acceleration skipped: ${redis.error}`)
+  if (!notifyEnabled) return
+  await client.query("select pg_notify($1, $2)", [wakeupChannel, JSON.stringify({ event_type: eventType, task_id: taskId, role, ts: Date.now() })])
+}
+
+function loadChainConfig() {
+  const candidates = [
+    path.join(workerCwd, ".opencode/config/chain-of-command.json"),
+    path.join(root, "project/.opencode/config/chain-of-command.json"),
+    path.join(root, "global/.config/opencode/config/chain-of-command.json"),
+  ]
+  for (const candidate of candidates) {
+    try { return JSON.parse(require("node:fs").readFileSync(candidate, "utf8")) } catch {}
+  }
+  return { allowed_handoffs: {}, stage_transitions: {}, route_contracts: [] }
+}
+
+function validateOutboxHandoffRoute(payload, fromRole, toRole, fromStage, toStage) {
+  const config = loadChainConfig()
+  if (!(config.allowed_handoffs?.[fromRole] || []).includes(toRole)) throw new Error(`worker-outbox denied handoff ${fromRole} -> ${toRole}`)
+  const exact = (config.route_contracts || []).some((route) =>
+    (route.from_role || route.from) === fromRole &&
+    (route.to_role || route.to) === toRole &&
+    route.from_workflow_stage === fromStage &&
+    route.to_workflow_stage === toStage)
+  const stageOk = exact || (fromRole === toRole && (config.stage_transitions?.[fromStage] || []).includes(toStage))
+  if (!stageOk) throw new Error(`worker-outbox denied stage ${fromStage} -> ${toStage} for ${fromRole} -> ${toRole}`)
+  if (fromRole !== toRole && payload.spawn_required === false) throw new Error("worker-outbox handoff requires spawn_required true for non-parent-return handoff")
 }
 
 async function readWorkerOutbox() {
@@ -113,67 +154,203 @@ async function readWorkerOutbox() {
   return { file, payload }
 }
 
+async function listUnexpectedOutboxes() {
+  const expected = `${args.task_id}.json`
+  const files = await fs.readdir(workerOutboxDir).catch(() => [])
+  return files.filter((file) => file.endsWith(".json") && file !== expected).sort()
+}
+
+function boundedText(value, limit = 500) {
+  const text = String(value || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim()
+  if (text.length <= limit) return text
+  return `${text.slice(0, limit - 3)}...`
+}
+
+function eventTimestamp(event) {
+  const value = Number(event?.timestamp || Date.now())
+  return new Date(Number.isFinite(value) ? value : Date.now()).toISOString()
+}
+
+function renderChatLine(rawLine) {
+  const line = String(rawLine || "").trim()
+  if (!line) return null
+  let event
+  try { event = JSON.parse(line) } catch { return `[${new Date().toISOString()}] raw: ${boundedText(line, 300)}` }
+  const part = event.part || {}
+  const ts = eventTimestamp(event)
+  if (event.type === "text") {
+    const text = boundedText(part.text || "")
+    return text ? `[${ts}] assistant: ${text}` : null
+  }
+  if (event.type === "tool_use") {
+    const state = part.state || {}
+    const input = state.input || {}
+    const target = input.filePath || input.command || input.url || input.target || ""
+    const status = state.status || "unknown"
+    const suffix = target ? ` ${boundedText(target, 180)}` : ""
+    const error = state.error ? ` error=${boundedText(state.error, 220)}` : ""
+    return `[${ts}] tool ${part.tool || "tool"}: ${status}${suffix}${error}`
+  }
+  if (event.type === "step_start") return `[${ts}] step: started`
+  if (event.type === "step_finish") {
+    const tokens = part.tokens?.total ? ` tokens=${part.tokens.total}` : ""
+    const reason = part.reason ? ` reason=${part.reason}` : ""
+    return `[${ts}] step: finished${reason}${tokens}`
+  }
+  return `[${ts}] event: ${event.type || "unknown"}`
+}
+
+function mirrorStdoutToChat(child, logs) {
+  if (!child?.stdout) return
+  let buffer = ""
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk.toString("utf8")
+    const lines = buffer.split(/\r?\n/)
+    buffer = lines.pop() || ""
+    for (const rawLine of lines) {
+      const rendered = renderChatLine(rawLine)
+      if (rendered) logs.chat.appendFile(`${rendered}\n`).catch(() => {})
+    }
+  })
+  child.stdout.on("end", () => {
+    const rendered = renderChatLine(buffer)
+    buffer = ""
+    if (rendered) logs.chat.appendFile(`${rendered}\n`).catch(() => {})
+  })
+}
+
+function startOutboxWatcher(client, claimInfo, child, onHandled) {
+  if (!child) return null
+  let checking = false
+  let failureCount = 0
+  let missingLogged = false
+  const startedAt = Date.now()
+  const timer = setInterval(async () => {
+    if (checking) return
+    checking = true
+    try {
+      if (onHandled.processing || onHandled.value) return
+      const outbox = await readWorkerOutbox()
+      if (!outbox) {
+        const ageSeconds = Math.floor((Date.now() - startedAt) / 1000)
+        if (ageSeconds >= missingOutboxSeconds) {
+          const unexpected = await listUnexpectedOutboxes()
+          const message = `expected worker-outbox missing after ${ageSeconds}s: .agent-runtime/current/worker-outbox/${args.task_id}.json${unexpected.length ? `; found ${unexpected.join(", ")}` : ""}`
+          if (!missingLogged) {
+            missingLogged = true
+            await appendSupervisorFailure(onHandled.logs, message)
+          }
+          await markOutboxFailure(client, claimInfo, onHandled.logs, message)
+          onHandled.value = true
+          clearInterval(timer)
+          killChildProcessTree(child)
+        }
+        return
+      }
+      onHandled.processing = true
+      const handled = await handleWorkerOutbox(client, claimInfo, outbox)
+      if (!handled) return
+      await appendSupervisorInfo(onHandled.logs, "worker_outbox=true while child running")
+      onHandled.value = true
+      clearInterval(timer)
+      killChildProcessTree(child)
+    } catch (error) {
+      failureCount += 1
+      await appendSupervisorFailure(onHandled.logs, `worker outbox watcher failed: ${error.message}`)
+      if (failureCount >= 3) {
+        await markOutboxFailure(client, claimInfo, onHandled.logs, error.message)
+        onHandled.value = true
+        clearInterval(timer)
+        killChildProcessTree(child)
+      }
+    } finally {
+      onHandled.processing = false
+      checking = false
+    }
+  }, outboxPollMs)
+  return timer
+}
+
 function nextTaskId(claimInfo, payload) {
-  return payload.task_id || `${args.task_id}-${payload.next_role || payload.role}-${Date.now()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
+  if (payload.task_id && payload.task_id !== args.task_id) return payload.task_id
+  return `${args.task_id}-${payload.next_role || payload.role}-${Date.now()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
 }
 
 async function handleWorkerOutbox(client, claimInfo, outbox) {
   if (!outbox?.payload?.type) return false
   const payload = outbox.payload
+  await client.query("begin")
+  try {
   if (payload.type === "handoff") {
     if (!payload.next_role) throw new Error("worker-outbox handoff missing next_role")
     const taskId = nextTaskId(claimInfo, payload)
     const workflowStage = payload.workflow_stage || claimInfo.next_workflow_stage || claimInfo.workflow_stage
     const nextWorkflowStage = payload.next_workflow_stage || workflowStage
+    validateOutboxHandoffRoute(payload, args.role, payload.next_role, workflowStage, nextWorkflowStage)
     const requiredAction = payload.required_action || payload.summary || "Continue delegated CodeFactory work."
     const acceptance = Array.isArray(payload.acceptance_criteria) ? payload.acceptance_criteria : []
-    const metadata = { source_of_truth: "postgres", worker_outbox: path.relative(root, outbox.file).replaceAll("\\", "/"), delegated_by: args.role }
-    await client.query("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata) values ($1,$2,$3,$4,$5,$6,$7,'ready',$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14::jsonb,$15,$16::jsonb) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=tasks.metadata || excluded.metadata, updated_at=now()", [taskId, claimInfo.run_id, args.task_id, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, payload.next_role, args.selected_folder || workerCwd, workflowStage, nextWorkflowStage, JSON.stringify(payload.read_scope || []), JSON.stringify(payload.edit_scope || []), JSON.stringify(payload.execute_scope || []), requiredAction, JSON.stringify(acceptance), Number(payload.max_retries || 2), JSON.stringify(metadata)])
-    await client.query("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload) values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10::jsonb) on conflict (handoff_id) do update set lifecycle_status='pending', payload=excluded.payload", [payload.handoff_id || `handoff-${taskId}`, claimInfo.run_id, taskId, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, args.role, payload.next_role, workflowStage, nextWorkflowStage, JSON.stringify({ ...payload, from_agent: args.role, to_agent: payload.next_role, task_id: taskId, parent_task_id: args.task_id, run_id: claimInfo.run_id })])
+    const metadata = { source_of_truth: "postgres", worker_outbox: runtimeRelative(outbox.file, workerCwd), delegated_by: args.role }
+    const spawnRequired = payload.spawn_required !== false
+    await client.query("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values ($1,$2,$3,$4,$5,$6,$7,'ready',$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14::jsonb,$15,$16::jsonb,$17) on conflict (task_id) do update set status=case when tasks.status in ('ready','retrying') then 'ready' else tasks.status end, parent_task_id=case when tasks.status in ('ready','retrying') then excluded.parent_task_id else tasks.parent_task_id end, role=case when tasks.status in ('ready','retrying') then excluded.role else tasks.role end, selected_folder=case when tasks.status in ('ready','retrying') then excluded.selected_folder else tasks.selected_folder end, required_action=case when tasks.status in ('ready','retrying') then excluded.required_action else tasks.required_action end, acceptance_criteria=case when tasks.status in ('ready','retrying') then excluded.acceptance_criteria else tasks.acceptance_criteria end, metadata=tasks.metadata || excluded.metadata, spawn_required=case when tasks.status in ('ready','retrying') then excluded.spawn_required else tasks.spawn_required end, updated_at=now()", [taskId, claimInfo.run_id, args.task_id, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, payload.next_role, args.selected_folder || workerCwd, workflowStage, nextWorkflowStage, JSON.stringify(payload.read_scope || []), JSON.stringify(payload.edit_scope || []), JSON.stringify(payload.execute_scope || []), requiredAction, JSON.stringify(acceptance), Number(payload.max_retries || 2), JSON.stringify(metadata), spawnRequired])
+    await client.query("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10::jsonb,$11) on conflict (handoff_id) do update set lifecycle_status=case when handoffs.lifecycle_status in ('pending','claimed') then handoffs.lifecycle_status else excluded.lifecycle_status end, payload=case when handoffs.lifecycle_status in ('pending','claimed') then excluded.payload else handoffs.payload end, spawn_required=case when handoffs.lifecycle_status in ('pending','claimed') then excluded.spawn_required else handoffs.spawn_required end", [payload.handoff_id || `handoff-${taskId}`, claimInfo.run_id, taskId, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, args.role, payload.next_role, workflowStage, nextWorkflowStage, JSON.stringify({ ...payload, from_agent: args.role, to_agent: payload.next_role, task_id: taskId, parent_task_id: args.task_id, run_id: claimInfo.run_id, spawn_required: spawnRequired }), spawnRequired])
     await client.query("update tasks set status='handoff', updated_at=now() where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id])
-    await client.query("update task_attempts set status='handoff', finished_at=now(), artifacts=$3::jsonb, bounded_logs=$4 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, JSON.stringify([path.relative(root, outbox.file).replaceAll("\\", "/"), ...(payload.artifacts || [])]), payload.summary || "worker-outbox handoff accepted"])
+    await client.query("update task_attempts set status='handoff', finished_at=now(), artifacts=$3::jsonb, bounded_logs=$4 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, JSON.stringify([runtimeRelative(outbox.file, workerCwd), ...(payload.artifacts || [])]), payload.summary || "worker-outbox handoff accepted"])
+    await releaseLocks(client, args.task_id, claimInfo.claim_id, claimInfo.session_id)
     await client.query("insert into task_events(event_id, run_id, task_id, event_type, payload) values ($1,$2,$3,'worker_outbox_handoff',$4::jsonb)", [`evt-${Date.now()}-${args.task_id}`, claimInfo.run_id, args.task_id, JSON.stringify({ next_task_id: taskId, next_role: payload.next_role })])
+    await notifyScheduler(client, "worker_outbox_handoff", taskId, payload.next_role)
+    await client.query("commit")
     return true
   }
   if (["result", "blocker"].includes(payload.type)) {
     const status = payload.type === "blocker" ? "blocked" : (payload.status || "done")
     await client.query("update tasks set status=$3, updated_at=now() where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status])
-    await client.query("update task_attempts set status=$3, finished_at=now(), artifacts=$4::jsonb, bounded_logs=$5 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status, JSON.stringify([path.relative(root, outbox.file).replaceAll("\\", "/"), ...(payload.artifacts || [])]), payload.summary || "worker-outbox result accepted"])
+    await client.query("update task_attempts set status=$3, finished_at=now(), artifacts=$4::jsonb, bounded_logs=$5 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status, JSON.stringify([runtimeRelative(outbox.file, workerCwd), ...(payload.artifacts || [])]), payload.summary || "worker-outbox result accepted"])
+    await releaseLocks(client, args.task_id, claimInfo.claim_id, claimInfo.session_id)
     await client.query("insert into task_events(event_id, run_id, task_id, event_type, payload) values ($1,$2,$3,'worker_outbox_result',$4::jsonb)", [`evt-${Date.now()}-${args.task_id}`, claimInfo.run_id, args.task_id, JSON.stringify({ status, summary: payload.summary || "" })])
+    await client.query("commit")
     return true
   }
   throw new Error(`unsupported worker-outbox type: ${payload.type}`)
+  } catch (error) {
+    await client.query("rollback").catch(() => {})
+    throw error
+  }
 }
 
 async function openLogStreams() {
   await fs.mkdir(logDir, { recursive: true })
   const stdoutPath = path.join(logDir, `${args.worker_id}.stdout.log`)
   const stderrPath = path.join(logDir, `${args.worker_id}.stderr.log`)
+  const chatPath = path.join(logDir, `${args.worker_id}.chat.log`)
   const stdout = await fs.open(stdoutPath, "a")
   const stderr = await fs.open(stderrPath, "a")
+  const chat = await fs.open(chatPath, "a")
   await stdout.appendFile(`\n--- worker ${args.worker_id} ${new Date().toISOString()} stdout ---\n`)
   await stderr.appendFile(`\n--- worker ${args.worker_id} ${new Date().toISOString()} stderr ---\n`)
-  return { stdout, stderr, stdoutPath, stderrPath }
+  await chat.appendFile(`\n--- worker ${args.worker_id} ${new Date().toISOString()} chat ---\n`)
+  return { stdout, stderr, chat, stdoutPath, stderrPath, chatPath }
 }
 
 async function appendSupervisorFailure(logs, message) {
   await logs.stderr.appendFile(`[worker_supervisor] ${new Date().toISOString()} ${message}\n`)
+  await logs.chat.appendFile(`[${new Date().toISOString()}] supervisor error: ${boundedText(message)}\n`).catch(() => {})
 }
 
 async function appendSupervisorInfo(logs, message) {
   await logs.stderr.appendFile(`[worker_supervisor] ${new Date().toISOString()} ${message}\n`)
+  await logs.chat.appendFile(`[${new Date().toISOString()}] supervisor: ${boundedText(message)}\n`).catch(() => {})
 }
 
 async function claim(client) {
   const claimId = args.claim_id || `claim-${Date.now()}`
   const sessionId = args.session_id || `${args.role}-${Date.now()}`
   const result = await client.query(
-    "with claimed as (update tasks set status='running', claim_id=$2::text, worker_id=$3::text, session_id=$4::text, attempt=attempt+1, lease_expires_at=now()+($5::text || ' seconds')::interval, heartbeat_at=now(), started_at=now(), updated_at=now(), metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{action_bias}', jsonb_build_object('execute_now', true, 'enqueue_independent_tasks_immediately', true)) where task_id=$1::text and role=$6::text and status in ('ready','retrying') returning *), inserted as (insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at, commands_run) select task_id || '-' || attempt::text, run_id, task_id, attempt, claim_id, worker_id, session_id, 'running', heartbeat_at, heartbeat_at, '[]'::jsonb from claimed on conflict (task_id, attempt) do update set heartbeat_at=excluded.heartbeat_at returning task_id) select task_id, run_id, attempt, claim_id, session_id, visioner_task_id, iteration, workflow_stage, next_workflow_stage from claimed",
+    "with claimed as (update tasks set status='running', claim_id=$2::text, worker_id=$3::text, session_id=$4::text, attempt=attempt+1, lease_expires_at=now()+($5::text || ' seconds')::interval, heartbeat_at=now(), started_at=now(), updated_at=now(), metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{action_bias}', jsonb_build_object('execute_now', true, 'enqueue_independent_tasks_immediately', true)) where task_id=$1::text and role=$6::text and status in ('claimed','ready','retrying') and (worker_id is null or worker_id=$3::text) and (claim_id is null or claim_id=$2::text) returning *), inserted as (insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at, commands_run) select task_id || '-' || attempt::text, run_id, task_id, attempt, claim_id, worker_id, session_id, 'running', heartbeat_at, heartbeat_at, '[]'::jsonb from claimed on conflict (task_id, attempt) do update set heartbeat_at=excluded.heartbeat_at returning task_id), locked as (insert into task_locks(lock_id, run_id, task_id, agent_role, session_id, worker_id, claim_id, selected_folder, canonical_scope, status, lease_expires_at, heartbeat_at, recovery_owner) select 'task-lock-' || task_id || '-' || claim_id, run_id, task_id, role, session_id, worker_id, claim_id, selected_folder, jsonb_build_object('read_scope', read_scope, 'edit_scope', edit_scope, 'execute_scope', execute_scope), 'active', lease_expires_at, heartbeat_at, parent_task_id from claimed on conflict do nothing returning task_id) select task_id, run_id, attempt, claim_id, session_id, visioner_task_id, iteration, workflow_stage, next_workflow_stage from claimed",
     [args.task_id, claimId, args.worker_id, sessionId, String(leaseSeconds), args.role]
   )
   if (!result.rows[0]) throw new Error("claim failed or task already claimed")
   await client.query("update handoffs set lifecycle_status='claimed', claimed_at=now() where task_id=$1 and lifecycle_status='pending'", [args.task_id])
-  const sessionPath = path.join(root, "project/.agent-runtime/current/sessions", args.task_id, `${args.role}.json`)
+  const sessionPath = path.join(runtime, "sessions", args.task_id, `${args.role}.json`)
   await writeJson(sessionPath, { task_id: args.task_id, run_id: result.rows[0].run_id, role: args.role, selected_folder: args.selected_folder || workerCwd, resolved_selected_folder: workerCwd, visioner_task_id: result.rows[0].visioner_task_id, iteration: result.rows[0].iteration || 1, status: "running", claim_id: claimId, worker_id: args.worker_id, session_id: sessionId, attempt: result.rows[0].attempt, started_at: new Date().toISOString(), heartbeat_owner: "worker_supervisor", source_of_truth: "postgres", file_role: "mirror_only" })
   return { ...result.rows[0], claim_id: claimId, session_id: sessionId }
 }
@@ -183,7 +360,12 @@ async function heartbeat(client, claimInfo, childPid) {
   if (!result.rows[0]) throw new Error("claim no longer active")
   await client.query("update task_attempts set heartbeat_at=now() where task_id=$1::text and claim_id=$2::text", [args.task_id, claimInfo.claim_id])
   await client.query("update task_locks set heartbeat_at=now(), lease_expires_at=now()+($3::text || ' seconds')::interval where task_id=$1::text and claim_id=$2::text and status='active'", [args.task_id, claimInfo.claim_id, String(leaseSeconds)])
-  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || workerCwd, childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", resolved_selected_folder: workerCwd, visioner_task_id: claimInfo.visioner_task_id || null, iteration: claimInfo.iteration || 1, prompt_file: resolvePromptFile(args.prompt_file), stdout_log: `project/.agent-runtime/current/scheduler/logs/${args.worker_id}.stdout.log`, stderr_log: `project/.agent-runtime/current/scheduler/logs/${args.worker_id}.stderr.log`, lifecycle: "heartbeat" })])
+  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || workerCwd, childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: process.pid, child_pid: childPid || null, resolved_selected_folder: workerCwd, runtime_root: runtime, visioner_task_id: claimInfo.visioner_task_id || null, iteration: claimInfo.iteration || 1, prompt_file: resolvePromptFile(args.prompt_file), stdout_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.stdout.log`, stderr_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.stderr.log`, chat_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.chat.log`, context_window_tokens: contextWindowTokens, lifecycle: "heartbeat" })])
+}
+
+async function releaseLocks(client, taskId, claimId, sessionId) {
+  await client.query("update task_locks set status='released' where task_id=$1 and claim_id=$2 and status='active'", [taskId, claimId])
+  await client.query("update edit_locks set status='released' where task_id=$1 and session_id=$2 and status='active'", [taskId, sessionId])
 }
 
 async function progressHeartbeat(client, claimInfo, source) {
@@ -198,11 +380,20 @@ function watchChildOutput(child, client, claimInfo) {
   const mark = (source) => {
     if (pending) return
     pending = true
-    setTimeout(() => { pending = false }, 1000)
+    setTimeout(() => { pending = false }, progressHeartbeatMs)
     progressHeartbeat(client, claimInfo, source).catch(() => {})
   }
   child.stdout?.on("data", () => mark("stdout"))
   child.stderr?.on("data", () => mark("stderr"))
+}
+
+async function markOutboxFailure(client, claimInfo, logs, message) {
+  await appendSupervisorFailure(logs, `worker outbox failure threshold reached: ${message}`)
+  await client.query("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) select $1, run_id, task_id, attempt, 'missing_handoff', $2, heartbeat_at, $3, 'restart with corrected worker-outbox JSON contract', '[]'::jsonb from tasks where task_id=$4 on conflict do nothing", [`failure-${args.task_id}-${Date.now()}`, `invalid worker-outbox: ${message}`, message, args.task_id])
+  await client.query("update tasks set status=case when attempt < max_retries then 'ready' else 'blocked' end, claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', jsonb_build_object('previous_attempt', attempt, 'failure_class', 'missing_handoff', 'recommended_strategy', 'restart with corrected worker-outbox JSON contract')) where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id])
+  await releaseLocks(client, args.task_id, claimInfo.claim_id, claimInfo.session_id)
+  await client.query("update worker_processes set status='exited_without_terminal_result', stopped_at=now(), exit_code=1 where worker_id=$1", [args.worker_id])
+  await notifyScheduler(client, "task_retry_possible", args.task_id, args.role)
 }
 
 async function markExit(client, claimInfo, code, terminalFound) {
@@ -211,12 +402,15 @@ async function markExit(client, claimInfo, code, terminalFound) {
   if (!terminalFound) {
     await client.query("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) select $1, run_id, task_id, attempt, 'stuck_subagent', 'worker process exited without terminal result', heartbeat_at, $2, 'restart with prior attempt context', '[]'::jsonb from tasks where task_id=$3 on conflict do nothing", [`failure-${args.task_id}-${Date.now()}`, `exit_code=${code}`, args.task_id])
     await client.query("update tasks set status=case when attempt < max_retries then 'ready' else 'blocked' end, claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', jsonb_build_object('previous_attempt', attempt, 'failure_class', 'stuck_subagent', 'recommended_strategy', 'restart with prior attempt context')) where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id])
+    await releaseLocks(client, args.task_id, claimInfo.claim_id, claimInfo.session_id)
+    await notifyScheduler(client, "task_retry_possible", args.task_id, args.role)
   }
 }
 
 async function markSpawnFailure(client, claimInfo, logs, message) {
   await appendSupervisorFailure(logs, message)
   await client.query("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) select $1, run_id, task_id, attempt, 'dependency_unavailable', $2, heartbeat_at, $3, 'configure CODEFACTORY_OPENCODE_WORKER_COMMAND or ensure opencode is on daemon PATH', '[]'::jsonb from tasks where task_id=$4 on conflict do nothing", [`failure-${args.task_id}-${Date.now()}`, message, message, args.task_id])
+  await releaseLocks(client, args.task_id, claimInfo.claim_id, claimInfo.session_id)
   await client.query("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', jsonb_build_object('failure_class','dependency_unavailable','summary',$2::text)) where task_id=$1 and claim_id=$3", [args.task_id, message, claimInfo.claim_id])
   await client.query("update worker_processes set status='spawn_failed', stopped_at=now(), exit_code=1, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{spawn_error}', to_jsonb($2::text)) where worker_id=$1", [args.worker_id, message])
 }
@@ -251,6 +445,7 @@ async function main() {
     await client.query("update worker_processes set status='spawn_failed', stopped_at=now(), exit_code=1, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{spawn_error}', to_jsonb($2::text)) where worker_id=$1", [args.worker_id, message])
     await logs.stdout.close()
     await logs.stderr.close()
+    await logs.chat.close()
     await client.end()
     process.exit(1)
   }
@@ -261,6 +456,7 @@ async function main() {
     installShutdownHandlers(child, logs)
     child.stdout?.pipe(logs.stdout)
     child.stderr?.pipe(logs.stderr)
+    mirrorStdoutToChat(child, logs)
     watchChildOutput(child, client, claimInfo)
   }
   if (child) {
@@ -274,6 +470,7 @@ async function main() {
       await markSpawnFailure(client, claimInfo, logs, `spawn error: ${spawnError.message}`)
       await logs.stdout.close()
       await logs.stderr.close()
+      await logs.chat.close()
       await client.end()
       process.exit(1)
     }
@@ -281,19 +478,32 @@ async function main() {
   }
   await heartbeat(client, claimInfo, child?.pid)
   await appendSupervisorInfo(logs, `heartbeat started interval_ms=${heartbeatMs} lease_seconds=${leaseSeconds}`)
-  const timer = setInterval(() => heartbeat(client, claimInfo, child?.pid).catch(() => { clearInterval(timer); child?.kill() }), heartbeatMs)
+  const outboxState = { value: false, processing: false, logs }
+  const outboxTimer = startOutboxWatcher(client, claimInfo, child, outboxState)
+  const timer = setInterval(() => heartbeat(client, claimInfo, child?.pid).catch(() => { clearInterval(timer); killChildProcessTree(child) }), heartbeatMs)
   const code = child ? await new Promise((resolve) => child.on("exit", (exitCode) => resolve(exitCode ?? 0))) : 0
   await appendSupervisorInfo(logs, `child exited code=${code}`)
   clearInterval(timer)
-  await logs.stdout.close()
-  await logs.stderr.close()
-  await heartbeat(client, claimInfo, child?.pid)
+  if (outboxTimer) clearInterval(outboxTimer)
+  while (outboxState.processing) await new Promise((resolve) => setTimeout(resolve, 100))
+  const outbox = outboxState.value ? null : await readWorkerOutbox()
+  let outboxHandled = outboxState.value
+  if (!outboxHandled) {
+    try {
+      outboxHandled = await handleWorkerOutbox(client, claimInfo, outbox)
+    } catch (error) {
+      await markOutboxFailure(client, claimInfo, logs, error.message)
+      outboxHandled = true
+    }
+  }
+  await appendSupervisorInfo(logs, `worker_outbox=${outboxHandled}`)
+  await heartbeat(client, claimInfo, child?.pid).catch((error) => appendSupervisorFailure(logs, `heartbeat skipped: ${error.message}`))
   const terminalFound = await hasTerminalResult(client)
   await appendSupervisorInfo(logs, `terminal_result=${terminalFound}`)
-  const outbox = await readWorkerOutbox()
-  const outboxHandled = await handleWorkerOutbox(client, claimInfo, outbox)
-  await appendSupervisorInfo(logs, `worker_outbox=${outboxHandled}`)
-  await markExit(client, claimInfo, code, terminalFound || outboxHandled)
+  await markExit(client, claimInfo, code, outboxHandled || terminalFound)
+  await logs.stdout.close()
+  await logs.stderr.close()
+  await logs.chat.close()
   await client.end()
   process.exit(code)
 }

@@ -60,7 +60,8 @@ Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override 
 4. Scheduler launches `codefactory-platform/backend/worker_supervisor.js`, a non-LLM wrapper.
 5. The supervisor claims atomically, writes session/start artifact, and heartbeats task, attempt, worker, and edit-lock leases on a timer. The LLM worker must not call heartbeat tools.
 6. The LLM worker writes exactly one worker-outbox artifact under the selected folder's `.agent-runtime/current/worker-outbox/<task_id>.json` with `type=handoff|result|blocker`.
-7. The supervisor reads the worker-outbox artifact and performs PostgreSQL handoff/result/blocker mutation directly, avoiding LLM-owned heartbeat and core enqueue calls.
+7. The supervisor reads the worker-outbox artifact and performs PostgreSQL handoff/result/blocker mutation directly, avoiding LLM-owned heartbeat and core enqueue calls. If the exact expected outbox file is missing beyond `CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS`, the supervisor records a bounded `missing_handoff` retry/blocker instead of waiting indefinitely.
+8. The supervisor keeps raw stdout/stderr logs and writes a readable chat transcript beside them at `.agent-runtime/current/scheduler/logs/<worker_id>.chat.log`.
 8. Each research-and-repair loop must begin from a clean local workspace and fresh runtime: delete files under the selected project folder, clear local runtime mirror state, and clear targeted CodeFactory PostgreSQL runtime/orchestration state before enqueueing a fresh Visioner task. PostgreSQL remains the source of truth during execution; cleanup must not drop schemas/databases or touch unrelated external data.
 9. Worker completes with result, next handoff, blocker, or failure.
 10. Scheduler reaps stale workers, records retry context, releases locks, and requeues while retries remain.
