@@ -684,16 +684,22 @@ function validateSchedulerRuntime() {
     assert(!router.includes(forbidden), `handoff_router.js: router must not spawn workers or write file-backed state ${forbidden}`)
   }
   const app = readText("codefactory-platform/backend/app.py")
+  const dashboardUi = readText("codefactory-platform/backend/dashboard_ui.py")
   for (const required of ["import psycopg", "source_of_truth\": \"postgres", "insert into tasks", "insert into handoffs", "select * from worker_processes", "runtime_outbox_events", "enqueue_independent_tasks_immediately", "do_not_wait_for_full_plan", "update worker_processes set status='stopped'", "lifecycle_status='processed'"]) {
     assert(app.includes(required), `app.py: missing Postgres-native backend behavior ${required}`)
   }
-  for (const required of ["/api/logs", "empty_reason", "payload_log", "stream=stdout|stderr", "newest below", "grid-template-areas:'runs flow details'", "flowPanel .lane", "no child output yet; supervisor lifecycle logs are on stderr", "reset_runtime_mirror", "/api/runtime/reset-mirror", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log", "scheduler/logs/worker-*.chat.log"]) {
+  for (const required of ["/api/logs", "empty_reason", "payload_log", "stream=stdout|stderr", "no child output yet; supervisor lifecycle logs are on stderr", "reset_runtime_mirror", "/api/runtime/reset-mirror", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log", "scheduler/logs/worker-*.chat.log"]) {
     assert(app.includes(required), `app.py: missing real worker log API behavior ${required}`)
   }
-  assert(app.includes("chatLog"), "app.py: dashboard logs must use chat-style UI formatting")
-  assert(!app.includes('<option value=\"chat\">chat</option>'), "app.py: dashboard stream dropdown must not expose chat")
-  for (const required of ["run_archives", "archive_agent_folders", ".agent-archive", "active_runs", "completed_runs", "Completed Run", "group('Success'", "group('Failure'", "status='completed'", "outcome must be success or failure", "/runtime/archive-run"]) {
+  for (const required of ["dashboard_html", "newest below", "grid-template-areas:'runs flow details'", "flowPanel .lane", "chatLog"]) {
+    assert(dashboardUi.includes(required), `dashboard_ui.py: missing dashboard UI behavior ${required}`)
+  }
+  assert(!dashboardUi.includes('<option value=\"chat\">chat</option>'), "dashboard_ui.py: dashboard stream dropdown must not expose chat")
+  for (const required of ["run_archives", "archive_agent_folders", ".agent-archive", "active_runs", "completed_runs", "status='completed'", "outcome must be success or failure", "/runtime/archive-run"]) {
     assert(app.includes(required), `app.py: missing run archive behavior ${required}`)
+  }
+  for (const required of ["Completed Run", "group('Success'", "group('Failure'"]) {
+    assert(dashboardUi.includes(required), `dashboard_ui.py: missing run archive UI behavior ${required}`)
   }
   const schema = readText("codefactory-platform/backend/schema.sql")
   for (const required of ["run_archives", "completed_at", "archived_at", "outcome", "idx_runs_status_outcome"]) {
