@@ -1,8 +1,7 @@
 import { tool } from "@opencode-ai/plugin"
 
 async function runPsql(sql: string) {
-  const url = process.env.CODEFACTORY_PG_READONLY_URL
-  if (!url) throw new Error("CODEFACTORY_PG_READONLY_URL is required for PostgreSQL MCP-style tools.")
+  const url = postgresReadOnlyUrl()
   const proc = Bun.spawn(["psql", url, "-X", "-v", "ON_ERROR_STOP=1", "-c", sql], { stdout: "pipe", stderr: "pipe" })
   const stdout = await new Response(proc.stdout).text()
   const stderr = await new Response(proc.stderr).text()
@@ -11,13 +10,19 @@ async function runPsql(sql: string) {
   return `${stdout}\n${stderr}`.trim().slice(-12000)
 }
 
+function postgresReadOnlyUrl() {
+  const url = process.env.CODEFACTORY_PG_READONLY_URL || process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@192.168.4.102:30432/codefactory"
+  if (!url) throw new Error("A CodeFactory PostgreSQL URL is required for read-only PostgreSQL tools.")
+  return url
+}
+
 function assertReadOnly(sql: string) {
   const denied = /\b(insert|update|delete|merge|drop|truncate|alter|create|grant|revoke|vacuum|reindex|copy\s+.+\s+from|call|do)\b/i
   if (denied.test(sql)) throw new Error("Denied non-read-only PostgreSQL operation.")
 }
 
 export const query_readonly = tool({
-  description: "Run a read-only PostgreSQL query using CODEFACTORY_PG_READONLY_URL.",
+  description: "Run a read-only PostgreSQL query using CODEFACTORY_PG_READONLY_URL or the configured CodeFactory PostgreSQL URL.",
   args: { sql: tool.schema.string().describe("SELECT/EXPLAIN-only SQL.") },
   async execute(args) {
     assertReadOnly(args.sql)

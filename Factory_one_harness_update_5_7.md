@@ -300,7 +300,7 @@ Added local tools:
 
 Concrete callable tool namespaces now configured:
 
-- `cf_postgres_*`: ask-gated, read-only SQL/schema/explain/lock snapshots using `CODEFACTORY_PG_READONLY_URL`.
+- `cf_postgres_*`: ask-gated, read-only SQL/schema/explain/lock snapshots using `CODEFACTORY_PG_READONLY_URL` when set, otherwise the configured CodeFactory PostgreSQL URL.
 - `cf_kafka_*`: ask-gated local/dev topic and consumer-group inspection using `CODEFACTORY_KAFKA_BOOTSTRAP_SERVERS`.
 - `cf_kubernetes_ro_*`: allowed read-only resource/log/event inspection in approved namespaces.
 - `cf_maven_*`: allowed Maven test/verify/dependency tree for project-relative modules.
