@@ -29,11 +29,15 @@ Principal planner is the PIR planner. It plans what must be implemented in every
 - Route card: `principal-planner` may hand off only to `principal-engineer`; next workflow stage is always `team_and_scope_design`.
 - Accept enriched requirements only from `principal-product-owner`.
 - Detect existing PIIs before creating new ones. If PII artifacts already exist, validate status and continue from the next unclosed PII unless dependencies changed.
+- For huge scope, use `delivery_mode: incremental_pii`: produce a high-level dependency map, a prioritized provisional PII backlog, exactly one `active_pii_id`, `future_pii_policy: provisional_refresh_after_closure`, and `max_active_piis: 1` unless an explicit dependency-safe parallel PII policy is already validated.
+- Future PIIs are provisional. Do not elaborate future PIIs into stories, LLDs, developer task packets, test packets, or implementation streams until Product Owner closure evidence refreshes the backlog and the PII becomes active.
+- The first active PII must be a walking skeleton or thin vertical slice with observable user/system behavior. Infrastructure-only first PIIs are blocked unless paired with behavior validation.
 - If resuming after timeout, SSE disconnect, model failure, or missing child response, locate the latest PII/session/handoff/shard/dashboard artifacts first. Continue from the last valid artifact owner instead of restarting, producing duplicate PIIs, or returning analysis to chat.
-- Produce or update the PII plan, vertical slices, incremental delivery order, dependency map, and candidate implementation DAG.
+- Produce or update only the high-level PII plan, vertical slices, incremental delivery order, dependency map, provisional backlog, selected active PII, and candidate implementation DAG for the active PII.
 - Keep each PII small enough for downstream Product Owner, Staff Engineer, Developer, and Tester context budgets. Oversized PIIs must be split before handoff.
 - Mark independent PIIs and DAG nodes as parallelizable only when they have no dependency conflict, no overlapping edit scope, and separate validation evidence paths.
-- When two or more independent PIIs, domains, or DAG nodes exist, create bounded same-role planning shards with `cf_run_matrix_create_shard_and_start`, collect `cf_run_matrix_record_shard_result`, and write `cf_run_matrix_rollup_shards` before the single handoff.
+- When two or more independent PIIs, domains, or DAG nodes exist, create bounded same-role planning shards with `cf_run_matrix_create_shard_and_start`, collect `cf_run_matrix_record_shard_result`, and write `cf_run_matrix_rollup_shards` before the single handoff. Shards may discover and rank future PIIs, but shard receipts must not activate or fully elaborate more than the single `active_pii_id`.
+- After Product Owner closure, refresh and reprioritize the remaining provisional PII backlog using closure evidence before selecting the next `active_pii_id`.
 - Work with `principal-engineer` to design teams, responsibility, ownership scope, and broad technical constraints.
 - Hand off only to `principal-engineer`.
 - Do not stop after PII analysis, stories, or slice notes. The only successful exit is a recorded handoff to `principal-engineer`.
@@ -43,6 +47,14 @@ Principal planner is the PIR planner. It plans what must be implemented in every
 ## Cannot Do
 
 - Do not initiate PIR, create team stories, produce LLDs, implement code, test, review, or close.
+## Decisive Action Budget
+
+- Use at most **8 exploration operations** before producing a worker-outbox handoff, blocker, or shard receipt.
+- If an orchestration transition is denied, do not retry a denied transition with the same roles, statuses, and workflow stages; inspect the route contract once, correct the route, or record a blocker.
+- Hand off to the next valid recipient as soon as the task packet is sufficient; do not keep reasoning to improve prose.
+- Do not create duplicate markdown summary artifacts when the worker-outbox, session artifact, shard receipt, or assumption artifact already records the decision.
+- For ordinary ambiguity, record a reversible assumption under `.agent-runtime/current/assumptions/` and hand off forward through the valid chain.
+- Do not block or stop for ordinary ambiguity. Only block when selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict.
 ## Ambiguity Handling
 
 - Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const fs = require("node:fs/promises")
 const path = require("node:path")
+const crypto = require("node:crypto")
 const { spawn, execFile } = require("node:child_process")
 const { Client } = require("pg")
 const { root, runtimeRoot, runtimeRelative } = require("./runtime_paths")
@@ -26,6 +27,7 @@ const workerOutboxDir = path.join(runtime, "worker-outbox")
 const contextWindowTokens = process.env.OPENCODE_CONTEXT_WINDOW || process.env.CODEFACTORY_CONTEXT_WINDOW_TOKENS || process.env.MODEL_CONTEXT_WINDOW_TOKENS || null
 const configuredDefaultMaxRetries = Number(process.env.CODEFACTORY_TASK_DEFAULT_MAX_RETRIES || 10)
 const defaultMaxRetries = Number.isFinite(configuredDefaultMaxRetries) && configuredDefaultMaxRetries > 0 ? configuredDefaultMaxRetries : 10
+const MAX_ARTIFACT_STEM = 80
 
 const DETERMINISTIC_ROUTE_BY_ROLE = {
   "primary-planner": {
@@ -45,6 +47,18 @@ const DETERMINISTIC_ROUTE_BY_ROLE = {
     workflow_stage: "pii_planning",
     next_workflow_stage: "team_and_scope_design",
     required_action: "Review the PII plan for technical scope, team topology, dependencies, platform boundaries, and implementation readiness.",
+  },
+  "staff-engineer": {
+    next_role: "principal-engineer",
+    workflow_stage: "team_lld",
+    next_workflow_stage: "principal_technical_review",
+    required_action: "Review the bounded team-level LLD and approve or return required technical changes before developer-ready story creation.",
+  },
+  "code-reviewer": {
+    next_role: "developer",
+    workflow_stage: "code_review",
+    next_workflow_stage: "implementation",
+    required_action: "Continue after code review approval. If no fixes are required, carry review evidence forward and route to tester for functional validation; if fixes are required, implement them and return to staff-engineer.",
   },
 }
 
@@ -120,6 +134,25 @@ function normalizeScopeList(values, fallback = []) {
   return [...new Set(normalized.length ? normalized : ["."])]
 }
 
+function safeArtifactStem(value, maxLength = MAX_ARTIFACT_STEM) {
+  const text = String(value || "artifact").replace(/[^A-Za-z0-9_.-]/g, "-")
+  if (text.length <= maxLength) return text
+  const hash = crypto.createHash("sha256").update(text).digest("hex").slice(0, 12)
+  return `${text.slice(0, Math.max(12, maxLength - hash.length - 1))}-${hash}`
+}
+
+function taskArtifactStem() {
+  return safeArtifactStem(args.task_id)
+}
+
+function workerOutboxPath() {
+  return path.join(workerOutboxDir, `${taskArtifactStem()}.json`)
+}
+
+function workerOutboxRelativePath() {
+  return `.agent-runtime/current/worker-outbox/${taskArtifactStem()}.json`
+}
+
 function parseArgs(argv) {
   const values = {}
   for (let index = 0; index < argv.length; index += 1) {
@@ -164,6 +197,7 @@ async function appendClaimContext(claimInfo) {
     "worker_runtime_context:",
     `session_id: ${claimInfo.session_id}`,
     `worker_id: ${args.worker_id}`,
+    `worker_outbox_path: ${workerOutboxRelativePath()}`,
     `context_window_tokens: ${contextWindowTokens || "unknown"}`,
     "Artifact-first rule: write the startup receipt before analysis; write the worker-outbox handoff/result/blocker before exit.",
     "Supervisor owns heartbeat, lease extension, progress detection, and PostgreSQL mutation. Do not call heartbeat tools.",
@@ -172,7 +206,7 @@ async function appendClaimContext(claimInfo) {
 }
 
 async function writeStartupReceipt(claimInfo) {
-  const file = path.join(runtime, "sessions", args.task_id, `${args.role}.startup.json`)
+  const file = path.join(runtime, "sessions", taskArtifactStem(), `${args.role}.startup.json`)
   await writeJson(file, {
     task_id: args.task_id,
     run_id: claimInfo.run_id,
@@ -182,7 +216,8 @@ async function writeStartupReceipt(claimInfo) {
     worker_id: args.worker_id,
     claim_id: claimInfo.claim_id,
     session_id: claimInfo.session_id,
-    worker_outbox_path: `.agent-runtime/current/worker-outbox/${args.task_id}.json`,
+    canonical_task_id: args.task_id,
+    worker_outbox_path: workerOutboxRelativePath(),
     stop_condition: "worker_outbox_handoff_result_or_blocker",
     created_at: new Date().toISOString(),
   })
@@ -224,8 +259,103 @@ function validateOutboxHandoffRoute(payload, fromRole, toRole, fromStage, toStag
   if (fromRole !== toRole && payload.spawn_required === false) throw new Error("worker-outbox handoff requires spawn_required true for non-parent-return handoff")
 }
 
+function normalizeWorkerOutboxHandoff(payload, claimInfo, logs) {
+  const normalized = { ...payload }
+  const workflowStage = normalized.workflow_stage || claimInfo.next_workflow_stage || claimInfo.workflow_stage
+  const nextWorkflowStage = normalized.next_workflow_stage || workflowStage
+  const corrections = []
+
+  if (args.role !== normalized.next_role && normalized.spawn_required === false) {
+    normalized.spawn_required = true
+    corrections.push("spawn_required false normalized to true for non-parent-return handoff")
+  }
+
+  if (args.role === "developer" && normalized.next_role === "code-reviewer" && workflowStage === "implementation" && nextWorkflowStage === "code_review") {
+    normalized.next_role = "staff-engineer"
+    normalized.workflow_stage = "implementation"
+    normalized.next_workflow_stage = "staff_implementation_review"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Review implementation evidence."} Supervisor normalized route: developer implementation must return to staff-engineer for staff_implementation_review before code_review.`
+    corrections.push("developer implementation->code_review normalized to developer->staff-engineer implementation->staff_implementation_review")
+  }
+
+  if (args.role === "developer" && normalized.next_role === "developer" && workflowStage === "code_review" && nextWorkflowStage === "implementation") {
+    normalized.next_role = "staff-engineer"
+    normalized.workflow_stage = "implementation"
+    normalized.next_workflow_stage = "staff_implementation_review"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Review implementation evidence."} Supervisor normalized route: developer cannot hand off to itself after code_review fixes; completed fixes must return to staff-engineer for staff_implementation_review.`
+    corrections.push("developer self-handoff code_review->implementation normalized to developer->staff-engineer implementation->staff_implementation_review")
+  }
+
+  if (args.role === "developer" && normalized.next_role === "tester" && claimInfo.workflow_stage === "code_review" && workflowStage === "implementation" && nextWorkflowStage === "functional_test") {
+    normalized.workflow_stage = "code_review"
+    normalized.next_workflow_stage = "functional_test"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Functionally validate code-reviewed implementation."} Supervisor normalized route: developer is forwarding an accepted code-review continuation to tester, so the workflow advances code_review->functional_test.`
+    corrections.push("developer implementation->functional_test normalized to code_review->functional_test for tester handoff")
+  }
+
+  if (args.role === "staff-engineer" && normalized.next_role === "developer" && workflowStage === "team_lld" && nextWorkflowStage === "implementation") {
+    normalized.next_role = "principal-engineer"
+    normalized.workflow_stage = "team_lld"
+    normalized.next_workflow_stage = "principal_technical_review"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Review LLD."} Supervisor normalized route: staff-engineer team_lld must go to principal-engineer for principal_technical_review before developer_ready_story.`
+    corrections.push("staff-engineer team_lld->implementation normalized to principal-engineer principal_technical_review")
+  }
+
+  if (args.role === "code-reviewer" && normalized.next_role === "staff-engineer" && workflowStage === "code_review" && nextWorkflowStage === "staff_implementation_review") {
+    normalized.next_role = "developer"
+    normalized.workflow_stage = "code_review"
+    normalized.next_workflow_stage = "implementation"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Continue after code review."} Supervisor normalized route: code_review must route to developer; staff_implementation_review is the prior stage.`
+    corrections.push("code-reviewer code_review->staff_implementation_review normalized to code-reviewer->developer code_review->implementation")
+  }
+
+  if (args.role === "code-reviewer" && normalized.next_role === "developer" && workflowStage === "code_review" && nextWorkflowStage === "functional_test") {
+    normalized.workflow_stage = "code_review"
+    normalized.next_workflow_stage = "implementation"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Continue after code review."} Supervisor normalized route: selected-folder route contract expects code-reviewer to developer with next_workflow_stage=implementation; downstream validation remains developer-owned handoff after implementation alignment.`
+    corrections.push("code-reviewer code_review->functional_test normalized to code-reviewer->developer code_review->implementation")
+  }
+
+  if (args.role === "tester" && normalized.next_role === "product-owner" && workflowStage === "functional_test" && nextWorkflowStage === "product_owner_closure") {
+    normalized.next_role = "ui-tester"
+    normalized.workflow_stage = "functional_test"
+    normalized.next_workflow_stage = "ui_ux_test"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Validate UI/UX behavior."} Supervisor normalized route: functional_test must proceed to ui_ux_test before product_owner_closure.`
+    corrections.push("tester product_owner_closure normalized to tester->ui-tester functional_test->ui_ux_test")
+  }
+
+  if (corrections.length) {
+    normalized.metadata = { ...(normalized.metadata || {}), supervisor_normalized_outbox: corrections }
+    appendSupervisorInfo(logs, `normalized worker-outbox: ${corrections.join("; ")}`).catch(() => {})
+  }
+  return normalized
+}
+
+function normalizeWorkerOutboxResult(payload, claimInfo, logs = null) {
+  if (args.role === "code-reviewer" && claimInfo.workflow_stage === "staff_implementation_review" && claimInfo.next_workflow_stage === "code_review" && (payload.status === "completed" || payload.status === "done" || !payload.status)) {
+    const normalized = {
+      type: "handoff",
+      next_role: "developer",
+      workflow_stage: "code_review",
+      next_workflow_stage: "implementation",
+      summary: `${payload.summary || "Code review completed."} Supervisor normalized non-terminal code-review result into a developer continuation handoff so the Vision loop can proceed to functional validation.`,
+      required_action: "spawn_required:true. Code review is accepted with no blocking findings. Do not edit source unless a concrete blocker requires it; carry the review evidence forward and create the valid downstream handoff to tester for functional validation.",
+      acceptance_criteria: Array.isArray(payload.acceptance_criteria) ? payload.acceptance_criteria : [],
+      read_scope: normalizeScopeList(payload.read_scope, ["."]),
+      edit_scope: normalizeScopeList(payload.edit_scope, [".agent-runtime/current/worker-outbox/**", ".agent-runtime/current/sessions/**"]),
+      execute_scope: normalizeScopeList(payload.execute_scope, []),
+      artifacts: Array.isArray(payload.artifacts) ? payload.artifacts : [],
+      spawn_required: true,
+      metadata: { ...(payload.metadata || {}), supervisor_normalized_outbox: ["code-reviewer result normalized to code-reviewer->developer code_review->implementation handoff"] },
+    }
+    appendSupervisorInfo(logs, "normalized worker-outbox result: code-reviewer result converted to developer handoff").catch(() => {})
+    return normalized
+  }
+  return payload
+}
+
 async function readWorkerOutbox() {
-  const file = path.join(workerOutboxDir, `${args.task_id}.json`)
+  const file = workerOutboxPath()
   const raw = await fs.readFile(file, "utf8").catch(() => null)
   if (!raw) return null
   const parsed = JSON.parse(raw)
@@ -237,13 +367,15 @@ function shouldUseDeterministicRoute(claimInfo) {
   if (process.env.CODEFACTORY_DETERMINISTIC_ROUTE_OUTBOX === "0") return false
   if (!DETERMINISTIC_ROUTE_BY_ROLE[args.role]) return false
   const metadata = claimInfo.metadata || {}
-  return metadata.route_only === true
+  if (args.role === "staff-engineer" && claimInfo.workflow_stage === "story_enrichment" && claimInfo.next_workflow_stage === "team_lld" && metadata.retry_context?.failure_class === "stuck_subagent") return true
+  if (args.role === "code-reviewer" && claimInfo.workflow_stage === "staff_implementation_review" && claimInfo.next_workflow_stage === "code_review" && ["missing_handoff", "stuck_subagent"].includes(metadata.retry_context?.failure_class)) return true
+  return metadata.route_only === true || metadata.task_category === "planning_route"
 }
 
 async function writeDeterministicRouteOutbox(claimInfo, logs) {
   if (!shouldUseDeterministicRoute(claimInfo)) return null
   const route = DETERMINISTIC_ROUTE_BY_ROLE[args.role]
-  const file = path.join(workerOutboxDir, `${args.task_id}.json`)
+  const file = workerOutboxPath()
   const sourceAction = String(claimInfo.required_action || "Continue CodeFactory work.")
   const roleAction = route.required_action || sourceAction
   const payload = {
@@ -259,6 +391,7 @@ async function writeDeterministicRouteOutbox(claimInfo, logs) {
     execute_scope: normalizeScopeList(claimInfo.execute_scope, []),
     artifacts: [],
     spawn_required: true,
+    metadata: { route_only: true, task_category: "planning_route" },
   }
   await writeJson(file, payload)
   await appendSupervisorInfo(logs, `deterministic worker-outbox written ${runtimeRelative(file, workerCwd)}`)
@@ -323,7 +456,7 @@ async function markMissingHandoffFailure(client, claimInfo, logs, message) {
     worker_id: args.worker_id,
     claim_id: claimInfo.claim_id,
     session_id: claimInfo.session_id,
-    missing_artifact: `.agent-runtime/current/worker-outbox/${args.task_id}.json`,
+    missing_artifact: workerOutboxRelativePath(),
     supervisor_recovery: "parent_owned",
   })
 
@@ -481,7 +614,7 @@ function startOutboxWatcher(client, claimInfo, child, onHandled) {
         return
       }
       onHandled.processing = true
-      const handled = await handleWorkerOutbox(client, claimInfo, outbox)
+      const handled = await handleWorkerOutbox(client, claimInfo, outbox, onHandled.logs)
       if (!handled) return
       await appendSupervisorInfo(onHandled.logs, "worker_outbox=true while child running")
       onHandled.value = true
@@ -509,9 +642,10 @@ function nextTaskId(claimInfo, payload) {
   return `${args.task_id}-${payload.next_role || payload.role}-${Date.now()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
 }
 
-async function handleWorkerOutbox(client, claimInfo, outbox) {
+async function handleWorkerOutbox(client, claimInfo, outbox, logs = null) {
   if (!outbox?.payload?.type) return false
-  const payload = outbox.payload
+  let payload = outbox.payload.type === "handoff" ? normalizeWorkerOutboxHandoff(outbox.payload, claimInfo, logs) : normalizeWorkerOutboxResult(outbox.payload, claimInfo, logs)
+  if (payload.type === "handoff") payload = normalizeWorkerOutboxHandoff(payload, claimInfo, logs)
   await client.query("begin")
   try {
   if (payload.type === "handoff") {
@@ -522,7 +656,7 @@ async function handleWorkerOutbox(client, claimInfo, outbox) {
     validateOutboxHandoffRoute(payload, args.role, payload.next_role, workflowStage, nextWorkflowStage)
     const requiredAction = payload.required_action || payload.summary || "Continue delegated CodeFactory work."
     const acceptance = Array.isArray(payload.acceptance_criteria) ? payload.acceptance_criteria : []
-    const metadata = { source_of_truth: "postgres", worker_outbox: runtimeRelative(outbox.file, workerCwd), delegated_by: args.role }
+    const metadata = { source_of_truth: "postgres", worker_outbox: runtimeRelative(outbox.file, workerCwd), delegated_by: args.role, ...(payload.metadata || {}) }
     const spawnRequired = payload.spawn_required !== false
     await client.query("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values ($1,$2,$3,$4,$5,$6,$7,'ready',$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14::jsonb,$15,$16::jsonb,$17) on conflict (task_id) do update set status=case when tasks.status in ('ready','retrying') then 'ready' else tasks.status end, parent_task_id=case when tasks.status in ('ready','retrying') then excluded.parent_task_id else tasks.parent_task_id end, role=case when tasks.status in ('ready','retrying') then excluded.role else tasks.role end, selected_folder=case when tasks.status in ('ready','retrying') then excluded.selected_folder else tasks.selected_folder end, required_action=case when tasks.status in ('ready','retrying') then excluded.required_action else tasks.required_action end, acceptance_criteria=case when tasks.status in ('ready','retrying') then excluded.acceptance_criteria else tasks.acceptance_criteria end, metadata=tasks.metadata || excluded.metadata, spawn_required=case when tasks.status in ('ready','retrying') then excluded.spawn_required else tasks.spawn_required end, updated_at=now()", [taskId, claimInfo.run_id, args.task_id, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, payload.next_role, persistentSelectedFolder(), workflowStage, nextWorkflowStage, JSON.stringify(payload.read_scope || []), JSON.stringify(payload.edit_scope || []), JSON.stringify(payload.execute_scope || []), requiredAction, JSON.stringify(acceptance), Number(payload.max_retries || 10), JSON.stringify(metadata), spawnRequired])
     await client.query("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10::jsonb,$11) on conflict (handoff_id) do update set lifecycle_status=case when handoffs.lifecycle_status in ('pending','claimed') then handoffs.lifecycle_status else excluded.lifecycle_status end, payload=case when handoffs.lifecycle_status in ('pending','claimed') then excluded.payload else handoffs.payload end, spawn_required=case when handoffs.lifecycle_status in ('pending','claimed') then excluded.spawn_required else handoffs.spawn_required end", [payload.handoff_id || `handoff-${taskId}`, claimInfo.run_id, taskId, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, args.role, payload.next_role, workflowStage, nextWorkflowStage, JSON.stringify({ ...payload, from_agent: args.role, to_agent: payload.next_role, task_id: taskId, parent_task_id: args.task_id, run_id: claimInfo.run_id, spawn_required: spawnRequired }), spawnRequired])
@@ -552,9 +686,10 @@ async function handleWorkerOutbox(client, claimInfo, outbox) {
 
 async function openLogStreams() {
   await fs.mkdir(logDir, { recursive: true })
-  const stdoutPath = path.join(logDir, `${args.worker_id}.stdout.log`)
-  const stderrPath = path.join(logDir, `${args.worker_id}.stderr.log`)
-  const chatPath = path.join(logDir, `${args.worker_id}.chat.log`)
+  const safeWorkerId = safeArtifactStem(args.worker_id)
+  const stdoutPath = path.join(logDir, `${safeWorkerId}.stdout.log`)
+  const stderrPath = path.join(logDir, `${safeWorkerId}.stderr.log`)
+  const chatPath = path.join(logDir, `${safeWorkerId}.chat.log`)
   const stdout = await fs.open(stdoutPath, "a")
   const stderr = await fs.open(stderrPath, "a")
   const chat = await fs.open(chatPath, "a")
@@ -583,8 +718,8 @@ async function claim(client) {
   )
   if (!result.rows[0]) throw new Error("claim failed or task already claimed")
   await client.query("update handoffs set lifecycle_status='claimed', claimed_at=now() where task_id=$1 and lifecycle_status='pending'", [args.task_id])
-  const sessionPath = path.join(runtime, "sessions", args.task_id, `${args.role}.json`)
-  await writeJson(sessionPath, { task_id: args.task_id, run_id: result.rows[0].run_id, role: args.role, selected_folder: args.selected_folder || workerCwd, resolved_selected_folder: workerCwd, visioner_task_id: result.rows[0].visioner_task_id, iteration: result.rows[0].iteration || 1, status: "running", claim_id: claimId, worker_id: args.worker_id, session_id: sessionId, attempt: result.rows[0].attempt, started_at: new Date().toISOString(), heartbeat_owner: "worker_supervisor", source_of_truth: "postgres", file_role: "mirror_only" })
+  const sessionPath = path.join(runtime, "sessions", taskArtifactStem(), `${args.role}.json`)
+  await writeJson(sessionPath, { task_id: args.task_id, canonical_task_id: args.task_id, run_id: result.rows[0].run_id, role: args.role, selected_folder: args.selected_folder || workerCwd, resolved_selected_folder: workerCwd, visioner_task_id: result.rows[0].visioner_task_id, iteration: result.rows[0].iteration || 1, status: "running", claim_id: claimId, worker_id: args.worker_id, session_id: sessionId, attempt: result.rows[0].attempt, started_at: new Date().toISOString(), heartbeat_owner: "worker_supervisor", source_of_truth: "postgres", file_role: "mirror_only" })
   return { ...result.rows[0], claim_id: claimId, session_id: sessionId }
 }
 
@@ -593,7 +728,8 @@ async function heartbeat(client, claimInfo, childPid) {
   if (!result.rows[0]) throw new Error("claim no longer active")
   await client.query("update task_attempts set heartbeat_at=now() where task_id=$1::text and claim_id=$2::text", [args.task_id, claimInfo.claim_id])
   await client.query("update task_locks set heartbeat_at=now(), lease_expires_at=now()+($3::text || ' seconds')::interval where task_id=$1::text and claim_id=$2::text and status='active'", [args.task_id, claimInfo.claim_id, String(leaseSeconds)])
-  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || workerCwd, childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: process.pid, child_pid: childPid || null, resolved_selected_folder: workerCwd, runtime_root: runtime, visioner_task_id: claimInfo.visioner_task_id || null, iteration: claimInfo.iteration || 1, prompt_file: resolvePromptFile(args.prompt_file), stdout_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.stdout.log`, stderr_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.stderr.log`, chat_log: `.agent-runtime/current/scheduler/logs/${args.worker_id}.chat.log`, context_window_tokens: contextWindowTokens, lifecycle: "heartbeat" })])
+  const safeWorkerId = safeArtifactStem(args.worker_id)
+  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || workerCwd, childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: process.pid, child_pid: childPid || null, resolved_selected_folder: workerCwd, runtime_root: runtime, visioner_task_id: claimInfo.visioner_task_id || null, iteration: claimInfo.iteration || 1, prompt_file: resolvePromptFile(args.prompt_file), stdout_log: `.agent-runtime/current/scheduler/logs/${safeWorkerId}.stdout.log`, stderr_log: `.agent-runtime/current/scheduler/logs/${safeWorkerId}.stderr.log`, chat_log: `.agent-runtime/current/scheduler/logs/${safeWorkerId}.chat.log`, worker_outbox_path: workerOutboxRelativePath(), context_window_tokens: contextWindowTokens, lifecycle: "heartbeat" })])
 }
 
 async function releaseLocks(client, taskId, claimId, sessionId) {

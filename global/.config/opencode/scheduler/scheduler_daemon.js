@@ -19,6 +19,7 @@ const config = {
     "principal-product-owner": 2,
     "principal-planner": 3,
     "principal-engineer": 3,
+    "pir-initiator": 2,
     "product-owner": 2,
     "staff-engineer": 3,
     developer: 4,
@@ -28,6 +29,8 @@ const config = {
     "security-reviewer": 2,
     "database-reviewer": 2,
     "integration-agent": 2,
+    "release-agent": 1,
+    "runtime-maintainer": 1,
     ...(JSON.parse(process.env.CODEFACTORY_SCHEDULER_ROLE_CONCURRENCY || "{}")),
   },
   maxSpawnPerPoll: Number(process.env.CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL || process.env.CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY || 8),
@@ -43,6 +46,7 @@ const contextWindowTokens = process.env.OPENCODE_CONTEXT_WINDOW || process.env.C
 const schedulerId = "agent-orchestrator"
 const staleSchedulerSeconds = Number(process.env.CODEFACTORY_SCHEDULER_STALE_SECONDS || 300)
 const DEFAULT_MAX_RETRIES = Number(process.env.CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES || 10)
+const MAX_ARTIFACT_STEM = 80
 
 const NEXT_ROLE_BY_ROLE = {
   "primary-planner": "principal-product-owner",
@@ -58,6 +62,28 @@ const NEXT_ROLE_BY_ROLE = {
   "ui-tester": "developer, product-owner, or test-lead",
 }
 
+const ROUTE_HINT_BY_ROLE_AND_STAGE = {
+  "staff-engineer": {
+    team_lld: "principal-engineer with workflow_stage=team_lld and next_workflow_stage=principal_technical_review; do not hand directly to developer from team_lld",
+    principal_technical_review: "developer with workflow_stage=principal_technical_review and next_workflow_stage=developer_ready_story, or product-owner if story context must be revised",
+    staff_implementation_review: "code-reviewer with workflow_stage=staff_implementation_review and next_workflow_stage=code_review when implementation review passes; otherwise developer with next_workflow_stage=implementation",
+  },
+  "principal-engineer": {
+    principal_technical_review: "staff-engineer with workflow_stage=principal_technical_review and next_workflow_stage=team_lld for requested LLD changes, or continue according to the exact route contract when approved",
+  },
+  developer: {
+    developer_ready_story: "staff-engineer with workflow_stage=implementation and next_workflow_stage=staff_implementation_review after implementation evidence is written; do not hand directly to code-reviewer from initial implementation",
+    implementation: "staff-engineer with workflow_stage=implementation and next_workflow_stage=staff_implementation_review after implementation evidence is written; use tester/ui-tester only for valid defect loops after review/test stages",
+    code_review: "tester with workflow_stage=code_review and next_workflow_stage=functional_test when code review is accepted and no source edits are made; staff-engineer with workflow_stage=implementation and next_workflow_stage=staff_implementation_review only after code-review fixes are completed; do not hand off to developer itself",
+  },
+  "code-reviewer": {
+    code_review: "developer with workflow_stage=code_review and next_workflow_stage=implementation; do not return to staff_implementation_review because that is the prior stage",
+  },
+  tester: {
+    functional_test: "ui-tester with workflow_stage=functional_test and next_workflow_stage=ui_ux_test when functional validation passes; product-owner closure happens after ui_ux_test",
+  },
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -67,6 +93,23 @@ function displaySelectedFolder(value) {
   if (!text || text === ".") return "."
   if (path.isAbsolute(text)) return "."
   return text.replaceAll("\\", "/")
+}
+
+function safeArtifactStem(value, maxLength = MAX_ARTIFACT_STEM) {
+  const text = String(value || "artifact").replace(/[^A-Za-z0-9_.-]/g, "-")
+  if (text.length <= maxLength) return text
+  const hash = crypto.createHash("sha256").update(text).digest("hex").slice(0, 12)
+  return `${text.slice(0, Math.max(12, maxLength - hash.length - 1))}-${hash}`
+}
+
+function workerOutboxPath(taskId) {
+  return path.posix.join(".agent-runtime/current/worker-outbox", `${safeArtifactStem(taskId)}.json`)
+}
+
+function nextRoleHint(task) {
+  const currentStage = task.workflow_stage || ""
+  const nextStage = task.next_workflow_stage || currentStage
+  return ROUTE_HINT_BY_ROLE_AND_STAGE[task.role]?.[currentStage] || ROUTE_HINT_BY_ROLE_AND_STAGE[task.role]?.[nextStage] || NEXT_ROLE_BY_ROLE[task.role] || "the next role allowed by chain-of-command.json"
 }
 
 function safeListenChannel(value) {
@@ -155,10 +198,11 @@ function createRedisWakeupListener() {
 
 async function buildPrompt(task, resolvedSelectedFolder) {
   const retryContext = task.metadata?.retry_context || null
-  const outboxPath = path.posix.join(".agent-runtime/current/worker-outbox", `${task.task_id}.json`)
-  const startupReceiptPath = path.posix.join(".agent-runtime/current/sessions", task.task_id, `${task.role}.startup.json`)
+  const safeTaskId = safeArtifactStem(task.task_id)
+  const outboxPath = workerOutboxPath(task.task_id)
+  const startupReceiptPath = path.posix.join(".agent-runtime/current/sessions", safeTaskId, `${task.role}.startup.json`)
   const taskCategory = task.metadata?.task_category || inferTaskCategory(task.role)
-  const nextRoleHint = NEXT_ROLE_BY_ROLE[task.role] || "the next role allowed by chain-of-command.json"
+  const routeHint = nextRoleHint(task)
   const selectedFolderDisplay = displaySelectedFolder(task.selected_folder)
   const taskPacket = {
     required_action: task.required_action || "",
@@ -176,7 +220,7 @@ async function buildPrompt(task, resolvedSelectedFolder) {
       `selected_folder: ${selectedFolderDisplay}`,
       `run_id: ${task.run_id}`,
       `worker_outbox_path: ${outboxPath}`,
-      `next_role_hint: ${nextRoleHint}`,
+      `next_role_hint: ${routeHint}`,
       `task_packet: ${JSON.stringify(taskPacket)}`,
       "Do not read application source, do not plan, do not call runtime/orchestration tools.",
       "Immediately write exactly one worker-outbox JSON with type=handoff, next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true.",
@@ -205,22 +249,22 @@ async function buildPrompt(task, resolvedSelectedFolder) {
     "Artifact paths are relative to the selected application folder.",
     "Treat selected_folder as project-relative context only. Use resolved_selected_folder only as process cwd/display context; do not put absolute paths in worker-outbox JSON, handoff payloads, artifacts, read_scope, edit_scope, or execute_scope.",
     "Write .agent-runtime artifacts under resolved_selected_folder only; do not write runtime artifacts in the harness repo.",
-    `session_reference: .agent-runtime/current/sessions/${task.task_id}/${task.role}.json`,
+    `session_reference: .agent-runtime/current/sessions/${safeTaskId}/${task.role}.json`,
     `startup_receipt_path: ${startupReceiptPath}`,
     "The worker_supervisor has already claimed this DB task before launching you.",
     "Supervisor owns heartbeat, lease extension, and output-based progress detection. Do not call heartbeat tools.",
     "Do not call cf_runtime_enqueue_task from this worker. Core delegation is handled by worker_supervisor after it reads your worker-outbox artifact.",
     "Read only task-relevant rules, artifacts, and source files. Do not load unrelated agents, skills, or broad history unless the task packet requires it.",
     `worker_outbox_path: ${outboxPath}`,
-    `next_role_hint: ${nextRoleHint}`,
+    `next_role_hint: ${routeHint}`,
     `task_packet: ${JSON.stringify(taskPacket)}`,
     "Mandatory first action after reading this prompt: write startup_receipt_path JSON before any directory reads, source reads, analysis, planning, or tool calls. Include task_id, role, selected_folder, status='started', worker_outbox_path, next_role_hint, and stop_condition.",
     "Do not call orchestration, runtime enqueue, heartbeat, or runtime completion tools from this worker; the supervisor performs those mutations after reading worker_outbox_path.",
     "Use task_packet as the bounded source of work. If task_packet is sufficient to route the next handoff, write worker_outbox_path before reading application source files. If it is not sufficient, write a blocker worker_outbox_path before exit instead of reasoning without an artifact.",
     `Write exactly one worker-outbox JSON artifact at ${outboxPath} before exit. Do not reuse, edit, rename, or infer from any other worker-outbox file.`,
-    "The worker-outbox JSON must include type=handoff to continue to the next role, type=result for terminal evidence, or type=blocker for a safe stop.",
+    "The worker-outbox JSON must include type=handoff to continue to the next role, type=result only for true terminal product/mission closure evidence, or type=blocker for a safe stop. Review approvals, implementation receipts, and validation receipts are not terminal; write type=handoff with the next_role_hint so the Vision loop continues.",
     "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true unless this is a parent-return handoff.",
-    `For ${task.role} work, the next_role must be ${nextRoleHint}; do not mark done while delegated work remains.`,
+    `For ${task.role} work, follow this exact route hint when applicable: ${routeHint}. Do not mark done while delegated work remains.`,
     "Finish only after worker_outbox_path exists and contains valid JSON. The supervisor will mutate PostgreSQL and enqueue the next task deterministically.",
     retryContext ? `retry_context: ${JSON.stringify(retryContext)}` : "retry_context: none",
   ].join("\n")
@@ -264,8 +308,9 @@ async function resolveSelectedFolder(selectedFolder) {
 }
 
 async function spawnWorker(client, task) {
-  const workerId = `worker-${task.task_id}-${crypto.randomUUID()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
-  const claimId = `claim-${task.task_id}-${crypto.randomUUID()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
+  const safeTaskId = safeArtifactStem(task.task_id)
+  const workerId = `worker-${safeTaskId}-${crypto.randomUUID()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
+  const claimId = `claim-${safeTaskId}-${crypto.randomUUID()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
   const reserved = await client.query("update tasks set status='claimed', claim_id=$4, worker_id=$2, spawned_at=coalesce(spawned_at, now()), updated_at=now() where task_id=$1 and role=$3 and status in ('ready','retrying') and claim_id is null returning *", [task.task_id, workerId, task.role, claimId])
   if (!reserved.rows[0]) return null
   task = reserved.rows[0]
@@ -273,13 +318,13 @@ async function spawnWorker(client, task) {
   const taskRuntime = runtimeRoot(workerCwd)
   const taskPromptDir = path.join(taskRuntime, "scheduler/prompts")
   const taskOutboxDir = path.join(taskRuntime, "worker-outbox")
-  const promptPath = path.join(taskPromptDir, `${task.task_id}-${task.role}.md`)
+  const promptPath = path.join(taskPromptDir, `${safeTaskId}-${task.role}.md`)
   await fs.mkdir(taskPromptDir, { recursive: true })
   await fs.mkdir(taskOutboxDir, { recursive: true })
   for (const file of await fs.readdir(taskPromptDir).catch(() => [])) {
     if (file.endsWith(`-${task.role}.md`) && file !== path.basename(promptPath)) await fs.rm(path.join(taskPromptDir, file), { force: true })
   }
-  await fs.rm(path.join(taskOutboxDir, `${task.task_id}.json`), { force: true })
+  await fs.rm(path.join(taskOutboxDir, `${safeTaskId}.json`), { force: true })
   await fs.writeFile(promptPath, await buildPrompt(task, workerCwd), "utf8")
   const promptRelative = runtimeRelative(promptPath, workerCwd)
   const supervisorScript = process.env.CODEFACTORY_WORKER_SUPERVISOR || path.join(__dirname, "worker_supervisor.js")
@@ -293,6 +338,10 @@ async function spawnWorker(client, task) {
 }
 
 async function reapStale(client) {
+  await client.query("update task_locks set status='stale' where status='active' and coalesce(lease_expires_at, now() - interval '1 second') <= now()")
+  await client.query("update task_locks l set status='stale' from tasks t where l.task_id=t.task_id and l.status='active' and t.status in ('ready','retrying')")
+  await client.query("update edit_locks set status='stale' where status='active' and coalesce(lease_expires_at, now() - interval '1 second') <= now()")
+  await client.query("update parent_return_locks set status='stale' where status='active' and coalesce(lease_expires_at, now() - interval '1 second') <= now()")
   const result = await client.query("select * from tasks where (status in ('claimed','running') and lease_expires_at is not null and lease_expires_at < now()) or (status='claimed' and lease_expires_at is null and updated_at < now() - interval '60 seconds')")
   for (const task of result.rows) {
     const failure = { failure_class: "stuck_subagent", summary: "lease expired without recent heartbeat", recommended_strategy: "restart with prior attempt context" }
@@ -326,7 +375,7 @@ async function poll() {
     if (!schedulerLocked) return []
     await client.query("update scheduler_state set status='stale', updated_at=now() where scheduler_id <> $1 and status='running' and heartbeat_at < now() - ($2::text || ' seconds')::interval", [schedulerId, String(staleSchedulerSeconds)])
     const reaped = await reapStale(client)
-    const activeResult = await client.query("select role, count(*)::int as count from worker_processes where status in ('supervisor_spawned','running') group by role")
+    const activeResult = await client.query("select role, count(*)::int as count from worker_processes where status in ('supervisor_spawned','running') and heartbeat_at > now() - interval '60 seconds' group by role")
     const roleActive = Object.fromEntries(activeResult.rows.map((row) => [row.role, row.count]))
     const totalActive = activeResult.rows.reduce((sum, row) => sum + row.count, 0)
     let available = Math.max(0, config.globalConcurrency - totalActive)
@@ -358,13 +407,16 @@ async function poll() {
 }
 
 (async () => {
+  if (config.once) {
+    await poll()
+    return
+  }
   const wakeup = await createWakeupListener().catch((error) => {
     console.error(`scheduler wakeup disabled: ${error.message}`)
     return null
   })
   do {
     await poll()
-    if (config.once) break
     if (wakeup) await wakeup.wait(config.pollMs)
     else await sleep(config.pollMs)
   } while (true)

@@ -408,6 +408,25 @@ function validateChainOfCommand() {
   for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_runtime_enqueue_task", "cf_run_matrix_record_handoff_and_start", "scheduler/router must claim and launch", "deterministic worker bootstrap prompt", "receiver claim/session startup", "durable DB tasks are the continuation mechanism", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
+  for (const required of ["delivery_mode: incremental_pii", "exactly one `active_pii_id`", "max_active_piis: 1", "Future PIIs remain provisional", "mission loop review refreshes and reprioritizes remaining provisional PIIs", "must not activate or fully elaborate multiple future PIIs"]) {
+    assert(rule.includes(required), `chain-of-command.md: missing incremental PII policy ${required}`)
+  }
+
+  const deliveryRule = readText("project/.opencode/rules/functional-delivery-quality.md")
+  for (const required of ["delivery_mode: incremental_pii", "provisional PII backlog", "exactly one `active_pii_id`", "Future PIIs are provisional", "Product Owner closure", "walking-skeleton first slice", "Multiple active PIIs"]) {
+    assert(deliveryRule.includes(required), `functional-delivery-quality.md: missing incremental PII policy ${required}`)
+  }
+
+  const incrementalAgentRequirements = {
+    "project/.opencode/agents/principal-planner.md": ["high-level dependency map", "prioritized provisional PII backlog", "exactly one `active_pii_id`", "future_pii_policy: provisional_refresh_after_closure", "max_active_piis: 1", "Do not elaborate future PIIs", "refresh and reprioritize"],
+    "project/.opencode/agents/product-owner.md": ["current `active_pii_id`", "Future PIIs remain provisional", "Do not create stories", "closure evidence"],
+    "project/.opencode/agents/staff-engineer.md": ["current `active_pii_id`", "Future PIIs remain provisional", "Do not create LLDs", "Oversized active PIIs"],
+    "project/.opencode/agents/developer.md": ["current `active_pii_id`", "Future PIIs remain provisional", "active PII/story", "non-overlapping edit scopes"],
+  }
+  for (const [agentPath, requiredItems] of Object.entries(incrementalAgentRequirements)) {
+    const agent = readText(agentPath)
+    for (const required of requiredItems) assert(agent.includes(required), `${agentPath}: missing incremental PII policy ${required}`)
+  }
 
   const allActiveAgents = ["project/.opencode/agents/visioner.md", "project/.opencode/agents/primary-planner.md", "project/.opencode/agents/principal-product-owner.md", "project/.opencode/agents/principal-planner.md", "project/.opencode/agents/principal-engineer.md", "project/.opencode/agents/pir-initiator.md", "project/.opencode/agents/product-owner.md", "project/.opencode/agents/staff-engineer.md", "project/.opencode/agents/developer.md", "project/.opencode/agents/code-reviewer.md", "project/.opencode/agents/tester.md", "project/.opencode/agents/ui-tester.md", "project/.opencode/agents/e2e-runner.md", "project/.opencode/agents/test-lead.md", "project/.opencode/agents/security-reviewer.md", "project/.opencode/agents/database-reviewer.md", "project/.opencode/agents/integration-agent.md", "project/.opencode/agents/release-agent.md", "project/.opencode/agents/runtime-maintainer.md", "project/.opencode/agents/interactive-agent.md", "project/.opencode/agents/consensus-agent.md", "project/.opencode/agents/feature-extractor.md", "project/.opencode/agents/product-strategist.md", "project/.opencode/agents/priority-council.md", "project/.opencode/agents/build-error-resolver.md", "project/.opencode/agents/cpp-build-resolver.md", "project/.opencode/agents/cpp-reviewer.md", "project/.opencode/agents/doc-updater.md", "project/.opencode/agents/docs-lookup.md", "project/.opencode/agents/go-build-resolver.md", "project/.opencode/agents/go-reviewer.md", "project/.opencode/agents/harness-optimizer.md", "project/.opencode/agents/java-build-resolver.md", "project/.opencode/agents/java-reviewer.md", "project/.opencode/agents/loop-operator.md", "project/.opencode/agents/python-reviewer.md", "project/.opencode/agents/python-reviewer-alt.md", "project/.opencode/agents/refactor-cleaner.md", "project/.opencode/agents/rust-reviewer.md", "project/.opencode/agents/tdd-guide.md"]
   for (const agentPath of allActiveAgents) {
@@ -604,6 +623,10 @@ function validateSchemaCatalog() {
       assert(schema.properties?.next_role?.description?.includes("handoff_contract.to_agent"), `${schemaPath}: next_role must document equality with handoff_contract.to_agent`)
       assert(schema.properties?.workflow_stage?.description?.includes("handoff_contract.workflow_stage"), `${schemaPath}: workflow_stage must document equality with handoff_contract.workflow_stage`)
       assert(schema.properties?.next_workflow_stage?.description?.includes("handoff_contract.next_workflow_stage"), `${schemaPath}: next_workflow_stage must document equality with handoff_contract.next_workflow_stage`)
+      assert(schema.properties?.delivery_mode?.enum?.includes("incremental_pii"), `${schemaPath}: delivery_mode must support incremental_pii`)
+      assert(schema.properties?.active_pii_id?.type === "string", `${schemaPath}: active_pii_id must be supported`)
+      assert(schema.properties?.future_pii_policy?.enum?.includes("provisional_refresh_after_closure"), `${schemaPath}: future_pii_policy must support provisional_refresh_after_closure`)
+      assert(schema.properties?.max_active_piis?.const === 1, `${schemaPath}: max_active_piis must enforce one active PII when present`)
     }
     if (schemaPath.endsWith("shard-rollup.schema.json")) {
       const payload = schema.properties?.handoff_payload

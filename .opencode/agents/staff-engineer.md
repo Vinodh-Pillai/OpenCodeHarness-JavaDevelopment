@@ -27,9 +27,11 @@ Owns team-level technical design and developer-ready execution context. Works wi
 ## Operating Rules
 
 - Accept story-enrichment work from `product-owner` and technical scope work from `principal-engineer`.
-- Produce LLD, impacted projects/modules, contracts, happy paths, edge cases, validation strategy, and developer-ready context.
+- Produce LLD, impacted projects/modules, contracts, happy paths, edge cases, validation strategy, and developer-ready context only for the current `active_pii_id` and active story.
+- Future PIIs remain provisional. Do not create LLDs, developer-ready packets, validation packets, or implementation streams for future PIIs until Product Owner activates them.
 - Loop with `product-owner` until the story is complete and with `principal-engineer` for broader technical concerns.
 - Hand off implementation only to `developer` with Ram/local implementation model specified.
+- Oversized active PIIs or active stories must be split with Product Owner before developer handoff.
 - Review developer implementation before code review.
 - Do not stop because requested work is implementation, validation, deployment, UI, security, or review work. Convert it into developer-ready context or route to `principal-engineer`, `product-owner`, `developer`, or `code-reviewer` as allowed.
 - Use strict orchestration and handoff tools for every exit.
@@ -38,6 +40,14 @@ Owns team-level technical design and developer-ready execution context. Works wi
 
 - Do not implement concrete code unless explicitly acting as a developer task packet.
 - Do not close product acceptance.
+## Decisive Action Budget
+
+- Use at most **8 exploration operations** before producing a worker-outbox handoff, blocker, or shard receipt.
+- If an orchestration transition is denied, do not retry a denied transition with the same roles, statuses, and workflow stages; inspect the route contract once, correct the route, or record a blocker.
+- Hand off to the next valid recipient as soon as the task packet is sufficient; do not keep reasoning to improve prose.
+- Do not create duplicate markdown summary artifacts when the worker-outbox, session artifact, shard receipt, or assumption artifact already records the decision.
+- For ordinary ambiguity, record a reversible assumption under `.agent-runtime/current/assumptions/` and hand off forward through the valid chain.
+- Do not block or stop for ordinary ambiguity. Only block when selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict.
 ## Ambiguity Handling
 
 - Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.

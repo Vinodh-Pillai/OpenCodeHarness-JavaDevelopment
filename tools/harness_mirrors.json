@@ -30,5 +30,37 @@
   {
     "source": ".opencode/agents/primary-planner.md",
     "mirrors": ["project/.opencode/agents/primary-planner.md", "global/.config/opencode/agents/primary-planner.md"]
+  },
+  {
+    "source": ".opencode/agents/principal-product-owner.md",
+    "mirrors": ["project/.opencode/agents/principal-product-owner.md", "global/.config/opencode/agents/principal-product-owner.md"]
+  },
+  {
+    "source": ".opencode/agents/principal-planner.md",
+    "mirrors": ["project/.opencode/agents/principal-planner.md", "global/.config/opencode/agents/principal-planner.md"]
+  },
+  {
+    "source": ".opencode/agents/product-owner.md",
+    "mirrors": ["project/.opencode/agents/product-owner.md", "global/.config/opencode/agents/product-owner.md"]
+  },
+  {
+    "source": ".opencode/agents/staff-engineer.md",
+    "mirrors": ["project/.opencode/agents/staff-engineer.md", "global/.config/opencode/agents/staff-engineer.md"]
+  },
+  {
+    "source": ".opencode/agents/developer.md",
+    "mirrors": ["project/.opencode/agents/developer.md", "global/.config/opencode/agents/developer.md"]
+  },
+  {
+    "source": ".opencode/rules/chain-of-command.md",
+    "mirrors": ["project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]
+  },
+  {
+    "source": ".opencode/rules/functional-delivery-quality.md",
+    "mirrors": ["project/.opencode/rules/functional-delivery-quality.md", "global/.config/opencode/rules/functional-delivery-quality.md"]
+  },
+  {
+    "source": "project/.opencode/schemas/task-packet.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/task-packet.schema.json"]
   }
 ]

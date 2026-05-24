@@ -452,6 +452,15 @@ def route_only_from(body, metadata):
     return is_initial_visioner_route(body)
 
 
+def task_category_for(body, metadata, route_only):
+    if route_only:
+        return "route_only"
+    category = metadata.get("task_category") or body.get("task_category")
+    if category in {"route_only", "planning_route"}:
+        return "standard"
+    return category
+
+
 def declared_artifact_paths(body):
     declared = []
     for field in ("artifact_paths", "artifacts", "expected_artifacts"):
@@ -833,8 +842,7 @@ def enqueue_task(body):
             metadata_input = {}
         metadata = {**metadata_input, "source_of_truth": "postgres", "redis_acceleration": {"enabled": redis_enabled(), "url_configured": bool(redis_url()), "authoritative": False}, "action_bias": {"execute_now": True, "enqueue_independent_tasks_immediately": True, "do_not_wait_for_full_plan": True}}
         metadata["route_only"] = route_only_from(body, metadata_input)
-        if not metadata["route_only"] and metadata.get("task_category") in {"route_only", "planning_route"}:
-            metadata["task_category"] = "standard"
+        metadata["task_category"] = task_category_for(body, metadata_input, metadata["route_only"])
         metadata.setdefault("work_label", positive_work_label(run_id))
         metadata.setdefault("display_name", f"{run_id} · {metadata['work_label']}")
         conn.execute("insert into runs(run_id, selected_folder, root_task_id, iteration, visioner_task_id, previous_run_id, status, metadata) values (%s,%s,%s,%s,%s,%s,'active',%s::jsonb) on conflict (run_id) do update set resumed_at=now(), selected_folder=excluded.selected_folder, root_task_id=coalesce(runs.root_task_id, excluded.root_task_id), iteration=excluded.iteration, visioner_task_id=excluded.visioner_task_id, previous_run_id=excluded.previous_run_id, metadata=runs.metadata || excluded.metadata", [run_id, selected_folder, body.get("root_task_id") or parent_task_id, iteration, visioner_task_id, previous["run_id"] if previous else body.get("previous_run_id"), json.dumps(metadata)])
