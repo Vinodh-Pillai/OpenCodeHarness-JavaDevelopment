@@ -1122,6 +1122,7 @@ for (const required of [
   "codefactory-platform/docker-compose.postgres.yml",
   "codefactory-platform/backend/README.md",
   "docs/scheduler-runtime.md",
+  "tools/smoke_runtime_delete_restore.js",
   "tools/smoke_scheduler_runtime.js",
   "tools/smoke_runtime_contract_static.js",
   "tools/smoke_worker_supervisor_heartbeat.js",
