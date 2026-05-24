@@ -1,0 +1,53 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "context_mode": "slim",
+  "role": "developer",
+  "primary_agent_file": "project/.opencode/agents/developer.md",
+  "task_category": "implementation",
+  "required_rules": [
+    "chain-of-command",
+    "autonomous-selected-folder",
+    "platform-agnostic-tools",
+    "context-efficiency",
+    "role-owned-folders-and-sessions",
+    "functional-delivery-quality"
+  ],
+  "tool_groups": [
+    "runtime",
+    "read_only_research",
+    "implementation_validation"
+  ],
+  "handoff_targets": [
+    "staff-engineer",
+    "code-reviewer",
+    "tester",
+    "ui-tester"
+  ],
+  "route_contracts": [
+    {
+      "from_role": "developer",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "implementation",
+      "to_workflow_stage": "staff_implementation_review"
+    },
+    {
+      "from_role": "developer",
+      "to_role": "tester",
+      "from_workflow_stage": "code_review",
+      "to_workflow_stage": "functional_test"
+    }
+  ],
+  "context_budget": "normal",
+  "read_first": [
+    "task packet",
+    "parent handoff",
+    "dependency receipts",
+    "role capability summary"
+  ],
+  "defer_until_needed": [
+    "full rule files",
+    "unrelated agent files",
+    "long logs",
+    "prior chat/session history"
+  ]
+}

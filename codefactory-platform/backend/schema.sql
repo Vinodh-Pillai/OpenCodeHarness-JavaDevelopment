@@ -140,6 +140,7 @@ alter table tasks add column if not exists spawned_at timestamptz;
 create index if not exists idx_tasks_role_status on tasks(role, status);
 create index if not exists idx_tasks_lease on tasks(lease_expires_at) where status in ('claimed', 'running');
 create index if not exists idx_tasks_visioner_iteration on tasks(visioner_task_id, iteration);
+create index if not exists idx_tasks_ready_spawn_order on tasks(status, spawn_required, created_at) where status in ('ready', 'retrying') and spawn_required = true;
 
 create table if not exists handoffs (
   handoff_id text primary key,
@@ -190,6 +191,7 @@ alter table task_attempts add column if not exists iteration integer not null de
 create index if not exists idx_task_attempts_visioner_iteration on task_attempts(visioner_task_id, iteration);
 
 create unique index if not exists idx_task_attempts_task_attempt on task_attempts(task_id, attempt);
+create index if not exists idx_task_attempts_task_claim on task_attempts(task_id, claim_id);
 
 create table if not exists task_events (
   event_id text primary key,
@@ -228,6 +230,8 @@ create table if not exists task_failures (
   created_at timestamptz not null default now()
 );
 
+create index if not exists idx_task_failures_class_created on task_failures(failure_class, created_at desc);
+
 create table if not exists task_locks (
   lock_id text primary key,
   run_id text not null references runs(run_id) on delete cascade,
@@ -244,6 +248,8 @@ create table if not exists task_locks (
   recovery_owner text,
   created_at timestamptz not null default now()
 );
+
+create unique index if not exists idx_task_locks_active_task on task_locks(task_id) where status = 'active';
 
 create table if not exists parent_return_locks (
   lock_id text primary key,
@@ -263,6 +269,9 @@ create table if not exists parent_return_locks (
 
 create unique index if not exists idx_parent_return_active_scope on parent_return_locks(parent_task_id, workflow_stage, artifact_path) where status = 'active';
 
+-- Scheduler wakeups use PostgreSQL LISTEN/NOTIFY channel codefactory_scheduler_wakeup.
+-- Notifications are hints only; polling remains the authoritative fallback.
+
 create table if not exists worker_processes (
   worker_id text primary key,
   run_id text not null references runs(run_id) on delete cascade,
@@ -278,6 +287,10 @@ create table if not exists worker_processes (
   exit_code integer,
   metadata jsonb not null default '{}'::jsonb
 );
+
+create index if not exists idx_worker_processes_active_role on worker_processes(role, status) where status in ('supervisor_spawned', 'running');
+create index if not exists idx_worker_processes_active_task on worker_processes(task_id, status) where status in ('supervisor_spawned', 'running');
+create index if not exists idx_handoffs_task_lifecycle on handoffs(task_id, lifecycle_status);
 
 create table if not exists scheduler_state (
   scheduler_id text primary key,

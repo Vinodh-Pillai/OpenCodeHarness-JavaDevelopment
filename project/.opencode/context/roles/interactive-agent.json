@@ -1,0 +1,40 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "context_mode": "slim",
+  "role": "interactive-agent",
+  "primary_agent_file": "project/.opencode/agents/interactive-agent.md",
+  "task_category": "runtime_maintenance",
+  "required_rules": [
+    "chain-of-command",
+    "autonomous-selected-folder",
+    "platform-agnostic-tools",
+    "context-efficiency",
+    "role-owned-folders-and-sessions"
+  ],
+  "tool_groups": [
+    "runtime",
+    "read_only_research"
+  ],
+  "handoff_targets": [
+    "primary-planner",
+    "principal-product-owner",
+    "principal-planner",
+    "principal-engineer",
+    "product-owner",
+    "staff-engineer"
+  ],
+  "route_contracts": [],
+  "context_budget": "tiny",
+  "read_first": [
+    "task packet",
+    "parent handoff",
+    "dependency receipts",
+    "role capability summary"
+  ],
+  "defer_until_needed": [
+    "full rule files",
+    "unrelated agent files",
+    "long logs",
+    "prior chat/session history"
+  ]
+}

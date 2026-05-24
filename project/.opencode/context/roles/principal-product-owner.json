@@ -1,0 +1,48 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "context_mode": "slim",
+  "role": "principal-product-owner",
+  "primary_agent_file": "project/.opencode/agents/principal-product-owner.md",
+  "task_category": "planning",
+  "required_rules": [
+    "chain-of-command",
+    "autonomous-selected-folder",
+    "platform-agnostic-tools",
+    "context-efficiency",
+    "role-owned-folders-and-sessions"
+  ],
+  "tool_groups": [
+    "runtime",
+    "read_only_research"
+  ],
+  "handoff_targets": [
+    "principal-planner"
+  ],
+  "route_contracts": [
+    {
+      "from_role": "principal-product-owner",
+      "to_role": "principal-planner",
+      "from_workflow_stage": "requirement_enrichment",
+      "to_workflow_stage": "pii_planning"
+    },
+    {
+      "from_role": "principal-product-owner",
+      "to_role": "principal-planner",
+      "from_workflow_stage": "scope_change_review",
+      "to_workflow_stage": "pii_planning"
+    }
+  ],
+  "context_budget": "tiny",
+  "read_first": [
+    "task packet",
+    "parent handoff",
+    "dependency receipts",
+    "role capability summary"
+  ],
+  "defer_until_needed": [
+    "full rule files",
+    "unrelated agent files",
+    "long logs",
+    "prior chat/session history"
+  ]
+}

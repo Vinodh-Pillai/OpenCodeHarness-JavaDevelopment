@@ -1,0 +1,37 @@
+{
+  "runtime": [
+    "cf_runtime_*",
+    "cf_run_matrix_*",
+    "cf_orchestrator_*"
+  ],
+  "read_only_research": [
+    "glob",
+    "grep",
+    "read",
+    "cf_git_ro_*",
+    "cf_context_*"
+  ],
+  "implementation_validation": [
+    "cf_test_*",
+    "cf_gradle_*",
+    "cf_scope_audit_*"
+  ],
+  "release": [
+    "cf_docker_*",
+    "cf_kubernetes_*",
+    "cf_kubernetes_ro_*"
+  ],
+  "security": [
+    "cf_security_scan_*",
+    "cf_policy_*"
+  ],
+  "contracts": [
+    "cf_openapi_*",
+    "cf_postgres_*",
+    "cf_kafka_*"
+  ],
+  "browser_ui": [
+    "playwright_browser_*",
+    "cf_vision_ui_*"
+  ]
+}

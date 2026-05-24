@@ -11,6 +11,30 @@
     "sync_status": {"enum": ["synced", "sync_pending", "sync_failed"]},
     "updated_at": {"type": "string", "minLength": 1},
     "last_event_id": {"type": "string"},
+    "compat_version": {"type": "string"},
+    "orchestration": {"type": "object", "additionalProperties": true},
+    "teams": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["team_id"],
+        "properties": {
+          "team_id": {"type": "string"},
+          "name": {"type": "string"},
+          "active_task_count": {"type": "integer", "minimum": 0},
+          "blocked_task_count": {"type": "integer", "minimum": 0},
+          "roles": {"type": "array", "items": {"type": "string"}},
+          "current_stage": {"type": "string"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "active_subagents": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
+    "interventions": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
+    "daemons": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": true}},
+    "retry_summary": {"type": "object", "additionalProperties": true},
+    "blocker_summary": {"type": "object", "additionalProperties": true},
+    "throughput": {"type": "object", "additionalProperties": true},
     "sync_diagnostics": {
       "type": "object",
       "properties": {
@@ -35,6 +59,19 @@
           "status": {"enum": ["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "done", "cancelled"]},
           "owner_role": {"type": "string", "minLength": 1},
           "session_id": {"type": "string"},
+          "run_id": {"type": "string"},
+          "role": {"type": "string"},
+          "team_id": {"type": "string"},
+          "workflow_stage": {"type": "string"},
+          "next_workflow_stage": {"type": "string"},
+          "worker_id": {"type": "string"},
+          "max_retries": {"type": "integer", "minimum": 0},
+          "age_seconds": {"type": "integer", "minimum": 0},
+          "running_seconds": {"type": "integer", "minimum": 0},
+          "heartbeat_age_seconds": {"type": "integer", "minimum": 0},
+          "metadata": {"type": "object", "additionalProperties": true},
+          "retry_context": {"type": ["object", "null"], "additionalProperties": true},
+          "blocker_context": {"type": ["object", "null"], "additionalProperties": true},
           "selected_folder": {"type": "string", "minLength": 1},
           "risk_level": {"enum": ["low", "medium", "high"]},
           "retry_count": {"type": "integer", "minimum": 0},
@@ -50,7 +87,7 @@
           "escalation_owner": {"type": "string", "minLength": 1},
           "sync_status": {"enum": ["synced", "sync_pending", "sync_failed"]}
         },
-        "additionalProperties": false
+        "additionalProperties": true
       }
     }
   },

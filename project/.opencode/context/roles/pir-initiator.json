@@ -1,0 +1,43 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "context_mode": "slim",
+  "role": "pir-initiator",
+  "primary_agent_file": "project/.opencode/agents/pir-initiator.md",
+  "task_category": "planning",
+  "required_rules": [
+    "chain-of-command",
+    "autonomous-selected-folder",
+    "platform-agnostic-tools",
+    "context-efficiency",
+    "role-owned-folders-and-sessions"
+  ],
+  "tool_groups": [
+    "runtime",
+    "read_only_research"
+  ],
+  "handoff_targets": [
+    "product-owner",
+    "runtime-maintainer"
+  ],
+  "route_contracts": [
+    {
+      "from_role": "pir-initiator",
+      "to_role": "product-owner",
+      "from_workflow_stage": "pir_initiation",
+      "to_workflow_stage": "story_enrichment"
+    }
+  ],
+  "context_budget": "tiny",
+  "read_first": [
+    "task packet",
+    "parent handoff",
+    "dependency receipts",
+    "role capability summary"
+  ],
+  "defer_until_needed": [
+    "full rule files",
+    "unrelated agent files",
+    "long logs",
+    "prior chat/session history"
+  ]
+}

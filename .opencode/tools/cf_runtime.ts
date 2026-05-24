@@ -29,7 +29,15 @@ async function request(path: string, body?: unknown) {
       await new Promise((resolve) => setTimeout(resolve, 250 * attempt))
     }
   }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError))
+  const detail = lastError instanceof Error ? lastError.message : String(lastError)
+  let backendHealth = "unavailable"
+  try {
+    const health = await fetch(`${config.api}/api/scheduler`, { headers: { "authorization": `Bearer ${config.auth}` } })
+    backendHealth = `${health.status}: ${(await health.text()).slice(0, 500)}`
+  } catch (healthError) {
+    backendHealth = healthError instanceof Error ? healthError.message : String(healthError)
+  }
+  throw new Error(`CodeFactory backend API request failed for ${path}: ${detail}. Backend health probe /api/scheduler: ${backendHealth}. This is a backend API/runtime connectivity failure; do not diagnose CODEFACTORY_PG_READONLY_URL for cf_runtime tools.`)
 }
 
 function runtimeModeSummary() { return { runtime_mode: "postgres", postgres_configured: true, artifact_mirror_root: runtimeRoot } }

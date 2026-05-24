@@ -1,0 +1,987 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "source_of_truth": "generated_from_project_opencode",
+  "context_mode": "slim",
+  "roles": {
+    "visioner": {
+      "primary_agent_file": "project/.opencode/agents/visioner.md",
+      "task_category": "planning",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "primary-planner"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "visioner",
+          "to_role": "primary-planner",
+          "from_workflow_stage": "intake",
+          "to_workflow_stage": "delegated_to_primary_planner"
+        },
+        {
+          "from_role": "visioner",
+          "to_role": "primary-planner",
+          "from_workflow_stage": "mission_loop_review",
+          "to_workflow_stage": "delegated_to_primary_planner"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "primary-planner": {
+      "primary_agent_file": "project/.opencode/agents/primary-planner.md",
+      "task_category": "planning",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "principal-product-owner"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "primary-planner",
+          "to_role": "principal-product-owner",
+          "from_workflow_stage": "delegated_to_primary_planner",
+          "to_workflow_stage": "requirement_enrichment"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "principal-product-owner": {
+      "primary_agent_file": "project/.opencode/agents/principal-product-owner.md",
+      "task_category": "planning",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "principal-planner"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "principal-product-owner",
+          "to_role": "principal-planner",
+          "from_workflow_stage": "requirement_enrichment",
+          "to_workflow_stage": "pii_planning"
+        },
+        {
+          "from_role": "principal-product-owner",
+          "to_role": "principal-planner",
+          "from_workflow_stage": "scope_change_review",
+          "to_workflow_stage": "pii_planning"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "principal-planner": {
+      "primary_agent_file": "project/.opencode/agents/principal-planner.md",
+      "task_category": "planning",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "principal-engineer"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "principal-planner",
+          "to_role": "principal-engineer",
+          "from_workflow_stage": "pii_planning",
+          "to_workflow_stage": "team_and_scope_design"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "principal-engineer": {
+      "primary_agent_file": "project/.opencode/agents/principal-engineer.md",
+      "task_category": "architecture_review",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "principal-planner",
+        "pir-initiator",
+        "staff-engineer",
+        "security-reviewer",
+        "database-reviewer",
+        "integration-agent",
+        "release-agent"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "principal-engineer",
+          "to_role": "principal-planner",
+          "from_workflow_stage": "team_and_scope_design",
+          "to_workflow_stage": "pii_planning"
+        },
+        {
+          "from_role": "principal-engineer",
+          "to_role": "pir-initiator",
+          "from_workflow_stage": "team_and_scope_design",
+          "to_workflow_stage": "pir_initiation"
+        },
+        {
+          "from_role": "principal-engineer",
+          "to_role": "staff-engineer",
+          "from_workflow_stage": "principal_technical_review",
+          "to_workflow_stage": "team_lld"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "pir-initiator": {
+      "primary_agent_file": "project/.opencode/agents/pir-initiator.md",
+      "task_category": "planning",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "product-owner",
+        "runtime-maintainer"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "pir-initiator",
+          "to_role": "product-owner",
+          "from_workflow_stage": "pir_initiation",
+          "to_workflow_stage": "story_enrichment"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "product-owner": {
+      "primary_agent_file": "project/.opencode/agents/product-owner.md",
+      "task_category": "planning",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "staff-engineer",
+        "principal-product-owner",
+        "principal-engineer",
+        "visioner"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "product-owner",
+          "to_role": "staff-engineer",
+          "from_workflow_stage": "story_enrichment",
+          "to_workflow_stage": "team_lld"
+        },
+        {
+          "from_role": "product-owner",
+          "to_role": "staff-engineer",
+          "from_workflow_stage": "product_owner_closure",
+          "to_workflow_stage": "team_lld"
+        },
+        {
+          "from_role": "product-owner",
+          "to_role": "principal-product-owner",
+          "from_workflow_stage": "product_owner_closure",
+          "to_workflow_stage": "scope_change_review"
+        },
+        {
+          "from_role": "product-owner",
+          "to_role": "visioner",
+          "from_workflow_stage": "product_owner_closure",
+          "to_workflow_stage": "mission_loop_review"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "staff-engineer": {
+      "primary_agent_file": "project/.opencode/agents/staff-engineer.md",
+      "task_category": "architecture_review",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "product-owner",
+        "principal-engineer",
+        "developer",
+        "code-reviewer"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "staff-engineer",
+          "to_role": "product-owner",
+          "from_workflow_stage": "team_lld",
+          "to_workflow_stage": "story_enrichment"
+        },
+        {
+          "from_role": "staff-engineer",
+          "to_role": "principal-engineer",
+          "from_workflow_stage": "team_lld",
+          "to_workflow_stage": "principal_technical_review"
+        },
+        {
+          "from_role": "staff-engineer",
+          "to_role": "developer",
+          "from_workflow_stage": "principal_technical_review",
+          "to_workflow_stage": "developer_ready_story"
+        },
+        {
+          "from_role": "staff-engineer",
+          "to_role": "developer",
+          "from_workflow_stage": "staff_implementation_review",
+          "to_workflow_stage": "implementation"
+        },
+        {
+          "from_role": "staff-engineer",
+          "to_role": "code-reviewer",
+          "from_workflow_stage": "staff_implementation_review",
+          "to_workflow_stage": "code_review"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "developer": {
+      "primary_agent_file": "project/.opencode/agents/developer.md",
+      "task_category": "implementation",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions",
+        "functional-delivery-quality"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research",
+        "implementation_validation"
+      ],
+      "handoff_targets": [
+        "staff-engineer",
+        "code-reviewer",
+        "tester",
+        "ui-tester"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "developer",
+          "to_role": "staff-engineer",
+          "from_workflow_stage": "implementation",
+          "to_workflow_stage": "staff_implementation_review"
+        },
+        {
+          "from_role": "developer",
+          "to_role": "tester",
+          "from_workflow_stage": "code_review",
+          "to_workflow_stage": "functional_test"
+        }
+      ],
+      "context_budget": "normal",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "code-reviewer": {
+      "primary_agent_file": "project/.opencode/agents/code-reviewer.md",
+      "task_category": "review",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "developer",
+        "staff-engineer"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "code-reviewer",
+          "to_role": "developer",
+          "from_workflow_stage": "code_review",
+          "to_workflow_stage": "implementation"
+        },
+        {
+          "from_role": "code-reviewer",
+          "to_role": "staff-engineer",
+          "from_workflow_stage": "code_review",
+          "to_workflow_stage": "functional_test"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "tester": {
+      "primary_agent_file": "project/.opencode/agents/tester.md",
+      "task_category": "functional_test",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research",
+        "implementation_validation"
+      ],
+      "handoff_targets": [
+        "developer",
+        "ui-tester",
+        "product-owner",
+        "test-lead"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "tester",
+          "to_role": "developer",
+          "from_workflow_stage": "functional_test",
+          "to_workflow_stage": "implementation"
+        },
+        {
+          "from_role": "tester",
+          "to_role": "ui-tester",
+          "from_workflow_stage": "functional_test",
+          "to_workflow_stage": "ui_ux_test"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "ui-tester": {
+      "primary_agent_file": "project/.opencode/agents/ui-tester.md",
+      "task_category": "functional_test",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research",
+        "implementation_validation",
+        "browser_ui"
+      ],
+      "handoff_targets": [
+        "developer",
+        "product-owner",
+        "test-lead"
+      ],
+      "route_contracts": [
+        {
+          "from_role": "ui-tester",
+          "to_role": "developer",
+          "from_workflow_stage": "ui_ux_test",
+          "to_workflow_stage": "implementation"
+        },
+        {
+          "from_role": "ui-tester",
+          "to_role": "product-owner",
+          "from_workflow_stage": "ui_ux_test",
+          "to_workflow_stage": "product_owner_closure"
+        }
+      ],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "e2e-runner": {
+      "primary_agent_file": "project/.opencode/agents/e2e-runner.md",
+      "task_category": "functional_test",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research",
+        "implementation_validation",
+        "browser_ui"
+      ],
+      "handoff_targets": [
+        "tester",
+        "developer",
+        "test-lead"
+      ],
+      "route_contracts": [],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "test-lead": {
+      "primary_agent_file": "project/.opencode/agents/test-lead.md",
+      "task_category": "functional_test",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research",
+        "implementation_validation"
+      ],
+      "handoff_targets": [
+        "product-owner",
+        "tester",
+        "ui-tester",
+        "developer"
+      ],
+      "route_contracts": [],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "security-reviewer": {
+      "primary_agent_file": "project/.opencode/agents/security-reviewer.md",
+      "task_category": "review",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research",
+        "security"
+      ],
+      "handoff_targets": [
+        "principal-engineer",
+        "staff-engineer",
+        "developer"
+      ],
+      "route_contracts": [],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "database-reviewer": {
+      "primary_agent_file": "project/.opencode/agents/database-reviewer.md",
+      "task_category": "review",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research",
+        "contracts"
+      ],
+      "handoff_targets": [
+        "principal-engineer",
+        "staff-engineer",
+        "developer"
+      ],
+      "route_contracts": [],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "integration-agent": {
+      "primary_agent_file": "project/.opencode/agents/integration-agent.md",
+      "task_category": "review",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research",
+        "contracts"
+      ],
+      "handoff_targets": [
+        "principal-engineer",
+        "staff-engineer",
+        "developer"
+      ],
+      "route_contracts": [],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "release-agent": {
+      "primary_agent_file": "project/.opencode/agents/release-agent.md",
+      "task_category": "release_validation",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions",
+        "background-daemon-operations"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research",
+        "release"
+      ],
+      "handoff_targets": [
+        "principal-engineer",
+        "runtime-maintainer"
+      ],
+      "route_contracts": [],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "runtime-maintainer": {
+      "primary_agent_file": "project/.opencode/agents/runtime-maintainer.md",
+      "task_category": "runtime_maintenance",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "primary-planner",
+        "pir-initiator",
+        "product-owner",
+        "interactive-agent"
+      ],
+      "route_contracts": [],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    },
+    "interactive-agent": {
+      "primary_agent_file": "project/.opencode/agents/interactive-agent.md",
+      "task_category": "runtime_maintenance",
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "tool_groups": [
+        "runtime",
+        "read_only_research"
+      ],
+      "handoff_targets": [
+        "primary-planner",
+        "principal-product-owner",
+        "principal-planner",
+        "principal-engineer",
+        "product-owner",
+        "staff-engineer"
+      ],
+      "route_contracts": [],
+      "context_budget": "tiny",
+      "read_first": [
+        "task packet",
+        "parent handoff",
+        "dependency receipts",
+        "role capability summary"
+      ],
+      "defer_until_needed": [
+        "full rule files",
+        "unrelated agent files",
+        "long logs",
+        "prior chat/session history"
+      ]
+    }
+  },
+  "task_categories": {
+    "planning": {
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "context_budget": "tiny"
+    },
+    "architecture_review": {
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "context_budget": "tiny"
+    },
+    "implementation": {
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions",
+        "functional-delivery-quality"
+      ],
+      "context_budget": "normal"
+    },
+    "review": {
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "context_budget": "tiny"
+    },
+    "functional_test": {
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "context_budget": "tiny"
+    },
+    "release_validation": {
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions",
+        "background-daemon-operations"
+      ],
+      "context_budget": "tiny"
+    },
+    "runtime_maintenance": {
+      "required_rules": [
+        "chain-of-command",
+        "autonomous-selected-folder",
+        "platform-agnostic-tools",
+        "context-efficiency",
+        "role-owned-folders-and-sessions"
+      ],
+      "context_budget": "tiny"
+    }
+  },
+  "tool_groups": {
+    "runtime": [
+      "cf_runtime_*",
+      "cf_run_matrix_*",
+      "cf_orchestrator_*"
+    ],
+    "read_only_research": [
+      "glob",
+      "grep",
+      "read",
+      "cf_git_ro_*",
+      "cf_context_*"
+    ],
+    "implementation_validation": [
+      "cf_test_*",
+      "cf_gradle_*",
+      "cf_scope_audit_*"
+    ],
+    "release": [
+      "cf_docker_*",
+      "cf_kubernetes_*",
+      "cf_kubernetes_ro_*"
+    ],
+    "security": [
+      "cf_security_scan_*",
+      "cf_policy_*"
+    ],
+    "contracts": [
+      "cf_openapi_*",
+      "cf_postgres_*",
+      "cf_kafka_*"
+    ],
+    "browser_ui": [
+      "playwright_browser_*",
+      "cf_vision_ui_*"
+    ]
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "context_mode": "slim",
+  "role": "ui-tester",
+  "primary_agent_file": "project/.opencode/agents/ui-tester.md",
+  "task_category": "functional_test",
+  "required_rules": [
+    "chain-of-command",
+    "autonomous-selected-folder",
+    "platform-agnostic-tools",
+    "context-efficiency",
+    "role-owned-folders-and-sessions"
+  ],
+  "tool_groups": [
+    "runtime",
+    "read_only_research",
+    "implementation_validation",
+    "browser_ui"
+  ],
+  "handoff_targets": [
+    "developer",
+    "product-owner",
+    "test-lead"
+  ],
+  "route_contracts": [
+    {
+      "from_role": "ui-tester",
+      "to_role": "developer",
+      "from_workflow_stage": "ui_ux_test",
+      "to_workflow_stage": "implementation"
+    },
+    {
+      "from_role": "ui-tester",
+      "to_role": "product-owner",
+      "from_workflow_stage": "ui_ux_test",
+      "to_workflow_stage": "product_owner_closure"
+    }
+  ],
+  "context_budget": "tiny",
+  "read_first": [
+    "task packet",
+    "parent handoff",
+    "dependency receipts",
+    "role capability summary"
+  ],
+  "defer_until_needed": [
+    "full rule files",
+    "unrelated agent files",
+    "long logs",
+    "prior chat/session history"
+  ]
+}

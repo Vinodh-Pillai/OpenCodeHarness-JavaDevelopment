@@ -2,7 +2,8 @@ const fs = require("fs")
 const path = require("path")
 
 const root = path.resolve(__dirname, "..")
-const runtimeRoot = path.join(root, "project", ".agent-runtime", "current")
+const selectedFolder = process.env.CODEFACTORY_SELECTED_FOLDER ? path.resolve(process.env.CODEFACTORY_SELECTED_FOLDER) : path.join(root, "project")
+const runtimeRoot = path.join(selectedFolder, ".agent-runtime", "current")
 const matrixPath = path.join(runtimeRoot, "dashboard", "task-matrix.json")
 const statusPath = path.join(runtimeRoot, "status.json")
 const runPath = path.join(runtimeRoot, "run.json")
@@ -35,6 +36,17 @@ function renderTasks(tasks) {
   }).join("\n")
 }
 
+function renderTeams(teams) {
+  if (!teams.length) return "No team summary is currently visible in the local dashboard mirror."
+  return teams.map((team) => `- ${team.team_id}: ${team.active_task_count || 0} active, ${team.blocked_task_count || 0} blocked, roles ${(team.roles || []).join(", ") || "unknown"}`).join("\n")
+}
+
+function renderDaemons(daemons) {
+  const entries = Object.entries(daemons)
+  if (!entries.length) return "No daemon status is currently visible in the local dashboard mirror."
+  return entries.map(([name, daemon]) => `- ${name}: ${daemon.status || "unknown"}, heartbeat ${daemon.heartbeat_at || "unknown"}`).join("\n")
+}
+
 const matrix = readJson(matrixPath, { tasks: [] })
 const status = readJson(statusPath, {})
 const run = readJson(runPath, {})
@@ -43,8 +55,14 @@ const statusCounts = countBy(tasks, "status")
 const ownerCounts = countBy(tasks.map((task) => ({ owner: task.owner_role || task.agent || "unknown" })), "owner")
 const blockers = tasks.filter((task) => task.status === "blocked" || task.blocker_id)
 const review = tasks.filter((task) => task.status === "review")
+const teams = Array.isArray(matrix.teams) ? matrix.teams : []
+const activeSubagents = Array.isArray(matrix.active_subagents) ? matrix.active_subagents : []
+const daemons = matrix.daemons && typeof matrix.daemons === "object" ? matrix.daemons : {}
+const retrySummary = matrix.retry_summary || {}
+const blockerSummary = matrix.blocker_summary || {}
+const throughput = matrix.throughput || {}
 
-const projectName = matrix.project_name || status.project_name || run.project_name || path.basename(root)
+const projectName = matrix.project_name || status.project_name || run.project_name || path.basename(selectedFolder)
 const runId = matrix.run_id || status.run_id || run.run_id || "unknown"
 const sourceOfTruth = matrix.source_of_truth || status.source_of_truth || "files"
 const postgresConfigured = Boolean(matrix.postgres_configured || status.postgres_configured)
@@ -76,6 +94,24 @@ ${renderCounts(statusCounts)}
 ## Task Counts By Owner
 
 ${renderCounts(ownerCounts)}
+
+## Teams
+
+${renderTeams(teams)}
+
+## Active Subagents
+
+- Active subagents: ${activeSubagents.length}
+
+## Background Daemons
+
+${renderDaemons(daemons)}
+
+## Retries, Blockers, Throughput
+
+- Total retries/failures recorded: ${retrySummary.total_retries || 0}
+- Blocked tasks: ${blockerSummary.total_blocked ?? blockers.length}
+- Task events in last hour: ${Object.entries(throughput).map(([key, value]) => `${key}=${value}`).join(", ") || "none visible"}
 
 ## Active Functional Slices And Tasks
 

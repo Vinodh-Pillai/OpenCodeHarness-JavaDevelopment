@@ -287,6 +287,61 @@ function validateBackendEnforcement() {
   for (const required of ["/tasks/enqueue", "/tasks/heartbeat", "/tasks/complete", "/scheduler/reap-stale", "write_session_artifact", "CLAIMABLE_STATUSES", "task_stale_recovered"]) {
     assert(app.includes(required), `backend/app.py: missing scheduler API ${required}`)
   }
+  for (const required of ["/api/dashboard/summary", "dashboard_summary", "daemon_health", "heartbeat_age_seconds"]) {
+    assert(app.includes(required), `backend/app.py: missing dashboard summary behavior ${required}`)
+  }
+  assert(app.includes("mark_dashboard_sync_pending"), "backend/app.py: missing non-blocking dashboard mirror marker")
+  assert(app.includes('"sync_status": "sync_pending"'), "backend/app.py: dashboard pending marker must update mirror sync_status")
+  const taskPacketSchema = readText("project/.opencode/schemas/task-packet.schema.json")
+  const shardRollupSchema = readText("project/.opencode/schemas/shard-rollup.schema.json")
+  assert(taskPacketSchema.includes('"required_tool": {"const": "cf_runtime_enqueue_task"}'), "task-packet schema must require scheduler enqueue")
+  assert(shardRollupSchema.includes('"required_tool": { "const": "cf_runtime_enqueue_task" }'), "shard-rollup schema must require scheduler enqueue")
+  assert(shardRollupSchema.includes('"execution_transport": { "const": "scheduler" }'), "shard-rollup schema must declare scheduler transport")
+  for (const required of ["idx_tasks_ready_spawn_order", "idx_worker_processes_active_role", "idx_worker_processes_active_task", "idx_handoffs_task_lifecycle", "idx_task_attempts_task_claim"]) {
+    assert(schema.includes(required), `backend/schema.sql: missing scheduler performance index ${required}`)
+  }
+  const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
+  for (const required of ["context_mode: slim", "context_role_manifest", "CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL", "inferTaskCategory", "CODEFACTORY_SCHEDULER_POLL_MS || 1000", "createWakeupListener", "pg_try_advisory_lock"]) {
+    assert(scheduler.includes(required), `scheduler_daemon.js: missing efficiency behavior ${required}`)
+  }
+  assert(scheduler.includes("context_role_manifest: .opencode/context/roles"), "scheduler_daemon.js: role context path must be selected-folder-relative")
+  for (const required of ["crypto.randomUUID", "status='claimed'", "returning *", "status='claimed' and lease_expires_at is null"]) {
+    assert(scheduler.includes(required), `scheduler_daemon.js: missing duplicate-spawn guard ${required}`)
+  }
+  const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
+  for (const required of ["CODEFACTORY_WORKER_OUTBOX_POLL_MS || 1000", "CODEFACTORY_WORKER_PROGRESS_HEARTBEAT_MS || 5000", "begin", "commit", "missing_handoff", "validateOutboxHandoffRoute", "notifyScheduler", "releaseLocks"]) {
+    assert(supervisor.includes(required), `worker_supervisor.js: missing supervisor efficiency/recovery behavior ${required}`)
+  }
+  for (const required of ["outboxState.processing", "outboxHandled || terminalFound", "status in ('claimed','ready','retrying')", "spawn_required", "fromRole === toRole"] ) {
+    assert(supervisor.includes(required), `worker_supervisor.js: missing duplicate/terminal guard ${required}`)
+  }
+  assert(supervisor.includes("tasks.status in ('ready','retrying')"), "worker_supervisor.js: outbox conflict must not resurrect active/done tasks")
+}
+
+function validateContextManifest() {
+  const manifest = validateJsonFile("project/.opencode/context/manifest.json", ["generated_at", "source_of_truth", "context_mode", "roles", "task_categories", "tool_groups"])
+  const roleCapabilities = validateJsonFile("project/.opencode/context/role-capabilities.json", [])
+  const toolGroups = validateJsonFile("project/.opencode/context/tool-groups.json", [])
+  const chain = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles"])
+  assert(manifest.context_mode === "slim", "context manifest must use slim context mode")
+  for (const role of chain.roles) {
+    assert(manifest.roles[role], `context manifest missing role ${role}`)
+    assert(roleCapabilities[role], `role capabilities missing role ${role}`)
+  }
+  for (const group of ["runtime", "read_only_research", "implementation_validation", "release", "security", "contracts", "browser_ui"]) {
+    assert(Array.isArray(toolGroups[group]), `tool-groups.json missing ${group}`)
+  }
+  assert(manifest.roles["release-agent"].tool_groups.includes("release"), "context manifest: release-agent must include release tools")
+  assert(manifest.roles["security-reviewer"].tool_groups.includes("security"), "context manifest: security-reviewer must include security tools")
+  assert(manifest.roles["integration-agent"].tool_groups.includes("contracts"), "context manifest: integration-agent must include contract tools")
+  assert(manifest.roles["ui-tester"].tool_groups.includes("browser_ui"), "context manifest: ui-tester must include browser UI tools")
+  assert(manifest.roles["e2e-runner"].task_category === "functional_test", "context manifest: e2e-runner must use functional_test category")
+  assert(manifest.roles["pir-initiator"].task_category === "planning", "context manifest: pir-initiator must use planning category")
+  assert(manifest.roles.developer.required_rules.includes("role-owned-folders-and-sessions"), "context manifest: roles must include role-owned-folders-and-sessions rule")
+  assert((manifest.roles["primary-planner"].route_contracts || []).length > 0, "context manifest: primary-planner must include route contracts")
+  for (const role of chain.roles) {
+    assert(exists(`project/.opencode/context/roles/${role}.json`), `context manifest: missing per-role slice for ${role}`)
+  }
 }
 
 function validateChainOfCommand() {
@@ -480,7 +535,7 @@ function validateSchemaCatalog() {
     }
     if (schemaPath.endsWith("task-packet.schema.json")) {
       const handoff = schema.properties?.handoff_contract
-      assert(handoff?.properties?.required_tool?.enum?.includes("cf_runtime_enqueue_task"), `${schemaPath}: handoff_contract must allow scheduler enqueue tool`)
+      assert(handoff?.properties?.required_tool?.const === "cf_runtime_enqueue_task", `${schemaPath}: handoff_contract must require scheduler enqueue tool`)
       assert(handoff?.properties?.execution_transport?.const === "scheduler", `${schemaPath}: handoff_contract must declare scheduler transport`)
       assert(handoff?.properties?.orchestrator_action?.const === "record_handoff", `${schemaPath}: handoff_contract must require record_handoff orchestration action`)
       assert(handoff?.required?.includes("spawn_required"), `${schemaPath}: handoff_contract must require spawn_required`)
@@ -494,7 +549,8 @@ function validateSchemaCatalog() {
     if (schemaPath.endsWith("shard-rollup.schema.json")) {
       const payload = schema.properties?.handoff_payload
       assert(payload?.required?.includes("required_tool"), `${schemaPath}: handoff_payload must require required_tool`)
-      assert(payload?.properties?.required_tool?.const === "cf_run_matrix_record_handoff_and_start", `${schemaPath}: handoff_payload must require atomic handoff-and-start tool`)
+      assert(payload?.properties?.required_tool?.const === "cf_runtime_enqueue_task", `${schemaPath}: handoff_payload must require scheduler enqueue tool`)
+      assert(payload?.properties?.execution_transport?.const === "scheduler", `${schemaPath}: handoff_payload must declare scheduler transport`)
       assert(payload?.properties?.orchestrator_action?.const === "record_handoff", `${schemaPath}: handoff_payload must require record_handoff orchestration action`)
       assert(payload?.required?.includes("spawn_required"), `${schemaPath}: handoff_payload must require spawn_required`)
       assert(payload?.required?.includes("validation_evidence"), `${schemaPath}: handoff_payload must require validation_evidence`)
@@ -532,7 +588,7 @@ function validateSchedulerRuntime() {
     assert(readText("global/.config/opencode/tools/cf_runtime.ts").includes(required), `global/.config/opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
   }
   const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
-  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned", "source_of_truth: \"postgres\"", "select * from tasks where status in ('ready','retrying')", "worker-outbox", "Supervisor owns heartbeat", "Do not call cf_runtime_enqueue_task from this worker", "agent-orchestrator", "resolveSelectedFolder", "project-registry.json", "--worker_cwd", "worker_runner_agent: build", "delegate_role:", "artifact_mirror_root: .agent-runtime/current", "Write .agent-runtime artifacts under resolved_selected_folder only", "fs.rm(path.join(taskPromptDir, file), { force: true })"]) {
+  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned", "source_of_truth: \"postgres\"", "status in ('ready','retrying')", "task_locks", "worker-outbox", "Supervisor owns heartbeat", "Do not call cf_runtime_enqueue_task from this worker", "agent-orchestrator", "resolveSelectedFolder", "project-registry.json", "--worker_cwd", "worker_runner_agent: build", "delegate_role:", "artifact_mirror_root: .agent-runtime/current", "Write .agent-runtime artifacts under resolved_selected_folder only", "fs.rm(path.join(taskPromptDir, file), { force: true })"]) {
     assert(scheduler.includes(required), `scheduler_daemon.js: missing scheduler behavior ${required}`)
   }
   for (const forbidden of ["daemon-state.json", "scheduler.pid", "writeJson(statePath", "tasks.json"]) {
@@ -549,7 +605,7 @@ function validateSchedulerRuntime() {
   for (const required of ["import psycopg", "source_of_truth\": \"postgres", "insert into tasks", "insert into handoffs", "select * from worker_processes", "runtime_outbox_events", "enqueue_independent_tasks_immediately", "do_not_wait_for_full_plan", "update worker_processes set status='stopped'", "lifecycle_status='processed'"]) {
     assert(app.includes(required), `app.py: missing Postgres-native backend behavior ${required}`)
   }
-  for (const required of ["/api/logs", "empty_reason", "payload_log", "chat_log", "newest below", "grid-template-areas:'runs flow details'", "flowPanel .lane", "no child output yet; supervisor lifecycle logs are on stderr", "reset_runtime_mirror", "/api/runtime/reset-mirror", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log"]) {
+  for (const required of ["/api/logs", "empty_reason", "payload_log", "chat_log", "stream=stdout|stderr|chat", "newest below", "grid-template-areas:'runs flow details'", "flowPanel .lane", "no child output yet; supervisor lifecycle logs are on stderr", "reset_runtime_mirror", "/api/runtime/reset-mirror", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log", "scheduler/logs/worker-*.chat.log"]) {
     assert(app.includes(required), `app.py: missing real worker log API behavior ${required}`)
   }
   for (const required of ["run_archives", "archive_agent_folders", ".agent-archive", "active_runs", "completed_runs", "Completed Run", "group('Success'", "group('Failure'", "status='completed'", "outcome must be success or failure", "/runtime/archive-run"]) {
@@ -575,7 +631,7 @@ function validateSchedulerRuntime() {
   assert(!scheduler.includes("run-scheduler-worker"), "scheduler_daemon.js: launcher must not append run-scheduler-worker")
   assert(!scheduler.includes("cf_runtime_heartbeat_task"), "scheduler_daemon.js: spawned LLM workers must not be prompted to write heartbeat")
   const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
-  for (const required of ["postgresql://codefactory@192.168.4.102:30432/codefactory", "CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "setInterval", "update tasks set heartbeat_at", "update task_locks set heartbeat_at", "worker process exited without terminal result", "heartbeat_owner: \"worker_supervisor\"", "workerCwd", "opencode run --agent build", "delegate to CodeFactory role {role}", "native OpenCode sub-agent delegation", "sanitizeLauncherTemplate", "launcher sanitized from", "progressHeartbeat", "last_progress_at=now()", "claim no longer active", "child.stdout?.pipe", "worker_runtime_context", "readWorkerOutbox", "handleWorkerOutbox", "worker_outbox_handoff", "supervisor_pid", "child_pid", "installShutdownHandlers", "shutdown ${signal}; killing child process tree"] ) {
+  for (const required of ["postgresql://codefactory@192.168.4.102:30432/codefactory", "CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "setInterval", "update tasks set heartbeat_at", "update task_locks set heartbeat_at", "worker process exited without terminal result", "heartbeat_owner: \"worker_supervisor\"", "workerCwd", "opencode run --agent build", "delegate to CodeFactory role {role}", "native OpenCode sub-agent delegation", "sanitizeLauncherTemplate", "launcher sanitized from", "progressHeartbeat", "last_progress_at=now()", "claim no longer active", "child.stdout?.pipe", "mirrorStdoutToChat", "chat_log", "expected worker-outbox missing", "worker_runtime_context", "readWorkerOutbox", "handleWorkerOutbox", "worker_outbox_handoff", "supervisor_pid", "child_pid", "installShutdownHandlers", "shutdown ${signal}; killing child process tree"] ) {
     assert(supervisor.includes(required), `worker_supervisor.js: missing non-LLM heartbeat behavior ${required}`)
   }
   assert(!supervisor.includes("Use this exact claim_id for cf_runtime_heartbeat_task"), "worker_supervisor.js: spawned LLM workers must not be told to heartbeat")
@@ -1026,6 +1082,7 @@ validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")
 validateMessageTool("project/.opencode/tools/cf_message.ts")
 validateMessageTool("global/.config/opencode/tools/cf_message.ts")
 validateBackendEnforcement()
+validateContextManifest()
 validateChainOfCommand()
 validateEdgeCaseContract("project/.opencode/rules/edge-case-ready-harness.md")
 validateDashboardMirror("project/.agent-runtime/current/dashboard/task-matrix.json")

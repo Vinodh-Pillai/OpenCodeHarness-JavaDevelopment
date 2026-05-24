@@ -1,0 +1,60 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "context_mode": "slim",
+  "role": "principal-engineer",
+  "primary_agent_file": "project/.opencode/agents/principal-engineer.md",
+  "task_category": "architecture_review",
+  "required_rules": [
+    "chain-of-command",
+    "autonomous-selected-folder",
+    "platform-agnostic-tools",
+    "context-efficiency",
+    "role-owned-folders-and-sessions"
+  ],
+  "tool_groups": [
+    "runtime",
+    "read_only_research"
+  ],
+  "handoff_targets": [
+    "principal-planner",
+    "pir-initiator",
+    "staff-engineer",
+    "security-reviewer",
+    "database-reviewer",
+    "integration-agent",
+    "release-agent"
+  ],
+  "route_contracts": [
+    {
+      "from_role": "principal-engineer",
+      "to_role": "principal-planner",
+      "from_workflow_stage": "team_and_scope_design",
+      "to_workflow_stage": "pii_planning"
+    },
+    {
+      "from_role": "principal-engineer",
+      "to_role": "pir-initiator",
+      "from_workflow_stage": "team_and_scope_design",
+      "to_workflow_stage": "pir_initiation"
+    },
+    {
+      "from_role": "principal-engineer",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "principal_technical_review",
+      "to_workflow_stage": "team_lld"
+    }
+  ],
+  "context_budget": "tiny",
+  "read_first": [
+    "task packet",
+    "parent handoff",
+    "dependency receipts",
+    "role capability summary"
+  ],
+  "defer_until_needed": [
+    "full rule files",
+    "unrelated agent files",
+    "long logs",
+    "prior chat/session history"
+  ]
+}

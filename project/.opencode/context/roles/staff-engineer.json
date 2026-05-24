@@ -1,0 +1,69 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "context_mode": "slim",
+  "role": "staff-engineer",
+  "primary_agent_file": "project/.opencode/agents/staff-engineer.md",
+  "task_category": "architecture_review",
+  "required_rules": [
+    "chain-of-command",
+    "autonomous-selected-folder",
+    "platform-agnostic-tools",
+    "context-efficiency",
+    "role-owned-folders-and-sessions"
+  ],
+  "tool_groups": [
+    "runtime",
+    "read_only_research"
+  ],
+  "handoff_targets": [
+    "product-owner",
+    "principal-engineer",
+    "developer",
+    "code-reviewer"
+  ],
+  "route_contracts": [
+    {
+      "from_role": "staff-engineer",
+      "to_role": "product-owner",
+      "from_workflow_stage": "team_lld",
+      "to_workflow_stage": "story_enrichment"
+    },
+    {
+      "from_role": "staff-engineer",
+      "to_role": "principal-engineer",
+      "from_workflow_stage": "team_lld",
+      "to_workflow_stage": "principal_technical_review"
+    },
+    {
+      "from_role": "staff-engineer",
+      "to_role": "developer",
+      "from_workflow_stage": "principal_technical_review",
+      "to_workflow_stage": "developer_ready_story"
+    },
+    {
+      "from_role": "staff-engineer",
+      "to_role": "developer",
+      "from_workflow_stage": "staff_implementation_review",
+      "to_workflow_stage": "implementation"
+    },
+    {
+      "from_role": "staff-engineer",
+      "to_role": "code-reviewer",
+      "from_workflow_stage": "staff_implementation_review",
+      "to_workflow_stage": "code_review"
+    }
+  ],
+  "context_budget": "tiny",
+  "read_first": [
+    "task packet",
+    "parent handoff",
+    "dependency receipts",
+    "role capability summary"
+  ],
+  "defer_until_needed": [
+    "full rule files",
+    "unrelated agent files",
+    "long logs",
+    "prior chat/session history"
+  ]
+}

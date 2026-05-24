@@ -1,0 +1,63 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "context_mode": "slim",
+  "role": "product-owner",
+  "primary_agent_file": "project/.opencode/agents/product-owner.md",
+  "task_category": "planning",
+  "required_rules": [
+    "chain-of-command",
+    "autonomous-selected-folder",
+    "platform-agnostic-tools",
+    "context-efficiency",
+    "role-owned-folders-and-sessions"
+  ],
+  "tool_groups": [
+    "runtime",
+    "read_only_research"
+  ],
+  "handoff_targets": [
+    "staff-engineer",
+    "principal-product-owner",
+    "principal-engineer",
+    "visioner"
+  ],
+  "route_contracts": [
+    {
+      "from_role": "product-owner",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "story_enrichment",
+      "to_workflow_stage": "team_lld"
+    },
+    {
+      "from_role": "product-owner",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "product_owner_closure",
+      "to_workflow_stage": "team_lld"
+    },
+    {
+      "from_role": "product-owner",
+      "to_role": "principal-product-owner",
+      "from_workflow_stage": "product_owner_closure",
+      "to_workflow_stage": "scope_change_review"
+    },
+    {
+      "from_role": "product-owner",
+      "to_role": "visioner",
+      "from_workflow_stage": "product_owner_closure",
+      "to_workflow_stage": "mission_loop_review"
+    }
+  ],
+  "context_budget": "tiny",
+  "read_first": [
+    "task packet",
+    "parent handoff",
+    "dependency receipts",
+    "role capability summary"
+  ],
+  "defer_until_needed": [
+    "full rule files",
+    "unrelated agent files",
+    "long logs",
+    "prior chat/session history"
+  ]
+}

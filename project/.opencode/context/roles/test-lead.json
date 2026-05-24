@@ -1,0 +1,39 @@
+{
+  "generated_at": "2026-05-23T18:54:19.139Z",
+  "context_mode": "slim",
+  "role": "test-lead",
+  "primary_agent_file": "project/.opencode/agents/test-lead.md",
+  "task_category": "functional_test",
+  "required_rules": [
+    "chain-of-command",
+    "autonomous-selected-folder",
+    "platform-agnostic-tools",
+    "context-efficiency",
+    "role-owned-folders-and-sessions"
+  ],
+  "tool_groups": [
+    "runtime",
+    "read_only_research",
+    "implementation_validation"
+  ],
+  "handoff_targets": [
+    "product-owner",
+    "tester",
+    "ui-tester",
+    "developer"
+  ],
+  "route_contracts": [],
+  "context_budget": "tiny",
+  "read_first": [
+    "task packet",
+    "parent handoff",
+    "dependency receipts",
+    "role capability summary"
+  ],
+  "defer_until_needed": [
+    "full rule files",
+    "unrelated agent files",
+    "long logs",
+    "prior chat/session history"
+  ]
+}
