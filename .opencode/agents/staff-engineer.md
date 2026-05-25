@@ -1,6 +1,6 @@
 ---
 description: Team technical owner for LLD, developer-ready context, and implementation alignment.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

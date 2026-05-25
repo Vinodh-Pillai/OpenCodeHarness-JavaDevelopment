@@ -1,6 +1,6 @@
 ---
 description: Runs UI validation against Docker/local deployed apps.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

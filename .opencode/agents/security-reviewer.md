@@ -1,6 +1,6 @@
 ---
 description: Reviews secrets, auth, permissions, dependencies, Docker/K8s security.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

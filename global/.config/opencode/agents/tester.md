@@ -1,6 +1,6 @@
 ---
 description: Validates backend/service behavior and creates defect or approval evidence.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow
@@ -72,4 +72,3 @@ When doing technical work or review, enforce:
 
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
 - If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
-

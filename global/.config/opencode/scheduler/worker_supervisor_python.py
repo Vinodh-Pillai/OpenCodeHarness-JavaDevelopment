@@ -67,8 +67,13 @@ REQUIREMENT_SOURCE_PATHS = (
     "world-class-pricing-engine/",
     "projects/",
 )
-# The prompt file governs native OpenCode sub-agent delegation; do not append
-# extra positional words after --file because opencode treats them as file paths.
+# Workers start as their assigned CodeFactory role. The selected folder is
+# provisioned with the CodeFactory OpenCode catalog before launch so --agent
+# {role} resolves to the real role persona inside the project being worked on.
+# native OpenCode sub-agent delegation remains available inside that role for
+# prompt-scoped plan/build parallelism; it is not the scheduler transport.
+# Do not append extra positional words after --file because opencode treats them
+# as file paths.
 DEFAULT_LAUNCHER_TEMPLATE = "{opencode_executable} run --agent {role} --dir {resolved_selected_folder} --format json Follow-attached-CodeFactory-worker-bootstrap --file {prompt_file}"
 LAUNCHER_TEMPLATE = os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND") or DEFAULT_LAUNCHER_TEMPLATE
 
@@ -96,6 +101,32 @@ def safe_artifact_stem(value, max_length=80):
 def write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
+
+
+def copytree_replace(source: Path, target: Path):
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(source, target)
+
+
+def provision_selected_folder_catalog(args, logs=None):
+    """Install the CodeFactory OpenCode catalog into the selected project cwd."""
+    selected = Path(args.worker_cwd).resolve()
+    source_project = ROOT / "project"
+    source_opencode = source_project / ".opencode"
+    source_config = source_project / "opencode.jsonc"
+    role_file = source_opencode / "agents" / f"{args.role}.md"
+    if not source_opencode.is_dir() or not source_config.is_file() or not role_file.is_file():
+        raise RuntimeError(f"CodeFactory catalog missing required role agent: {args.role}")
+    target_opencode = selected / ".opencode"
+    copytree_replace(source_opencode, target_opencode)
+    shutil.copy2(source_config, selected / "opencode.jsonc")
+    source_agents_md = source_project / "AGENTS.md"
+    target_agents_md = selected / "AGENTS.md"
+    if source_agents_md.is_file() and not target_agents_md.exists():
+        shutil.copy2(source_agents_md, target_agents_md)
+    if logs:
+        log_info(logs, f"provisioned selected-folder CodeFactory catalog role={args.role} target={target_opencode}")
 
 
 def normalize_artifact_text(value):
@@ -301,6 +332,9 @@ def validate_handoff_artifacts(payload, args, claim_info):
 
 
 def validate_substantive_outbox(payload, args, claim_info, file: Path):
+    payload_role = payload.get("role") or (payload.get("metadata") or {}).get("role")
+    if payload_role and payload_role != args.role:
+        raise RuntimeError(f"worker-outbox role mismatch: expected {args.role}, got {payload_role}")
     if not is_substantive_role(claim_info, args.role):
         return
     metadata = claim_info.get("metadata") or {}
@@ -318,6 +352,10 @@ def validate_substantive_outbox(payload, args, claim_info, file: Path):
         raise RuntimeError("substantive worker-outbox missing artifacts_created")
     if not citations:
         raise RuntimeError("substantive worker-outbox missing source_citations")
+    if not normalize_list(payload.get("role_decisions")):
+        raise RuntimeError("substantive worker-outbox missing role_decisions")
+    if args.role == "developer" and not payload.get("implementation_target"):
+        raise RuntimeError("developer worker-outbox missing implementation_target")
     if not terminal_artifact:
         raise RuntimeError("substantive worker-outbox missing terminal_artifact")
     outbox_rel = f"worker-outbox/{safe_artifact_stem(args.task_id)}.json"
@@ -606,6 +644,7 @@ def main():
             for handle in logs:
                 handle.close()
             sys.exit(0)
+        provision_selected_folder_catalog(args, logs)
         argv = split_launcher(args)
         log_info(logs, f"launcher={json.dumps(argv)}")
         child = subprocess.Popen(argv, cwd=args.worker_cwd, stdin=subprocess.DEVNULL, stdout=logs[0], stderr=logs[1], creationflags=creationflags())

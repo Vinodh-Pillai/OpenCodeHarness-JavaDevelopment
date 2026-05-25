@@ -1,6 +1,6 @@
 ---
 description: Implements bounded story packets using Ram local implementation model only.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

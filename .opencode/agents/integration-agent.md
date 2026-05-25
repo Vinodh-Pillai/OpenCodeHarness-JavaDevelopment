@@ -1,6 +1,6 @@
 ---
 description: Validates cross-service/API/event contracts.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

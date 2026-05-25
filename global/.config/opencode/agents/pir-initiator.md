@@ -1,6 +1,6 @@
 ---
 description: Starts and tracks PIR after PII/team plan approval; does not plan or design.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow
@@ -51,4 +51,3 @@ Starts and tracks Product Increment Runs only after Principal Planner and Princi
 
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
 - If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
-

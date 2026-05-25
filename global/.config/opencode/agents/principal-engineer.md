@@ -1,6 +1,6 @@
 ---
 description: Owns broad technical scope, team topology, and cross-team engineering approval.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

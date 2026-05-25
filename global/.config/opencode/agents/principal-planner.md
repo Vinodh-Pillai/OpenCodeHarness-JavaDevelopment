@@ -1,6 +1,6 @@
 ---
 description: PIR planner that defines PIIs, vertical slices, increments, dependencies, and DAG candidates.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

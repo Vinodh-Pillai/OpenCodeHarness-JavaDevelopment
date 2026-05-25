@@ -1,6 +1,6 @@
 ---
 description: Validates backend/service behavior and creates defect or approval evidence.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

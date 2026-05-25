@@ -1,6 +1,6 @@
 ---
 description: Starts and tracks PIR after PII/team plan approval; does not plan or design.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

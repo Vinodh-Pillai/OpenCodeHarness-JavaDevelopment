@@ -1,6 +1,6 @@
 ---
 description: Builds Docker images and deploys to local/dev Kubernetes with gates.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

@@ -1,6 +1,6 @@
 ---
 description: Owns test strategy, defect triage, and test expectation changes.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

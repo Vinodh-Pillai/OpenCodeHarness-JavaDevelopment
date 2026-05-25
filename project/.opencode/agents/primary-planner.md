@@ -1,6 +1,6 @@
 ---
 description: Receives Visioner intake and starts strict delegated factory planning.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

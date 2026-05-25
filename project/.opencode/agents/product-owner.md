@@ -1,6 +1,6 @@
 ---
 description: Team product owner for story enrichment, artifact validation, reopen, and closure.
-mode: subagent
+mode: primary
 permission:
   read: allow
   edit: allow

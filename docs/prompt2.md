@@ -275,3 +275,243 @@ Important !! each loop should start with a sub-agent
 ====== prompt ends here ===========
 
 Give me the prompt to efficiently start the next loops, which should factor my expectations and all your lernings. archvie the latest run and clear the runtime files and only retain the file necessary to fix the existing issues. 
+
+
+
+Start continuously monitored CodeFactory Pilot loop for:
+selected_folder=C:\Users\vinog\Documents\Requirements\Mortgage Pricing
+Run objective:
+Deliver mortgage-pricing end to end through incremental PII implementation. This is not a planning-only run. The loop must progress from requirements to real implementation in `projects/`, then review, test, and Product Owner closure.
+Critical harness state:
+The harness now rejects non-substantive worker handoffs.
+Only the initial Visioner intake route may use `route_only=true`.
+Every non-Visioner role must use `route_only=false`.
+Every substantive role must create a real role artifact outside `worker-outbox`.
+A worker-outbox is only a pointer/control artifact, not the substantive artifact.
+Subagent loop rule:
+Every Pilot loop action must start in a bounded subagent.
+The main Pilot must not directly inspect, repair, enqueue, retry, archive, validate, or implement.
+The main Pilot only spawns one bounded subagent at a time and reads that subagent’s concise terminal receipt.
+Each subagent must produce exactly one terminal artifact:
+- result
+- handoff
+- blocker
+- failure receipt
+Do not stop for ordinary worker failure.
+If something does not work:
+- diagnose in a bounded subagent
+- fix the harness when safe
+- validate the harness after repair
+- restart backend daemons if backend code changed
+- decide whether to requeue the stuck/failed task or archive and start a new clean run
+- continue the loop
+Backend app changes require daemon restart and status/API verification.
+Harness changes apply to newly enqueued OpenCode CLI tasks.
+Folder meanings:
+- `world-class-pricing-engine/` contains the authoritative requirement corpus, PRD, roadmap, traceability, PII plans, story standards, architecture, contracts, and backlog.
+- `wcpe/` contains previously planned task packets and task-matrix evidence. Treat as historical input only; revalidate before use.
+- `analysis/` and `docs/` contain prior analysis and implementation evidence.
+- `projects/` contains partial implementations and is where implementation must happen.
+- `projects/scenario-service/` is the starting implementation focus for PII-01 unless current evidence proves a smaller Product Owner closable PII-01 slice belongs elsewhere.
+Clean runtime start:
+Before starting:
+1. Archive the latest active/failed run if not already archived.
+2. Clear root `.agent-runtime/current` in the selected folder.
+3. Preserve only compact evidence needed for recovery:
+   - latest run archive path
+   - pilot monitor artifacts
+   - worker/scheduler logs relevant to failures
+   - blocker/failure receipts
+   - invalid handoff/outbox examples
+   - PII status/dependency artifacts
+   - requirement source index if already created
+4. Do not preserve stale executable task state as truth.
+5. Do not trust old task packets unless revalidated against current harness rules.
+Startup subagent:
+Spawn one bounded cleanup/startup subagent.
+It must:
+1. Inspect PostgreSQL runtime state.
+2. Identify latest mortgage-pricing run.
+3. Archive it if needed.
+4. Clear `.agent-runtime/current`.
+5. Create `.agent-runtime/current/intake/requirement-source-index.md`.
+6. Create:
+   - `.agent-runtime/current/startup/fresh-startup-receipt.md`
+   - `.agent-runtime/current/startup/selected-folder-preflight.md`
+   - `.agent-runtime/current/startup/pii-dependency-map.md`
+   - `.agent-runtime/current/startup/pii-status-matrix.md`
+   - `.agent-runtime/current/startup/pii-01-activation-receipt.md`
+7. Inspect actual `projects/` state, especially `projects/scenario-service/`.
+8. Record completed scenario intake behavior that must not be rebuilt.
+9. Restart daemons if needed.
+10. Verify daemon status/API if available.
+11. Enqueue fresh Visioner intake through valid orchestrator/runtime mechanisms.
+12. Write exactly one terminal artifact:
+`.agent-runtime/current/pilot-monitor/loop-start-result.md`
+Requirement source index:
+The startup subagent must inspect and list at minimum:
+- `Mortgage Rules and Pricing Engine.md`
+- `Mortgage Dynamic Pricing PII Plans.md`
+- `world-class-pricing-engine/00-master-prd.md`
+- `world-class-pricing-engine/01-architecture-diagrams.md`
+- `world-class-pricing-engine/02-data-model-and-schema.md`
+- `world-class-pricing-engine/03-edge-case-test-catalog.md`
+- `world-class-pricing-engine/04-api-event-contracts.md`
+- `world-class-pricing-engine/05-implementation-roadmap.md`
+- `world-class-pricing-engine/06-traceability-matrix.md`
+- `world-class-pricing-engine/07-calculation-specification.md`
+- `world-class-pricing-engine/STORY-PACKET-STANDARD.md`
+- `world-class-pricing-engine/pii/`
+- `wcpe/`
+- `analysis/`
+- `docs/`
+- `projects/`
+- `projects/scenario-service/`
+The index must classify:
+- authoritative requirements
+- prior planning evidence
+- stale task packets
+- partial implementation code
+- archived failure evidence
+Substantive artifact gate:
+Every non-Visioner worker-outbox must include:
+- `route_only=false`
+- `inputs_read`
+- `artifacts_created`
+- `source_citations`
+- `terminal_artifact`
+- `next_role`
+- `spawn_required`
+- current workflow stage
+- next workflow stage
+- acceptance criteria
+The `terminal_artifact` must be a separate substantive artifact outside `worker-outbox`.
+It must live under an appropriate location such as:
+- `.agent-runtime/current/product/`
+- `.agent-runtime/current/planning/`
+- `.agent-runtime/current/engineering/`
+- `.agent-runtime/current/developer/`
+- `.agent-runtime/current/review/`
+- `.agent-runtime/current/testing/`
+- `.agent-dag/current/`
+- `docs/`
+If the outbox only delegates, or only points to itself, it must be rejected.
+If `generated_by=worker_supervisor_python` appears for a substantive role, it must be rejected.
+If declared artifacts are missing, handoff must fail before enqueue.
+Delivery rules:
+- `delivery_mode=incremental_pii`
+- `max_active_piis=1`
+- activate only `PII-01`
+- keep `PII-02` through `PII-18` provisional
+- do not elaborate future PIIs beyond dependency summaries
+- start from actual `projects/` code state
+- do not rebuild completed scenario intake behavior
+- choose the smallest Product Owner closable PII-01 hardening slice
+- proceed end to end: requirements -> story -> LLD -> principal review -> developer implementation -> staff review -> code review -> functional test -> UI test if applicable -> Product Owner closure
+Required role outputs:
+Primary Planner must create:
+`.agent-runtime/current/planning/primary-planner-requirement-brief.md`
+Principal Product Owner must create:
+`.agent-runtime/current/product/pii-01-requirement-enrichment.md`
+Principal Planner must create:
+`.agent-runtime/current/planning/pii-01-active-slice-plan.md`
+Principal Engineer team/scope stage must create:
+`.agent-runtime/current/engineering/pii-01-team-scope-design.md`
+PIR Initiator must create:
+`.agent-runtime/current/planning/pii-01-pir-initiation.md`
+Product Owner must create:
+`.agent-runtime/current/product/pii-01-story-context.md`
+Staff Engineer must create:
+`.agent-runtime/current/engineering/pii-01-team-lld.md`
+Principal technical review must create:
+`.agent-runtime/current/engineering/pii-01-principal-review.md`
+Principal technical review must include explicit verdict exactly one of:
+- `approved`
+- `rejected`
+- `changes_required`
+- `blocked`
+Do not synthesize principal approval.
+If approved, Staff Engineer must create a developer-ready packet:
+`.agent-runtime/current/engineering/pii-01-developer-ready-packet.md`
+Developer task constraints:
+Developer task must include:
+- `route_only=false`
+- `task_category=implementation`
+- bounded read scope
+- bounded edit scope under `projects/`
+- module-local validation command
+- expected files
+- risks
+- Given/When/Then acceptance criteria
+- expected terminal artifact
+- review owner
+- stop condition
+- implementation model metadata:
+  - `implementation_model=local-implementation/Qwen/Qwen3.6-27B-FP8`
+  - `implementation_endpoint=http://192.168.4.103:8000/v1/`
+  - `verification_model=openai/gpt-5.5`
+Developer must implement only from a complete Staff Engineer/Product Owner packet.
+Developer must create:
+`.agent-runtime/current/developer/pii-01-implementation-result.md`
+Developer implementation must touch actual files under `projects/` and run module-local validation.
+Monitoring loop:
+After startup, keep spawning one bounded monitor/recovery subagent at a time.
+Each monitor/recovery subagent must:
+1. Inspect PostgreSQL runtime state.
+2. Inspect `.agent-runtime/current`.
+3. Inspect scheduler prompts, logs, sessions, worker-outboxes, blockers, and retries.
+4. Verify the current task created a real substantive terminal artifact.
+5. Verify requirement citations and implementation/code-state evidence.
+6. Identify stuck, failed, invalid-scope, missing-handoff, missing-validation, synthetic-route misuse, or missing-substantive-artifact branches.
+7. Repair harness root cause when safe.
+8. Validate harness after repair.
+9. Restart daemons if backend changed.
+10. Requeue through valid scheduler/orchestrator mechanisms or archive/start fresh if unrecoverable.
+11. Write exactly one terminal artifact under `.agent-runtime/current/pilot-monitor/`.
+Monitor terminal artifact must include:
+- current run id
+- current task id
+- current role
+- current workflow stage
+- whether output was substantive or rejected
+- exact requirement/code inputs cited
+- artifact paths verified
+- issue/progress
+- recovery action
+- next task id
+- next monitor target
+Hard stops only:
+- selected folder unsafe
+- required context cannot be recovered
+- secret exposure required
+- production/shared destructive mutation required
+- recovery requires reverting unrelated user/agent changes
+- no valid scheduler/orchestrator path can continue safely even after repair/archive
+Do not stop for:
+- ordinary worker failure
+- missing handoff
+- invalid outbox
+- missing substantive artifact
+- stale claim
+- no terminal artifact
+- principal verdict failure
+Instead classify, repair/requeue/archive-start, and continue.
+Completion target:
+Continue until PII-01 is Product Owner closed with implementation, review, and test evidence. Then refresh provisional backlog and continue PII-02 through PII-18 one active PII at a time until all are Product Owner closed or a hard stop is reached. 
+
+
+Delivery policy:
+delivery_mode=incremental_pii
+active_pii_id=PII-01
+max_active_piis=1
+PII-02 through PII-18 remain provisional until Product Owner closure evidence activates the next scope.
+Runtime policy:
+Every Pilot loop action must start in a bounded scheduler worker/subagent.
+Each worker must write exactly one terminal worker-outbox artifact: handoff, result, blocker, or failure receipt.
+Every non-Visioner substantive role must also create a separate role artifact outside worker-outbox.
+Do not use route_only=true except for initial visioner -> primary-planner dispatch.
+Do not stop at planning; continue through implementation, staff review, code review, functional test, UI validation if applicable, and Product Owner closure.
+Implementation policy:
+Developer task must include route_only=false, task_category=implementation, bounded read/edit scope, module-local validation command, expected files, risks, Given/When/Then acceptance criteria, terminal artifact, review owner, stop condition, implementation_model=local-implementation/Qwen/Qwen3.6-27B-FP8, implementation_endpoint=http://192.168.4.103:8000/v1/, verification_model=openai/gpt-5.5.
+Initial routing:
+visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> developer -> staff-engineer -> code-reviewer -> developer if needed -> tester -> developer if needed -> ui-tester if applicable -> product-owner closure.
