@@ -325,7 +325,7 @@ function validateBackendEnforcement() {
     assert(scheduler.includes(required), `scheduler_daemon.js: missing efficiency behavior ${required}`)
   }
   assert(scheduler.includes("context_role_manifest: .opencode/context/roles"), "scheduler_daemon.js: role context path must be selected-folder-relative")
-  for (const required of ["CODEFACTORY_PY_SCHEDULER_POLL_SECONDS", "worker_supervisor_python.py", "status in ('ready','retrying')", "worker-outbox", "Do not call cf_runtime_enqueue_task from this worker", "agent-orchestrator", "resolve_selected_folder", "project-registry.json", "--worker_cwd", "--run_id", "worker_runner_agent: build", "delegate_role:", "artifact_mirror_root:", "implementation\": \"python\""]) {
+  for (const required of ["CODEFACTORY_PY_SCHEDULER_POLL_SECONDS", "worker_supervisor_python.py", "status in ('ready','retrying')", "worker-outbox", "Do not call cf_runtime_enqueue_task from this worker", "agent-orchestrator", "resolve_selected_folder", "project-registry.json", "--worker_cwd", "--run_id", "worker_runner_agent:", "delegate_role:", "artifact_mirror_root:", "implementation\": \"python\""]) {
     assert(schedulerPython.includes(required), `scheduler_python.py: missing Python scheduler behavior ${required}`)
   }
   assert(schedulerPython.includes('"30"'), "scheduler_python.py: default poll interval must be 30 seconds")
@@ -341,7 +341,7 @@ function validateBackendEnforcement() {
     assert(supervisor.includes(required), `worker_supervisor.js: missing duplicate/terminal guard ${required}`)
   }
   assert(supervisor.includes("tasks.status in ('ready','retrying')"), "worker_supervisor.js: outbox conflict must not resurrect active/done tasks")
-  for (const required of ["CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "worker process exited without terminal result", "heartbeat_owner\": \"worker_supervisor_python\"", "{opencode_executable} run --agent build", "native OpenCode sub-agent delegation", "worker_runtime_context", "worker_outbox_handoff", "supervisor_pid", "child_pid"]) {
+  for (const required of ["CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "worker process exited without terminal result", "heartbeat_owner\": \"worker_supervisor_python\"", "{opencode_executable} run --agent {role}", "native OpenCode sub-agent delegation", "worker_runtime_context", "worker_outbox_handoff", "supervisor_pid", "child_pid", "verdict\": \"blocked"]) {
     assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing Python supervisor behavior ${required}`)
   }
 }

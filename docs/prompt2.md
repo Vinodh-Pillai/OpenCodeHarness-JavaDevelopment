@@ -1,3 +1,8 @@
+
+My earlier prompt:
+
+====== prompt starts here ===========
+
 Start Visioner for:
 selected_folder=C:\Users\vinog\Documents\Requirements\Mortgage Pricing
 Mission:
@@ -266,5 +271,7 @@ Key improvements made:
 - Added durable startup artifacts and success criteria.
 
 Important !! each loop should start with a sub-agent 
+
+====== prompt ends here ===========
 
 Give me the prompt to efficiently start the next loops, which should factor my expectations and all your lernings. archvie the latest run and clear the runtime files and only retain the file necessary to fix the existing issues. 

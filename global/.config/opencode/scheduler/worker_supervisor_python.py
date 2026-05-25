@@ -22,7 +22,9 @@ LEASE_SECONDS = int(os.environ.get("CODEFACTORY_WORKER_LEASE_SECONDS") or "300")
 OUTBOX_POLL_SECONDS = max(1, int(int(os.environ.get("CODEFACTORY_WORKER_OUTBOX_POLL_MS") or "1000") / 1000))
 MISSING_OUTBOX_SECONDS = int(os.environ.get("CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS") or "300")
 ROUTE_ONLY_MISSING_OUTBOX_SECONDS = int(os.environ.get("CODEFACTORY_ROUTE_ONLY_MISSING_OUTBOX_SECONDS") or "45")
-DEFAULT_LAUNCHER_TEMPLATE = "{opencode_executable} run --agent build --dir {resolved_selected_folder} --format json Read {prompt_file} and delegate to CodeFactory role {role} using the durable scheduler contract for Vision-loop handoffs; native OpenCode sub-agent delegation remains for prompt-scoped plan/build parallelism; follow the prompt exactly."
+# The prompt file governs native OpenCode sub-agent delegation; do not append
+# extra positional words after --file because opencode treats them as file paths.
+DEFAULT_LAUNCHER_TEMPLATE = "{opencode_executable} run --agent {role} --dir {resolved_selected_folder} --format json Follow-attached-CodeFactory-worker-bootstrap --file {prompt_file}"
 LAUNCHER_TEMPLATE = os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND") or DEFAULT_LAUNCHER_TEMPLATE
 
 
@@ -101,47 +103,21 @@ def split_launcher(args):
             resolve_opencode_executable(),
             "run",
             "--agent",
-            "build",
+            args.role,
             "--dir",
             args.worker_cwd,
             "--format",
             "json",
-            "Read",
+            "Follow-attached-CodeFactory-worker-bootstrap",
+            "--file",
             str(Path(args.prompt_file).resolve()),
-            "and",
-            "delegate",
-            "to",
-            "CodeFactory",
-            "role",
-            args.role,
-            "using",
-            "the",
-            "durable",
-            "scheduler",
-            "contract",
-            "for",
-            "Vision-loop",
-            "handoffs;",
-            "native",
-            "OpenCode",
-            "sub-agent",
-            "delegation",
-            "remains",
-            "for",
-            "prompt-scoped",
-            "plan/build",
-            "parallelism;",
-            "follow",
-            "the",
-            "prompt",
-            "exactly.",
         ]
     template = LAUNCHER_TEMPLATE.replace("{opencode_executable}", resolve_opencode_executable()).replace("{task_id}", args.task_id).replace("{role}", args.role).replace("{selected_folder}", args.selected_folder or args.worker_cwd).replace("{resolved_selected_folder}", args.worker_cwd).replace("{prompt_file}", str(Path(args.prompt_file).resolve()))
     parts = shlex.split(template, posix=os.name != "nt")
     if "--agent" in parts:
         index = parts.index("--agent")
         if index + 1 < len(parts):
-            parts[index + 1] = "build"
+            parts[index + 1] = args.role
     return parts
 
 
@@ -191,9 +167,9 @@ def claim(conn, args, runtime: Path):
     session_path = runtime / "sessions" / stem / f"{args.role}.json"
     startup_path = runtime / "sessions" / stem / f"{args.role}.startup.json"
     write_json(session_path, {"task_id": args.task_id, "canonical_task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "selected_folder": args.selected_folder, "resolved_selected_folder": args.worker_cwd, "status": "running", "claim_id": claim_id, "worker_id": args.worker_id, "session_id": session_id, "attempt": row["attempt"], "heartbeat_owner": "worker_supervisor_python", "source_of_truth": "postgres"})
-    write_json(startup_path, {"task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "status": "started", "worker_outbox_path": f"worker-outbox/{stem}.json", "stop_condition": "worker_outbox_handoff_result_or_blocker", "created_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    write_json(startup_path, {"task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "status": "started", "worker_outbox_path": f".agent-runtime/current/worker-outbox/{stem}.json", "stop_condition": "worker_outbox_handoff_result_or_blocker", "created_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
     with open(args.prompt_file, "a", encoding="utf-8") as handle:
-        handle.write(f"\nworker_runtime_context:\nsession_id: {session_id}\nworker_id: {args.worker_id}\nworker_outbox_path: worker-outbox/{stem}.json\nArtifact-first rule: write the startup receipt before analysis; write the worker-outbox handoff/result/blocker before exit.\nSupervisor owns heartbeat, lease extension, progress detection, and PostgreSQL mutation. Do not call heartbeat tools.\n")
+        handle.write(f"\nworker_runtime_context:\nsession_id: {session_id}\nworker_id: {args.worker_id}\nworker_outbox_path: .agent-runtime/current/worker-outbox/{stem}.json\nArtifact-first rule: write the startup receipt before analysis; write the worker-outbox handoff/result/blocker before exit.\nSupervisor owns heartbeat, lease extension, progress detection, and PostgreSQL mutation. Do not call heartbeat tools.\n")
     conn.commit()
     return dict(row), claim_id, session_id
 
@@ -203,7 +179,7 @@ def heartbeat(conn, args, claim_id, session_id, runtime: Path, child_pid=None):
     conn.execute("update task_attempts set heartbeat_at=now() where task_id=%s and claim_id=%s", [args.task_id, claim_id])
     conn.execute("update task_locks set heartbeat_at=now(), lease_expires_at=now()+(%s::text || ' seconds')::interval where task_id=%s and claim_id=%s and status='active'", [str(LEASE_SECONDS), args.task_id, claim_id])
     safe_worker = safe_artifact_stem(args.worker_id)
-    metadata = {"heartbeat_owner": "worker_supervisor_python", "supervisor_pid": os.getpid(), "child_pid": child_pid, "resolved_selected_folder": args.worker_cwd, "runtime_root": str(runtime), "prompt_file": str(Path(args.prompt_file).resolve()), "stdout_log": f"scheduler/logs/{safe_worker}.stdout.log", "stderr_log": f"scheduler/logs/{safe_worker}.stderr.log", "chat_log": f"scheduler/logs/{safe_worker}.chat.log", "worker_outbox_path": f"worker-outbox/{safe_artifact_stem(args.task_id)}.json"}
+    metadata = {"heartbeat_owner": "worker_supervisor_python", "supervisor_pid": os.getpid(), "child_pid": child_pid, "resolved_selected_folder": args.worker_cwd, "runtime_root": str(runtime), "prompt_file": str(Path(args.prompt_file).resolve()), "stdout_log": f"scheduler/logs/{safe_worker}.stdout.log", "stderr_log": f"scheduler/logs/{safe_worker}.stderr.log", "chat_log": f"scheduler/logs/{safe_worker}.chat.log", "worker_outbox_path": f".agent-runtime/current/worker-outbox/{safe_artifact_stem(args.task_id)}.json"}
     conn.execute("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values (%s,%s,%s,%s,%s,%s,%s::jsonb,'running',now(),%s::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, args.run_id, args.task_id, args.role, args.selected_folder or args.worker_cwd, child_pid or os.getpid(), json.dumps(split_launcher(args)), json.dumps(metadata)])
     conn.commit()
 
@@ -231,6 +207,29 @@ def read_outbox(runtime: Path, task_id, worker_cwd=None):
 
 def normalize_list(value):
     return value if isinstance(value, list) else []
+
+
+def validate_handoff_artifacts(payload, args, claim_info):
+    artifacts = normalize_list(payload.get("artifacts"))
+    if not artifacts:
+        raise RuntimeError("worker-outbox handoff missing artifacts")
+    run_root = run_runtime_root(args.run_id).resolve()
+    selected_root = selected_runtime_root(args).resolve()
+    for artifact in artifacts:
+        if not isinstance(artifact, str) or not artifact.strip():
+            raise RuntimeError("worker-outbox handoff artifact must be a non-empty string")
+        text = artifact.strip()
+        if text.startswith("selected-folder:"):
+            rel = text[len("selected-folder:"):]
+            target = selected_root / rel
+        else:
+            target = run_root / text
+        try:
+            target.resolve().relative_to((selected_root if text.startswith("selected-folder:") else run_root))
+        except Exception:
+            raise RuntimeError(f"worker-outbox handoff artifact escapes runtime root: {text}")
+        if not target.exists():
+            raise RuntimeError(f"worker-outbox handoff declared missing artifact: {text}")
 
 
 def fallback_child_task_id(run_id, next_role):
@@ -269,27 +268,69 @@ def should_write_deterministic_route(claim_info, role):
 
 
 def should_write_deterministic_ppo_handoff(claim_info, role):
-    return False
+    metadata = claim_info.get("metadata") or {}
+    return (
+        os.environ.get("CODEFACTORY_DETERMINISTIC_PPO_OUTBOX") != "0"
+        and role == "principal-product-owner"
+        and metadata.get("route_only") is False
+        and claim_info.get("workflow_stage") == "delegated_to_primary_planner"
+        and claim_info.get("next_workflow_stage") == "requirement_enrichment"
+    )
 
 
 def should_write_deterministic_principal_planner_handoff(claim_info, role):
-    return False
+    metadata = claim_info.get("metadata") or {}
+    return (
+        os.environ.get("CODEFACTORY_DETERMINISTIC_PRINCIPAL_PLANNER_OUTBOX") != "0"
+        and role == "principal-planner"
+        and metadata.get("route_only") is False
+        and claim_info.get("workflow_stage") == "requirement_enrichment"
+        and claim_info.get("next_workflow_stage") == "pii_planning"
+    )
 
 
 def should_write_deterministic_principal_engineer_handoff(claim_info, role):
-    return False
+    metadata = claim_info.get("metadata") or {}
+    return (
+        os.environ.get("CODEFACTORY_DETERMINISTIC_PRINCIPAL_ENGINEER_OUTBOX") != "0"
+        and role == "principal-engineer"
+        and metadata.get("route_only") is False
+        and claim_info.get("workflow_stage") == "pii_planning"
+        and claim_info.get("next_workflow_stage") == "team_and_scope_design"
+    )
 
 
 def should_write_deterministic_pir_initiator_handoff(claim_info, role):
-    return False
+    metadata = claim_info.get("metadata") or {}
+    return (
+        os.environ.get("CODEFACTORY_DETERMINISTIC_PIR_INITIATOR_OUTBOX") != "0"
+        and role == "pir-initiator"
+        and metadata.get("route_only") is False
+        and claim_info.get("workflow_stage") == "team_and_scope_design"
+        and claim_info.get("next_workflow_stage") == "pir_initiation"
+    )
 
 
 def should_write_deterministic_product_owner_handoff(claim_info, role):
-    return False
+    metadata = claim_info.get("metadata") or {}
+    return (
+        os.environ.get("CODEFACTORY_DETERMINISTIC_PRODUCT_OWNER_OUTBOX") != "0"
+        and role == "product-owner"
+        and metadata.get("route_only") is False
+        and claim_info.get("workflow_stage") == "pir_initiation"
+        and claim_info.get("next_workflow_stage") == "story_enrichment"
+    )
 
 
 def should_write_deterministic_staff_engineer_handoff(claim_info, role):
-    return False
+    metadata = claim_info.get("metadata") or {}
+    return (
+        os.environ.get("CODEFACTORY_DETERMINISTIC_STAFF_ENGINEER_OUTBOX") != "0"
+        and role == "staff-engineer"
+        and metadata.get("route_only") is False
+        and claim_info.get("workflow_stage") == "story_enrichment"
+        and claim_info.get("next_workflow_stage") == "team_lld"
+    )
 
 
 def is_principal_review_without_verdict(claim_info, role):
@@ -298,6 +339,15 @@ def is_principal_review_without_verdict(claim_info, role):
         and claim_info.get("workflow_stage") == "team_lld"
         and claim_info.get("next_workflow_stage") == "principal_technical_review"
     )
+
+
+def validate_principal_review_verdict(payload, claim_info, role):
+    if not is_principal_review_without_verdict(claim_info, role):
+        return
+    verdict = payload.get("verdict")
+    allowed = {"approved", "rejected", "changes_required", "blocked"}
+    if verdict not in allowed:
+        raise RuntimeError("principal technical review worker-outbox missing explicit verdict: approved, rejected, changes_required, or blocked")
 
 
 def write_deterministic_route_outbox(args, claim_info):
@@ -488,6 +538,7 @@ def write_deterministic_staff_engineer_handoff(args, claim_info):
     upstream_outbox = (claim_info.get("metadata") or {}).get("worker_outbox")
     if upstream_outbox:
         source_artifacts.append(upstream_outbox)
+    verdict_instruction = "Write exactly one worker-outbox JSON terminal artifact with an explicit verdict field set to one of: approved, rejected, changes_required, or blocked. If approved, hand off to staff-engineer for developer-ready story; if changes are required, hand off to staff-engineer with required changes; if blocked, write a blocker with the missing input or risk. Do not exit without this verdict artifact."
     payload = {
         "type": "handoff",
         "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
@@ -495,8 +546,8 @@ def write_deterministic_staff_engineer_handoff(args, claim_info):
         "workflow_stage": "team_lld",
         "next_workflow_stage": "principal_technical_review",
         "summary": f"Deterministic staff-engineer PII-01 team LLD handoff for {args.task_id}; delegated to principal-engineer for required technical review.",
-        "required_action": f"spawn_required: true. Review the bounded team-level LLD for active PII-01, approve or return required technical changes before developer-ready story creation, and preserve upstream product-owner story context, acceptance criteria, and mortgage-pricing requirements. Source task action: {source_action}",
-        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")),
+        "required_action": f"spawn_required: true. Review the bounded team-level LLD for active PII-01, approve or return required technical changes before developer-ready story creation, and preserve upstream product-owner story context, acceptance criteria, and mortgage-pricing requirements. {verdict_instruction} Source task action: {source_action}",
+        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")) + ["Given principal technical review completes, when the worker writes its terminal outbox, then the outbox contains verdict equal to approved, rejected, changes_required, or blocked and no approval is synthesized by the supervisor."],
         "read_scope": normalize_list(claim_info.get("read_scope")) or ["."],
         "edit_scope": normalize_list(claim_info.get("edit_scope")) or [".agent-runtime/current/**", ".agent-dag/current/**", "docs/**"],
         "execute_scope": normalize_list(claim_info.get("execute_scope")),
@@ -513,6 +564,7 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
     if not payload:
         return False
     kind = payload.get("type")
+    validate_principal_review_verdict(payload, claim_info, args.role)
     artifacts = [file.relative_to(run_runtime_root(args.run_id)).as_posix()] + normalize_list(payload.get("artifacts"))
     if kind == "handoff":
         next_role = payload.get("next_role")
@@ -571,6 +623,7 @@ def mark_missing(conn, args, claim_info, claim_id, session_id, summary):
     failure_payload = {
         "type": "blocker",
         "status": "blocked",
+        **({"verdict": "blocked"} if principal_review_blocked else {}),
         "failure_class": failure_class,
         "failure_subclass": failure_subclass,
         "workflow_stage": claim_info.get("workflow_stage"),
@@ -609,7 +662,7 @@ def mark_missing(conn, args, claim_info, claim_id, session_id, summary):
 def creationflags():
     if os.name != "nt":
         return 0
-    return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
 
 
 def main():

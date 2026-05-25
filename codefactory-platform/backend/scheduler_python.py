@@ -158,10 +158,24 @@ def next_role_hint(task):
     return ROUTE_HINT_BY_ROLE_AND_STAGE.get(role, {}).get(stage) or ROUTE_HINT_BY_ROLE_AND_STAGE.get(role, {}).get(next_stage) or NEXT_ROLE_BY_ROLE.get(role) or "the next role allowed by chain-of-command.json"
 
 
+def principal_review_verdict_instructions(task):
+    if task.get("role") != "principal-engineer":
+        return []
+    if task.get("workflow_stage") != "team_lld" or task.get("next_workflow_stage") != "principal_technical_review":
+        return []
+    return [
+        "Principal technical review gate: the worker-outbox JSON must include verdict exactly one of approved, rejected, changes_required, or blocked.",
+        "Do not imply approval in summary text; put the explicit verdict in the top-level verdict field.",
+        "Use verdict=approved only when handing off approved developer-ready work to the next valid owner with route_only=false and preserved developer constraints.",
+        "Use verdict=changes_required or rejected when returning technical changes; use verdict=blocked only for a real blocker.",
+    ]
+
+
 def build_prompt(task, resolved_selected_folder):
     category = task_category(task)
     safe_task_id = safe_artifact_stem(task["task_id"])
-    outbox_path = f"worker-outbox/{safe_task_id}.json"
+    outbox_path = f".agent-runtime/current/worker-outbox/{safe_task_id}.json"
+    startup_receipt_path = f".agent-runtime/current/sessions/{safe_task_id}/{task['role']}.startup.json"
     task_packet = {
         "required_action": task.get("required_action") or "",
         "acceptance_criteria": task.get("acceptance_criteria") or [],
@@ -190,7 +204,7 @@ def build_prompt(task, resolved_selected_folder):
         f"task_category: {category}",
         f"task_id: {task['task_id']}",
         f"role: {task['role']}",
-        "worker_runner_agent: build",
+        f"worker_runner_agent: {task['role']}",
         f"delegate_role: {task['role']}",
         f"selected_folder: {task.get('selected_folder')}",
         f"resolved_selected_folder: {resolved_selected_folder}",
@@ -199,7 +213,7 @@ def build_prompt(task, resolved_selected_folder):
         f"artifact_mirror_root: {run_runtime_root(task['run_id']).as_posix()}",
         "Runtime artifact paths are relative to the run runtime root. Source paths remain relative to the selected application folder.",
         "Treat selected_folder as project-relative context only. Use resolved_selected_folder only as process cwd/display context; do not put absolute paths in worker-outbox JSON, handoff payloads, artifacts, read_scope, edit_scope, or execute_scope.",
-        f"startup_receipt_path: sessions/{safe_task_id}/{task['role']}.startup.json",
+        f"startup_receipt_path: {startup_receipt_path}",
         "The worker_supervisor has already claimed this DB task before launching you.",
         "Supervisor owns heartbeat, lease extension, and output-based progress detection. Do not call heartbeat tools.",
         "Do not call cf_runtime_enqueue_task from this worker. Core delegation is handled by worker_supervisor after it reads your worker-outbox artifact.",
@@ -211,6 +225,7 @@ def build_prompt(task, resolved_selected_folder):
         "The worker-outbox JSON must include type=handoff to continue to the next role, type=result only for true terminal product/mission closure evidence, or type=blocker for a safe stop.",
         "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true unless this is a parent-return handoff.",
         f"For {task['role']} work, follow this exact route hint when applicable: {next_role_hint(task)}. Do not mark done while delegated work remains.",
+        *principal_review_verdict_instructions(task),
         "Finish only after worker_outbox_path exists and contains valid JSON. The supervisor will mutate PostgreSQL and enqueue the next task deterministically.",
     ])
 
