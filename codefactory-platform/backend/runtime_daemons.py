@@ -44,13 +44,14 @@ def write_json(path: Path, value):
 def is_alive(pid):
     if not pid:
         return False
+    if os.name == "nt":
+        result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+        output = result.stdout.strip()
+        return bool(output) and "INFO:" not in output and str(pid) in output
     try:
         os.kill(int(pid), 0)
         return True
     except Exception:
-        if os.name == "nt":
-            result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
-            return str(pid) in result.stdout
         return False
 
 
