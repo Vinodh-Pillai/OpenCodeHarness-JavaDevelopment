@@ -360,9 +360,9 @@ function validateRuntimeContractExpectations() {
   assert(!schema.includes("selected_folder text not null default '.'"), "schema.sql: selected_folder must not persist '.' by default")
   assert(app.includes('int(body.get("max_retries", 10))'), "app.py: enqueue_task must default max_retries to 10")
   assert(supervisor.includes("downstreamMaxRetries(claimInfo, payload)"), "worker_supervisor.js: worker-outbox handoff enqueue must inherit bounded max_retries unless payload overrides")
-  assert(supervisor.includes("if (args.role === \"developer\") return false"), "worker_supervisor.js: deterministic route-only fast path must stop before developer implementation")
-  assert(supervisor.includes("route.next_role === \"developer\" ? { route_only: false, task_category: \"implementation\" }"), "worker_supervisor.js: staff-engineer developer handoff must clear route_only planning metadata")
-  assert(supervisor.includes("route.workflow_stage = \"developer_ready_story\"") && supervisor.includes("route.next_workflow_stage = \"implementation\""), "worker_supervisor.js: staff-engineer developer handoff must advance to implementation stage")
+  assert(supervisor.includes("if (args.role !== \"primary-planner\") return false"), "worker_supervisor.js: deterministic route-only fast path must be limited to primary-planner")
+  assert(supervisor.includes("metadata.route_only === true") && supervisor.includes("claimInfo.workflow_stage === \"intake\"") && supervisor.includes("claimInfo.next_workflow_stage === \"delegated_to_primary_planner\""), "worker_supervisor.js: deterministic route-only fast path must be limited to initial visioner intake route")
+  assert(app.includes("route_only is allowed only for initial visioner -> primary-planner intake routing"), "app.py: enqueue must reject route_only outside initial visioner intake route")
   assert(supervisor.includes("attempt < max_retries"), "worker_supervisor.js: claim must not start attempts after retry budget is exhausted")
   for (const [file, text] of [["scheduler_daemon.js", scheduler], ["runtime_watchdog.js", watchdog]]) {
     assert(!text.includes("max_retries || 2"), `${file}: retry fallback must use configured/default max_retries 10, not 2`)

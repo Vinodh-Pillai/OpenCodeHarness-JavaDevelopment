@@ -20,32 +20,46 @@ PROMPT_DIR = RUNTIME / "scheduler" / "prompts"
 PROJECT_REGISTRY = RUNTIME / "project-registry.json"
 POSTGRES_URL = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@192.168.4.102:30432/codefactory"
 POLL_SECONDS = int(os.environ.get("CODEFACTORY_PY_SCHEDULER_POLL_SECONDS") or os.environ.get("CODEFACTORY_SCHEDULER_POLL_SECONDS") or "30")
-GLOBAL_CONCURRENCY = int(os.environ.get("CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY") or "8")
-MAX_SPAWN_PER_POLL = int(os.environ.get("CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL") or str(GLOBAL_CONCURRENCY))
+
+
+def constrained_int_env(name, default, maximum):
+    value = int(os.environ.get(name) or str(default))
+    if os.environ.get("CODEFACTORY_ALLOW_EXTERNAL_SCHEDULER_CONCURRENCY") == "1":
+        return value
+    return min(value, maximum)
+
+
+GLOBAL_CONCURRENCY = constrained_int_env("CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY", 2, 2)
+MAX_SPAWN_PER_POLL = constrained_int_env("CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL", GLOBAL_CONCURRENCY, 2)
 DEFAULT_MAX_RETRIES = int(os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or "10")
 
 ROLE_CONCURRENCY = {
-    "primary-planner": 2,
-    "principal-product-owner": 2,
-    "principal-planner": 3,
-    "principal-engineer": 3,
-    "pir-initiator": 2,
-    "product-owner": 2,
-    "staff-engineer": 3,
-    "developer": 4,
-    "code-reviewer": 3,
-    "tester": 3,
-    "ui-tester": 2,
-    "security-reviewer": 2,
-    "database-reviewer": 2,
-    "integration-agent": 2,
+    "primary-planner": 1,
+    "principal-product-owner": 1,
+    "principal-planner": 1,
+    "principal-engineer": 1,
+    "pir-initiator": 1,
+    "product-owner": 1,
+    "staff-engineer": 1,
+    "developer": 1,
+    "code-reviewer": 1,
+    "tester": 1,
+    "ui-tester": 1,
+    "security-reviewer": 1,
+    "database-reviewer": 1,
+    "integration-agent": 1,
     "release-agent": 1,
     "runtime-maintainer": 1,
 }
 try:
-    ROLE_CONCURRENCY.update(json.loads(os.environ.get("CODEFACTORY_SCHEDULER_ROLE_CONCURRENCY") or "{}"))
+    configured_role_concurrency = json.loads(os.environ.get("CODEFACTORY_SCHEDULER_ROLE_CONCURRENCY") or "{}")
+    if os.environ.get("CODEFACTORY_ALLOW_EXTERNAL_SCHEDULER_CONCURRENCY") == "1":
+        ROLE_CONCURRENCY.update(configured_role_concurrency)
+    else:
+        ROLE_CONCURRENCY.update({role: min(int(value), 1) for role, value in configured_role_concurrency.items()})
 except Exception:
     pass
+ROLE_CONCURRENCY["principal-product-owner"] = min(int(ROLE_CONCURRENCY.get("principal-product-owner", 1)), 1)
 
 NEXT_ROLE_BY_ROLE = {
     "primary-planner": "principal-product-owner",
@@ -218,7 +232,7 @@ def spawn_worker(conn, task):
     safe_task_id = safe_artifact_stem(task["task_id"])
     worker_id = safe_name(f"worker-{safe_task_id}-{uuid.uuid4()}")
     claim_id = safe_name(f"claim-{safe_task_id}-{uuid.uuid4()}")
-    reserved = conn.execute("update tasks set status='claimed', claim_id=%s, worker_id=%s, spawned_at=coalesce(spawned_at, now()), updated_at=now() where task_id=%s and role=%s and status in ('ready','retrying') and claim_id is null returning *", [claim_id, worker_id, task["task_id"], task["role"]]).fetchone()
+    reserved = conn.execute("update tasks set status='claimed', claim_id=%s, worker_id=%s, spawned_at=coalesce(spawned_at, now()), updated_at=now() where task_id=%s and role=%s and status in ('ready','retrying') and claim_id is null and attempt < max_retries and not exists (select 1 from worker_processes wp where wp.task_id=tasks.task_id and wp.status in ('supervisor_spawned','running')) returning *", [claim_id, worker_id, task["task_id"], task["role"]]).fetchone()
     if not reserved:
         return None
     task = dict(reserved)
@@ -234,7 +248,9 @@ def spawn_worker(conn, task):
             existing.unlink(missing_ok=True)
     (outbox_dir / f"{safe_task_id}.json").unlink(missing_ok=True)
     prompt_path.write_text(build_prompt(task, worker_cwd), encoding="utf-8")
-    supervisor = Path(os.environ.get("CODEFACTORY_WORKER_SUPERVISOR") or (ROOT / "codefactory-platform" / "backend" / "worker_supervisor_python.py"))
+    supervisor = ROOT / "codefactory-platform" / "backend" / "worker_supervisor_python.py"
+    if os.environ.get("CODEFACTORY_ALLOW_EXTERNAL_WORKER_SUPERVISOR") == "1" and os.environ.get("CODEFACTORY_WORKER_SUPERVISOR"):
+        supervisor = Path(os.environ["CODEFACTORY_WORKER_SUPERVISOR"])
     argv = [sys.executable, str(supervisor), "--task_id", task["task_id"], "--role", task["role"], "--worker_id", worker_id, "--claim_id", claim_id, "--selected_folder", task["selected_folder"], "--prompt_file", str(prompt_path), "--worker_cwd", str(worker_cwd), "--run_id", task["run_id"]]
     prompt_relative = prompt_path.relative_to(task_runtime).as_posix()
     conn.execute("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, command, status, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,'supervisor_spawned',%s::jsonb) on conflict (worker_id) do update set status='supervisor_spawned', metadata=excluded.metadata", [worker_id, task["run_id"], task["task_id"], task["role"], task["selected_folder"], json.dumps(argv), json.dumps({"heartbeat_owner": "worker_supervisor_python", "supervisor_pid": None, "prompt_path": prompt_relative, "prompt_file": str(prompt_path), "resolved_selected_folder": str(worker_cwd), "runtime_root": str(task_runtime), "visioner_task_id": task.get("visioner_task_id"), "iteration": task.get("iteration") or 1})])
@@ -258,7 +274,7 @@ def reap_stale(conn):
 
 def poll_once():
     with connect() as conn:
-        conn.execute("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, metadata, updated_at) values ('agent-orchestrator','running',now(),now(),%s::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), metadata=excluded.metadata, updated_at=now()", [json.dumps({"poll_seconds": POLL_SECONDS, "implementation": "python", "source_of_truth": "postgres"})])
+        conn.execute("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ('agent-orchestrator','running',now(),now(),%s,%s::jsonb,%s::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [GLOBAL_CONCURRENCY, json.dumps(ROLE_CONCURRENCY), json.dumps({"poll_seconds": POLL_SECONDS, "implementation": "python", "source_of_truth": "postgres", "max_spawn_per_poll": MAX_SPAWN_PER_POLL})])
         reap_stale(conn)
         total, roles = active_counts(conn)
         capacity = max(0, GLOBAL_CONCURRENCY - total)

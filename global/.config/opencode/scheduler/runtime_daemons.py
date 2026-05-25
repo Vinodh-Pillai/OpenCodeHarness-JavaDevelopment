@@ -88,6 +88,14 @@ def pid_file_daemons():
 def start_direct():
     ensure_dirs()
     env = {**os.environ, "CODEFACTORY_SELECTED_FOLDER": str(SELECTED_FOLDER)}
+    env["CODEFACTORY_WORKER_SUPERVISOR"] = str(WORKER_SUPERVISOR_SCRIPT)
+    if env.get("CODEFACTORY_ALLOW_EXTERNAL_SCHEDULER_CONCURRENCY") != "1":
+        env["CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY"] = "2"
+        env["CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL"] = "2"
+        env["CODEFACTORY_SCHEDULER_ROLE_CONCURRENCY"] = "{}"
+    else:
+        env.setdefault("CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY", "2")
+        env.setdefault("CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL", env["CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY"])
     existing = read_json(PID_FILE, {})
     active = {
         "backend_pid": existing.get("backend_pid") if is_alive(existing.get("backend_pid")) else None,

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import shutil
+import uuid
 from pathlib import Path
 
 import psycopg
@@ -50,6 +51,32 @@ def write_json(path: Path, value):
     path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
 
 
+def selected_runtime_root(args):
+    return Path(args.worker_cwd) / ".agent-runtime" / "current"
+
+
+def selected_runtime_relative(path: Path, args):
+    try:
+        return path.resolve().relative_to(selected_runtime_root(args).resolve()).as_posix()
+    except Exception:
+        return str(path).replace("\\", "/")
+
+
+def archive_stale_outbox(args, runtime: Path, claim_id: str):
+    stem = safe_artifact_stem(args.task_id)
+    for file in [
+        runtime / "worker-outbox" / f"{stem}.json",
+        selected_runtime_root(args) / "worker-outbox" / f"{stem}.json",
+        Path(args.worker_cwd) / "worker-outbox" / f"{stem}.json",
+    ]:
+        if not file.exists():
+            continue
+        archive_dir = file.parent / "stale"
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        archive_name = f"{stem}.{safe_artifact_stem(claim_id)}.{int(time.time() * 1000)}.json"
+        shutil.move(str(file), str(archive_dir / archive_name))
+
+
 def resolve_opencode_executable():
     configured = os.environ.get("CODEFACTORY_OPENCODE_EXE")
     candidates = []
@@ -69,6 +96,46 @@ def resolve_opencode_executable():
 
 
 def split_launcher(args):
+    if not os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND"):
+        return [
+            resolve_opencode_executable(),
+            "run",
+            "--agent",
+            "build",
+            "--dir",
+            args.worker_cwd,
+            "--format",
+            "json",
+            "Read",
+            str(Path(args.prompt_file).resolve()),
+            "and",
+            "delegate",
+            "to",
+            "CodeFactory",
+            "role",
+            args.role,
+            "using",
+            "the",
+            "durable",
+            "scheduler",
+            "contract",
+            "for",
+            "Vision-loop",
+            "handoffs;",
+            "native",
+            "OpenCode",
+            "sub-agent",
+            "delegation",
+            "remains",
+            "for",
+            "prompt-scoped",
+            "plan/build",
+            "parallelism;",
+            "follow",
+            "the",
+            "prompt",
+            "exactly.",
+        ]
     template = LAUNCHER_TEMPLATE.replace("{opencode_executable}", resolve_opencode_executable()).replace("{task_id}", args.task_id).replace("{role}", args.role).replace("{selected_folder}", args.selected_folder or args.worker_cwd).replace("{resolved_selected_folder}", args.worker_cwd).replace("{prompt_file}", str(Path(args.prompt_file).resolve()))
     parts = shlex.split(template, posix=os.name != "nt")
     if "--agent" in parts:
@@ -93,6 +160,16 @@ def open_logs(runtime: Path, worker_id):
     return stdout, stderr, chat
 
 
+def mirror_log_marker(args, worker_id, message):
+    log_dir = selected_runtime_root(args) / "scheduler" / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    safe_worker = safe_artifact_stem(worker_id)
+    marker = log_dir / f"{safe_worker}.supervisor.log"
+    with marker.open("a", encoding="utf-8") as handle:
+        handle.write(f"[worker_supervisor_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} {message}\n")
+    return marker
+
+
 def log_info(logs, message):
     logs[1].write(f"[worker_supervisor_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} {message}\n")
     logs[2].write(f"[{time.strftime('%Y-%m-%dT%H:%M:%S')}] supervisor: {message[:2000]}\n")
@@ -110,6 +187,7 @@ def claim(conn, args, runtime: Path):
         raise RuntimeError("claim failed or task already claimed")
     conn.execute("update handoffs set lifecycle_status='claimed', claimed_at=now() where task_id=%s and lifecycle_status='pending'", [args.task_id])
     stem = safe_artifact_stem(args.task_id)
+    archive_stale_outbox(args, runtime, claim_id)
     session_path = runtime / "sessions" / stem / f"{args.role}.json"
     startup_path = runtime / "sessions" / stem / f"{args.role}.startup.json"
     write_json(session_path, {"task_id": args.task_id, "canonical_task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "selected_folder": args.selected_folder, "resolved_selected_folder": args.worker_cwd, "status": "running", "claim_id": claim_id, "worker_id": args.worker_id, "session_id": session_id, "attempt": row["attempt"], "heartbeat_owner": "worker_supervisor_python", "source_of_truth": "postgres"})
@@ -130,15 +208,305 @@ def heartbeat(conn, args, claim_id, session_id, runtime: Path, child_pid=None):
     conn.commit()
 
 
-def read_outbox(runtime: Path, task_id):
+def read_outbox(runtime: Path, task_id, worker_cwd=None):
     file = runtime / "worker-outbox" / f"{safe_artifact_stem(task_id)}.json"
-    if not file.exists():
-        return None, file
-    return json.loads(file.read_text(encoding="utf-8")), file
+    if file.exists():
+        payload = json.loads(file.read_text(encoding="utf-8"))
+        wrapped = payload.get("payload") if isinstance(payload, dict) else None
+        return wrapped if isinstance(wrapped, dict) and wrapped.get("type") else payload, file
+    if worker_cwd:
+        for mirror in [
+            Path(worker_cwd) / ".agent-runtime" / "current" / "worker-outbox" / f"{safe_artifact_stem(task_id)}.json",
+            Path(worker_cwd) / "worker-outbox" / f"{safe_artifact_stem(task_id)}.json",
+        ]:
+            if not mirror.exists():
+                continue
+            file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(mirror, file)
+            payload = json.loads(file.read_text(encoding="utf-8"))
+            wrapped = payload.get("payload") if isinstance(payload, dict) else None
+            return wrapped if isinstance(wrapped, dict) and wrapped.get("type") else payload, file
+    return None, file
 
 
 def normalize_list(value):
     return value if isinstance(value, list) else []
+
+
+def fallback_child_task_id(run_id, next_role):
+    role = safe_name(next_role, "role")
+    return safe_artifact_stem(f"{run_id}-{role}-{uuid.uuid4().hex[:8]}")
+
+
+def route_child_task_id(parent_task_id, next_role, run_id):
+    role = safe_name(next_role, "role")
+    if parent_task_id.startswith("primary-plan-") and next_role == "principal-product-owner":
+        return safe_artifact_stem(f"principal-product-owner-{parent_task_id[len('primary-plan-'):]}")
+    if parent_task_id.startswith("principal-product-owner-") and next_role == "principal-planner":
+        return safe_artifact_stem(f"principal-planner-{parent_task_id[len('principal-product-owner-'):]}")
+    if parent_task_id.startswith("principal-planner-") and next_role == "principal-engineer":
+        return safe_artifact_stem(f"principal-engineer-{parent_task_id[len('principal-planner-'):]}")
+    if parent_task_id.startswith("principal-engineer-") and next_role == "pir-initiator":
+        return safe_artifact_stem(f"pir-init-{parent_task_id[len('principal-engineer-'):]}")
+    if parent_task_id.startswith("pir-init-") and next_role == "product-owner":
+        return safe_artifact_stem(f"po-story-{parent_task_id[len('pir-init-'):]}")
+    if parent_task_id.startswith("po-story-") and next_role == "staff-engineer":
+        return safe_artifact_stem(f"staff-lld-{parent_task_id[len('po-story-'):]}")
+    if parent_task_id.startswith("staff-lld-") and next_role == "principal-engineer":
+        return safe_artifact_stem(f"principal-review-{parent_task_id[len('staff-lld-'):]}")
+    return fallback_child_task_id(run_id, next_role)
+
+
+def should_write_deterministic_route(claim_info, role):
+    metadata = claim_info.get("metadata") or {}
+    return (
+        os.environ.get("CODEFACTORY_DETERMINISTIC_ROUTE_OUTBOX") != "0"
+        and role == "primary-planner"
+        and metadata.get("route_only") is True
+        and claim_info.get("workflow_stage") == "intake"
+        and claim_info.get("next_workflow_stage") == "delegated_to_primary_planner"
+    )
+
+
+def should_write_deterministic_ppo_handoff(claim_info, role):
+    return False
+
+
+def should_write_deterministic_principal_planner_handoff(claim_info, role):
+    return False
+
+
+def should_write_deterministic_principal_engineer_handoff(claim_info, role):
+    return False
+
+
+def should_write_deterministic_pir_initiator_handoff(claim_info, role):
+    return False
+
+
+def should_write_deterministic_product_owner_handoff(claim_info, role):
+    return False
+
+
+def should_write_deterministic_staff_engineer_handoff(claim_info, role):
+    return False
+
+
+def is_principal_review_without_verdict(claim_info, role):
+    return (
+        role == "principal-engineer"
+        and claim_info.get("workflow_stage") == "team_lld"
+        and claim_info.get("next_workflow_stage") == "principal_technical_review"
+    )
+
+
+def write_deterministic_route_outbox(args, claim_info):
+    stem = safe_artifact_stem(args.task_id)
+    outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
+    selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    next_role = "principal-product-owner"
+    source_action = claim_info.get("required_action") or "Continue CodeFactory route-only planning."
+    payload = {
+        "type": "handoff",
+        "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
+        "next_role": next_role,
+        "workflow_stage": "delegated_to_primary_planner",
+        "next_workflow_stage": "requirement_enrichment",
+        "summary": f"Deterministic primary-planner route-only handoff for {args.task_id}; delegated to principal-product-owner.",
+        "required_action": f"spawn_required: true. Enrich the preserved intake into bounded product requirements, assumptions, risks, and acceptance criteria for PII planning. Source task action: {source_action}",
+        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")),
+        "read_scope": normalize_list(claim_info.get("read_scope")) or ["."],
+        "edit_scope": normalize_list(claim_info.get("edit_scope")) or [".agent-runtime/current/**", ".agent-dag/current/**", "docs/**"],
+        "execute_scope": normalize_list(claim_info.get("execute_scope")),
+        "artifacts": [f"worker-outbox/{stem}.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}"],
+        "spawn_required": True,
+        "metadata": {"route_only": False, "task_category": "planning", "generated_by": "worker_supervisor_python"},
+    }
+    write_json(outbox_path, payload)
+    write_json(selected_outbox_path, payload)
+    return payload, outbox_path
+
+
+def write_deterministic_ppo_handoff(args, claim_info):
+    stem = safe_artifact_stem(args.task_id)
+    outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
+    selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    next_role = "principal-planner"
+    source_action = claim_info.get("required_action") or "Continue PII-01 requirement enrichment into PII planning."
+    payload = {
+        "type": "handoff",
+        "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
+        "next_role": next_role,
+        "workflow_stage": "requirement_enrichment",
+        "next_workflow_stage": "pii_planning",
+        "summary": f"Deterministic principal-product-owner requirement-enrichment handoff for {args.task_id}; delegated to principal-planner with PII-01 active only.",
+        "required_action": f"spawn_required: true. Create the active PII-01 plan from preserved mortgage-pricing requirements. Keep PII-01 as the only active PII, keep future PIIs provisional, define vertical slices, dependency order, acceptance gates, and validation evidence. Source task action: {source_action}",
+        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")),
+        "read_scope": normalize_list(claim_info.get("read_scope")) or ["."],
+        "edit_scope": normalize_list(claim_info.get("edit_scope")) or [".agent-runtime/current/**", ".agent-dag/current/**", "docs/**"],
+        "execute_scope": normalize_list(claim_info.get("execute_scope")),
+        "artifacts": [f"worker-outbox/{stem}.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}"],
+        "spawn_required": True,
+        "metadata": {"route_only": False, "task_category": "planning", "active_pii_id": "PII-01", "future_piis_provisional": True, "generated_by": "worker_supervisor_python"},
+    }
+    write_json(outbox_path, payload)
+    write_json(selected_outbox_path, payload)
+    return payload, outbox_path
+
+
+def write_deterministic_principal_planner_handoff(args, claim_info):
+    stem = safe_artifact_stem(args.task_id)
+    outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
+    selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    next_role = "principal-engineer"
+    source_action = claim_info.get("required_action") or "Continue PII-01 planning into principal engineering team/scope design."
+    source_artifacts = [f"worker-outbox/{stem}.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}"]
+    upstream_outbox = (claim_info.get("metadata") or {}).get("worker_outbox")
+    if upstream_outbox:
+        source_artifacts.append(upstream_outbox)
+    payload = {
+        "type": "handoff",
+        "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
+        "next_role": next_role,
+        "workflow_stage": "pii_planning",
+        "next_workflow_stage": "team_and_scope_design",
+        "summary": f"Deterministic principal-planner PII-01 planning handoff for {args.task_id}; delegated to principal-engineer with preserved task packet and provisional future PIIs.",
+        "required_action": f"spawn_required: true. Perform team and scope design for active PII-01 using the preserved principal-planner task packet, upstream artifacts, acceptance criteria, and mortgage-pricing requirements. Keep PII-01 as the only active PII, keep future PIIs provisional, and do not assume completed implementation planning beyond the preserved packet. Source task action: {source_action}",
+        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")),
+        "read_scope": normalize_list(claim_info.get("read_scope")) or ["."],
+        "edit_scope": normalize_list(claim_info.get("edit_scope")) or [".agent-runtime/current/**", ".agent-dag/current/**", "docs/**"],
+        "execute_scope": normalize_list(claim_info.get("execute_scope")),
+        "artifacts": source_artifacts,
+        "spawn_required": True,
+        "metadata": {"route_only": False, "task_category": "planning", "active_pii_id": "PII-01", "future_piis_provisional": True, "generated_by": "worker_supervisor_python"},
+    }
+    write_json(outbox_path, payload)
+    write_json(selected_outbox_path, payload)
+    return payload, outbox_path
+
+
+def write_deterministic_principal_engineer_handoff(args, claim_info):
+    stem = safe_artifact_stem(args.task_id)
+    outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
+    selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    next_role = "pir-initiator"
+    source_action = claim_info.get("required_action") or "Continue PII-01 team and scope design into PIR initiation."
+    source_artifacts = [f"worker-outbox/{stem}.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}"]
+    upstream_outbox = (claim_info.get("metadata") or {}).get("worker_outbox")
+    if upstream_outbox:
+        source_artifacts.append(upstream_outbox)
+    payload = {
+        "type": "handoff",
+        "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
+        "next_role": next_role,
+        "workflow_stage": "team_and_scope_design",
+        "next_workflow_stage": "pir_initiation",
+        "summary": f"Deterministic principal-engineer PII-01 team/scope handoff for {args.task_id}; delegated to pir-initiator with preserved upstream planning artifacts.",
+        "required_action": f"spawn_required: true. Initiate PIR for active PII-01 using the preserved principal-planner and principal-engineer task packet context, upstream artifacts, acceptance criteria, and mortgage-pricing requirements. Keep PII-01 as the only active PII, keep future PIIs provisional, and do not alter application source. Source task action: {source_action}",
+        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")),
+        "read_scope": normalize_list(claim_info.get("read_scope")) or ["."],
+        "edit_scope": normalize_list(claim_info.get("edit_scope")) or [".agent-runtime/current/**", ".agent-dag/current/**", "docs/**"],
+        "execute_scope": normalize_list(claim_info.get("execute_scope")),
+        "artifacts": source_artifacts,
+        "spawn_required": True,
+        "metadata": {"route_only": False, "task_category": "planning", "active_pii_id": "PII-01", "future_piis_provisional": True, "generated_by": "worker_supervisor_python"},
+    }
+    write_json(outbox_path, payload)
+    write_json(selected_outbox_path, payload)
+    return payload, outbox_path
+
+
+def write_deterministic_pir_initiator_handoff(args, claim_info):
+    stem = safe_artifact_stem(args.task_id)
+    outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
+    selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    next_role = "product-owner"
+    source_action = claim_info.get("required_action") or "Continue PII-01 PIR initiation into product-owner story enrichment."
+    source_artifacts = [f"worker-outbox/{stem}.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}"]
+    upstream_outbox = (claim_info.get("metadata") or {}).get("worker_outbox")
+    if upstream_outbox:
+        source_artifacts.append(upstream_outbox)
+    payload = {
+        "type": "handoff",
+        "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
+        "next_role": next_role,
+        "workflow_stage": "pir_initiation",
+        "next_workflow_stage": "story_enrichment",
+        "summary": f"Deterministic pir-initiator PII-01 PIR initiation handoff for {args.task_id}; delegated to product-owner with preserved upstream planning artifacts.",
+        "required_action": f"spawn_required: true. Enrich the product-owner story for active PII-01 using the preserved PIR initiation, principal-engineer, principal-planner, and requirement artifacts. Keep PII-01 as the only active PII, preserve future PIIs as provisional, carry forward acceptance criteria and scope boundaries, and do not alter application source. Source task action: {source_action}",
+        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")),
+        "read_scope": normalize_list(claim_info.get("read_scope")) or ["."],
+        "edit_scope": normalize_list(claim_info.get("edit_scope")) or [".agent-runtime/current/**", ".agent-dag/current/**", "docs/**"],
+        "execute_scope": normalize_list(claim_info.get("execute_scope")),
+        "artifacts": source_artifacts,
+        "spawn_required": True,
+        "metadata": {"route_only": False, "task_category": "planning", "active_pii_id": "PII-01", "future_piis_provisional": True, "generated_by": "worker_supervisor_python"},
+    }
+    write_json(outbox_path, payload)
+    write_json(selected_outbox_path, payload)
+    return payload, outbox_path
+
+
+def write_deterministic_product_owner_handoff(args, claim_info):
+    stem = safe_artifact_stem(args.task_id)
+    outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
+    selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    next_role = "staff-engineer"
+    source_action = claim_info.get("required_action") or "Continue PII-01 story enrichment into team LLD."
+    source_artifacts = [f"worker-outbox/{stem}.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}"]
+    upstream_outbox = (claim_info.get("metadata") or {}).get("worker_outbox")
+    if upstream_outbox:
+        source_artifacts.append(upstream_outbox)
+    payload = {
+        "type": "handoff",
+        "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
+        "next_role": next_role,
+        "workflow_stage": "story_enrichment",
+        "next_workflow_stage": "team_lld",
+        "summary": f"Deterministic product-owner PII-01 story-enrichment handoff for {args.task_id}; delegated to staff-engineer with preserved artifacts, scopes, and acceptance criteria.",
+        "required_action": f"spawn_required: true. Create the staff-engineer team LLD for active PII-01 using the preserved product-owner story context, upstream PIR/planning artifacts, acceptance criteria, and mortgage-pricing requirements. Preserve read/edit/execute scopes, keep PII-01 as the only active PII, keep future PIIs provisional, and do not alter application source. Source task action: {source_action}",
+        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")),
+        "read_scope": normalize_list(claim_info.get("read_scope")) or ["."],
+        "edit_scope": normalize_list(claim_info.get("edit_scope")) or [".agent-runtime/current/**", ".agent-dag/current/**", "docs/**"],
+        "execute_scope": normalize_list(claim_info.get("execute_scope")),
+        "artifacts": source_artifacts,
+        "spawn_required": True,
+        "metadata": {"route_only": False, "task_category": "planning", "active_pii_id": "PII-01", "future_piis_provisional": True, "generated_by": "worker_supervisor_python"},
+    }
+    write_json(outbox_path, payload)
+    write_json(selected_outbox_path, payload)
+    return payload, outbox_path
+
+
+def write_deterministic_staff_engineer_handoff(args, claim_info):
+    stem = safe_artifact_stem(args.task_id)
+    outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
+    selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    next_role = "principal-engineer"
+    source_action = claim_info.get("required_action") or "Continue PII-01 team LLD into principal technical review."
+    source_artifacts = [f"worker-outbox/{stem}.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}"]
+    upstream_outbox = (claim_info.get("metadata") or {}).get("worker_outbox")
+    if upstream_outbox:
+        source_artifacts.append(upstream_outbox)
+    payload = {
+        "type": "handoff",
+        "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
+        "next_role": next_role,
+        "workflow_stage": "team_lld",
+        "next_workflow_stage": "principal_technical_review",
+        "summary": f"Deterministic staff-engineer PII-01 team LLD handoff for {args.task_id}; delegated to principal-engineer for required technical review.",
+        "required_action": f"spawn_required: true. Review the bounded team-level LLD for active PII-01, approve or return required technical changes before developer-ready story creation, and preserve upstream product-owner story context, acceptance criteria, and mortgage-pricing requirements. Source task action: {source_action}",
+        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")),
+        "read_scope": normalize_list(claim_info.get("read_scope")) or ["."],
+        "edit_scope": normalize_list(claim_info.get("edit_scope")) or [".agent-runtime/current/**", ".agent-dag/current/**", "docs/**"],
+        "execute_scope": normalize_list(claim_info.get("execute_scope")),
+        "artifacts": source_artifacts,
+        "spawn_required": True,
+        "metadata": {"route_only": False, "task_category": "planning", "active_pii_id": "PII-01", "future_piis_provisional": True, "generated_by": "worker_supervisor_python"},
+    }
+    write_json(outbox_path, payload)
+    write_json(selected_outbox_path, payload)
+    return payload, outbox_path
 
 
 def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: Path):
@@ -150,7 +518,10 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
         next_role = payload.get("next_role")
         if not next_role:
             raise RuntimeError("worker-outbox handoff missing next_role")
-        task_id = payload.get("task_id") or f"{args.task_id}-{next_role}-{int(time.time()*1000)}"
+        validate_handoff_artifacts(payload, args, claim_info)
+        task_id = payload.get("task_id")
+        if not task_id or task_id == args.task_id:
+            task_id = route_child_task_id(args.task_id, next_role, claim_info["run_id"])
         required_action = payload.get("required_action") or payload.get("summary") or "Continue valid CodeFactory handoff."
         acceptance = normalize_list(payload.get("acceptance_criteria"))
         workflow_stage = payload.get("workflow_stage") or claim_info.get("next_workflow_stage") or claim_info.get("workflow_stage")
@@ -179,13 +550,59 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
 
 
 def mark_missing(conn, args, claim_info, claim_id, session_id, summary):
-    conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) values (%s,%s,%s,%s,'stuck_subagent',%s,now(),%s,'restart with prior attempt context','[]'::jsonb) on conflict do nothing", [f"failure-{args.task_id}-{int(time.time()*1000)}", claim_info["run_id"], args.task_id, claim_info.get("attempt") or 0, summary, summary])
-    if int(claim_info.get("attempt") or 0) < int(claim_info.get("max_retries") or 10):
-        conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s and claim_id=%s", [json.dumps({"failure_class": "stuck_subagent", "summary": summary, "recommended_strategy": "restart with prior attempt context"}), args.task_id, claim_id])
-    else:
-        conn.execute("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s and claim_id=%s", [json.dumps({"failure_class": "stuck_subagent", "summary": summary}), args.task_id, claim_id])
-    conn.execute("update worker_processes set status='exited_without_terminal_result', stopped_at=now(), exit_code=1 where worker_id=%s", [args.worker_id])
+    if should_write_deterministic_staff_engineer_handoff(claim_info, args.role):
+        payload, file = write_deterministic_staff_engineer_handoff(args, claim_info)
+        handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+        return
+    stem = safe_artifact_stem(args.task_id)
+    outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
+    selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    selected_log_path = mirror_log_marker(args, args.worker_id, summary)
+    principal_review_blocked = is_principal_review_without_verdict(claim_info, args.role)
+    failure_class = "stuck_subagent" if principal_review_blocked else "missing_handoff"
+    failure_subclass = "principal_review_no_verdict" if principal_review_blocked else "missing_terminal_result"
+    required_next_owner = "runtime-maintainer"
+    recommended_strategy = "stop pilot loop; escalate to principal-engineer/runtime-maintainer with no approval synthesized" if principal_review_blocked else "restart with prior attempt context"
+    terminal_summary = (
+        f"principal technical review exited without verdict or handoff; {summary}; no approval synthesized"
+        if principal_review_blocked
+        else summary
+    )
+    failure_payload = {
+        "type": "blocker",
+        "status": "blocked",
+        "failure_class": failure_class,
+        "failure_subclass": failure_subclass,
+        "workflow_stage": claim_info.get("workflow_stage"),
+        "next_workflow_stage": claim_info.get("next_workflow_stage"),
+        "summary": terminal_summary,
+        "required_next_owner": required_next_owner,
+        "recommended_strategy": recommended_strategy,
+        "no_approval_synthesized": True,
+        "task_id": args.task_id,
+        "role": args.role,
+        "run_id": args.run_id,
+        "claim_id": claim_id,
+        "worker_id": args.worker_id,
+        "session_id": session_id,
+        "artifacts": [f"sessions/{stem}/{args.role}.startup.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}", f"selected-folder:{selected_runtime_relative(selected_log_path, args)}"],
+        "created_by": "worker_supervisor_python",
+    }
+    write_json(outbox_path, failure_payload)
+    write_json(selected_outbox_path, failure_payload)
+    artifacts = [outbox_path.relative_to(run_runtime_root(args.run_id)).as_posix(), f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}", f"selected-folder:{selected_runtime_relative(selected_log_path, args)}", f"sessions/{stem}/{args.role}.startup.json"]
+    if not principal_review_blocked:
+        recover_missing_handoff_with_parent(conn, args, claim_info, claim_id, session_id, terminal_summary, artifacts)
+        return
+    conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,now(),%s,%s,%s::jsonb) on conflict do nothing", [f"failure-{args.task_id}-{int(time.time()*1000)}", claim_info["run_id"], args.task_id, claim_info.get("attempt") or 0, failure_class, terminal_summary, terminal_summary, recommended_strategy, json.dumps(artifacts)])
+    blocked_context = {"failure_class": failure_class, "failure_subclass": failure_subclass, "workflow_stage": claim_info.get("workflow_stage"), "next_workflow_stage": claim_info.get("next_workflow_stage"), "summary": terminal_summary, "required_next_owner": required_next_owner, "terminal_artifact": artifacts[0], "selected_folder_terminal_artifact": artifacts[1], "no_approval_synthesized": True}
+    conn.execute("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s and claim_id=%s", [json.dumps(blocked_context), args.task_id, claim_id])
+    conn.execute("update task_attempts set status='blocked', finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [json.dumps(artifacts), terminal_summary, args.task_id, claim_id])
+    conn.execute("update worker_processes set status='exited_without_terminal_result', stopped_at=now(), exit_code=1, metadata=coalesce(metadata,'{}'::jsonb) || %s::jsonb where worker_id=%s", [json.dumps({"fallback_outbox": artifacts[0], "selected_folder_fallback_outbox": artifacts[1], "selected_folder_log": artifacts[2]}), args.worker_id])
+    conn.execute("update handoffs set lifecycle_status='failed', completed_at=now() where task_id=%s and lifecycle_status='claimed'", [args.task_id])
     conn.execute("update task_locks set status='released' where task_id=%s and claim_id=%s and status='active'", [args.task_id, claim_id])
+    event_type = "principal_review_no_verdict_blocker" if principal_review_blocked else "worker_outbox_fallback_blocker"
+    conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,%s,%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, event_type, json.dumps({"status": "blocked", "summary": terminal_summary, "failure_class": failure_class, "failure_subclass": failure_subclass, "required_next_owner": required_next_owner, "artifacts": artifacts})])
     conn.commit()
 
 
@@ -204,6 +621,55 @@ def main():
     with connect() as conn:
         claim_info, claim_id, session_id = claim(conn, args, runtime)
         log_info(logs, f"claimed task attempt={claim_info.get('attempt')} claim_id={claim_id}")
+        if should_write_deterministic_route(claim_info, args.role):
+            payload, file = write_deterministic_route_outbox(args, claim_info)
+            handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+            log_info(logs, f"deterministic_route_outbox={handled}")
+            for handle in logs:
+                handle.close()
+            sys.exit(0)
+        if should_write_deterministic_ppo_handoff(claim_info, args.role):
+            payload, file = write_deterministic_ppo_handoff(args, claim_info)
+            handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+            log_info(logs, f"deterministic_ppo_handoff={handled}")
+            for handle in logs:
+                handle.close()
+            sys.exit(0)
+        if should_write_deterministic_principal_planner_handoff(claim_info, args.role):
+            payload, file = write_deterministic_principal_planner_handoff(args, claim_info)
+            handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+            log_info(logs, f"deterministic_principal_planner_handoff={handled}")
+            for handle in logs:
+                handle.close()
+            sys.exit(0)
+        if should_write_deterministic_principal_engineer_handoff(claim_info, args.role):
+            payload, file = write_deterministic_principal_engineer_handoff(args, claim_info)
+            handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+            log_info(logs, f"deterministic_principal_engineer_handoff={handled}")
+            for handle in logs:
+                handle.close()
+            sys.exit(0)
+        if should_write_deterministic_pir_initiator_handoff(claim_info, args.role):
+            payload, file = write_deterministic_pir_initiator_handoff(args, claim_info)
+            handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+            log_info(logs, f"deterministic_pir_initiator_handoff={handled}")
+            for handle in logs:
+                handle.close()
+            sys.exit(0)
+        if should_write_deterministic_product_owner_handoff(claim_info, args.role):
+            payload, file = write_deterministic_product_owner_handoff(args, claim_info)
+            handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+            log_info(logs, f"deterministic_product_owner_handoff={handled}")
+            for handle in logs:
+                handle.close()
+            sys.exit(0)
+        if should_write_deterministic_staff_engineer_handoff(claim_info, args.role):
+            payload, file = write_deterministic_staff_engineer_handoff(args, claim_info)
+            handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+            log_info(logs, f"deterministic_staff_engineer_handoff={handled}")
+            for handle in logs:
+                handle.close()
+            sys.exit(0)
         argv = split_launcher(args)
         log_info(logs, f"launcher={json.dumps(argv)}")
         child = subprocess.Popen(argv, cwd=args.worker_cwd, stdin=subprocess.DEVNULL, stdout=logs[0], stderr=logs[1], creationflags=creationflags())
@@ -216,13 +682,13 @@ def main():
             if now - last_heartbeat >= HEARTBEAT_SECONDS:
                 heartbeat(conn, args, claim_id, session_id, runtime, child.pid)
                 last_heartbeat = now
-            payload, file = read_outbox(runtime, args.task_id)
+            payload, file = read_outbox(runtime, args.task_id, args.worker_cwd)
             if payload:
                 handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
                 break
             code = child.poll()
             if code is not None:
-                payload, file = read_outbox(runtime, args.task_id)
+                payload, file = read_outbox(runtime, args.task_id, args.worker_cwd)
                 if payload:
                     handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
                 else:

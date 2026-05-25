@@ -1,13 +1,16 @@
 import { tool } from "@opencode-ai/plugin"
+import pg from "pg"
 
 async function runPsql(sql: string) {
   const url = postgresReadOnlyUrl()
-  const proc = Bun.spawn(["psql", url, "-X", "-v", "ON_ERROR_STOP=1", "-c", sql], { stdout: "pipe", stderr: "pipe" })
-  const stdout = await new Response(proc.stdout).text()
-  const stderr = await new Response(proc.stderr).text()
-  const code = await proc.exited
-  if (code !== 0) throw new Error(`psql failed (${code})\n${stdout}\n${stderr}`)
-  return `${stdout}\n${stderr}`.trim().slice(-12000)
+  const client = new pg.Client({ connectionString: url })
+  try {
+    await client.connect()
+    const result = await client.query(sql)
+    return JSON.stringify({ rowCount: result.rowCount, rows: result.rows }, null, 2).slice(-12000)
+  } finally {
+    await client.end().catch(() => undefined)
+  }
 }
 
 function postgresReadOnlyUrl() {

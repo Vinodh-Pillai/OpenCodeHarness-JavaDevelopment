@@ -6,7 +6,7 @@ async function run(command: string) {
 }
 
 function assertSafeLocalCommand(command: string) {
-  const allowed = /^(npm|pnpm|yarn|bun|pytest|python -m pytest|python -m py_compile|python -m compileall|ruff|mypy|pyright|go test|go vet|cargo test|cargo clippy|gradle test|\.\/gradlew (test|check)|\.\\gradlew\.bat (test|check)|gradlew\.bat (test|check)|dotnet test|dotnet build|npx playwright|docker build|docker compose (config|build|up))\b/
+  const allowed = /^(node tools\/(sync_harness_mirrors|validate_opencode_harness)\.js|npm|pnpm|yarn|bun|pytest|python -m pytest|python -m py_compile|python -m compileall|ruff|mypy|pyright|go test|go vet|cargo test|cargo clippy|gradle test|\.\/gradlew (test|check)|\.\\gradlew\.bat (test|check)|gradlew\.bat (test|check)|dotnet test|dotnet build|npx playwright|docker build|docker compose (config|build|up))\b/
   const denied = /(rm\s+-rf|git\s+reset\s+--hard|git\s+push\s+--force|docker\s+system\s+prune|docker\s+login|kubectl\s+(delete|apply)|\bcd\s+)/i
   if (!allowed.test(command) || denied.test(command)) {
     throw new Error(`Denied non-local or unsafe validation command: ${command}`)

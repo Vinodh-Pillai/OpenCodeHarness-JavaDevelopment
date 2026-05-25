@@ -8,7 +8,7 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
-from runtime_paths import run_runtime_root, service_runtime_root, kill_process_tree
+from runtime_paths import run_runtime_root, service_runtime_root, kill_process_tree, safe_name
 
 
 RUNTIME = service_runtime_root()
@@ -19,6 +19,70 @@ INTERVAL_SECONDS = int(os.environ.get("CODEFACTORY_PY_WATCHDOG_INTERVAL_SECONDS"
 NO_PROGRESS_SECONDS = int(os.environ.get("CODEFACTORY_WATCHDOG_NO_PROGRESS_SECONDS") or "300")
 POSTGRES_URL = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@192.168.4.102:30432/codefactory"
 DEFAULT_MAX_RETRIES = int(os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or "10")
+
+
+def safe_artifact_stem(value, max_length=80):
+    text = safe_name(value, "artifact")
+    if len(text) <= max_length:
+        return text
+    import hashlib
+    digest = hashlib.sha256(text.encode()).hexdigest()[:12]
+    return f"{text[: max(12, max_length - len(digest) - 1)]}-{digest}"
+
+
+def write_json(path: Path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
+
+
+def selected_runtime_root(task, worker=None):
+    metadata = (worker or {}).get("metadata") or {}
+    selected = metadata.get("resolved_selected_folder") or (worker or {}).get("selected_folder") or task.get("selected_folder")
+    if not selected:
+        return None
+    return Path(selected).resolve() / ".agent-runtime" / "current"
+
+
+def selected_runtime_relative(file: Path, selected_root: Path):
+    try:
+        return file.resolve().relative_to(selected_root.resolve()).as_posix()
+    except Exception:
+        return str(file).replace("\\", "/")
+
+
+def write_fallback_outbox(task, summary, worker=None):
+    stem = safe_artifact_stem(task["task_id"])
+    run_root = run_runtime_root(task["run_id"])
+    outbox_path = run_root / "worker-outbox" / f"{stem}.json"
+    artifacts = [f"worker-outbox/{stem}.json", f"sessions/{stem}/{task.get('role') or (worker or {}).get('role') or 'worker'}.startup.json"]
+    selected_root = selected_runtime_root(task, worker)
+    selected_outbox_path = None
+    if selected_root:
+        selected_outbox_path = selected_root / "worker-outbox" / f"{stem}.json"
+        selected_log_path = selected_root / "scheduler" / "logs" / f"{safe_artifact_stem((worker or {}).get('worker_id') or task['task_id'])}.watchdog.log"
+        selected_log_path.parent.mkdir(parents=True, exist_ok=True)
+        with selected_log_path.open("a", encoding="utf-8") as handle:
+            handle.write(f"[runtime_watchdog_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} {summary}\n")
+        artifacts.extend([
+            f"selected-folder:{selected_runtime_relative(selected_outbox_path, selected_root)}",
+            f"selected-folder:{selected_runtime_relative(selected_log_path, selected_root)}",
+        ])
+    payload = {
+        "type": "blocker",
+        "status": "blocked",
+        "failure_class": "stuck_subagent",
+        "summary": summary,
+        "task_id": task["task_id"],
+        "role": task.get("role") or (worker or {}).get("role"),
+        "run_id": task["run_id"],
+        "worker_id": (worker or {}).get("worker_id"),
+        "artifacts": artifacts[1:],
+        "created_by": "runtime_watchdog_python",
+    }
+    write_json(outbox_path, payload)
+    if selected_outbox_path:
+        write_json(selected_outbox_path, payload)
+    return artifacts
 
 
 def append(message, extra=None):
@@ -46,9 +110,10 @@ def process_alive(pid):
     return False
 
 
-def requeue_or_block(conn, task, failure_class, summary, strategy):
-    conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,%s,%s,'[]'::jsonb) on conflict do nothing", [f"failure-{task['task_id']}-{int(time.time()*1000)}", task["run_id"], task["task_id"], task.get("attempt") or 0, failure_class, summary, task.get("heartbeat_at"), strategy])
-    context = {"failure_class": failure_class, "summary": summary, "recommended_strategy": strategy, "watchdog": True}
+def requeue_or_block(conn, task, failure_class, summary, strategy, artifacts=None):
+    artifacts = artifacts or []
+    conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) on conflict do nothing", [f"failure-{task['task_id']}-{int(time.time()*1000)}", task["run_id"], task["task_id"], task.get("attempt") or 0, failure_class, summary, task.get("heartbeat_at"), strategy, json.dumps(artifacts)])
+    context = {"failure_class": failure_class, "summary": summary, "recommended_strategy": strategy, "watchdog": True, "terminal_artifact": artifacts[0] if artifacts else None}
     if int(task.get("attempt") or 0) < int(task.get("max_retries") or DEFAULT_MAX_RETRIES):
         conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(context), task["task_id"]])
         conn.execute("update handoffs set lifecycle_status='pending', claimed_at=null where task_id=%s and lifecycle_status='claimed'", [task["task_id"]])
@@ -57,6 +122,8 @@ def requeue_or_block(conn, task, failure_class, summary, strategy):
         conn.execute("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(context), task["task_id"]])
         conn.execute("update handoffs set lifecycle_status='failed', completed_at=coalesce(completed_at, now()) where task_id=%s and lifecycle_status in ('pending','claimed')", [task["task_id"]])
         append("blocked task", {"task_id": task["task_id"], "failure_class": failure_class})
+    conn.execute("update task_attempts set status=case when %s::text='blocked' then 'blocked' else status end, finished_at=case when %s::text='blocked' then coalesce(finished_at, now()) else finished_at end, artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and attempt=%s", ["blocked" if int(task.get("attempt") or 0) >= int(task.get("max_retries") or DEFAULT_MAX_RETRIES) else "retrying", "blocked" if int(task.get("attempt") or 0) >= int(task.get("max_retries") or DEFAULT_MAX_RETRIES) else "retrying", json.dumps(artifacts), summary, task["task_id"], task.get("attempt") or 0])
+    conn.execute("update worker_processes set status='stopped', stopped_at=coalesce(stopped_at, now()), exit_code=coalesce(exit_code, 1) where task_id=%s and status in ('supervisor_spawned','running')", [task["task_id"]])
 
 
 def run_once():
@@ -82,8 +149,10 @@ def run_once():
                     kill_process_tree(metadata.get("supervisor_pid"))
                 conn.execute("update worker_processes set status='stopped', stopped_at=coalesce(stopped_at, now()) where worker_id=%s", [worker["worker_id"]])
             elif not alive:
-                task = {"task_id": worker["task_id"], "run_id": worker.get("task_run_id") or worker.get("run_id"), "attempt": worker.get("attempt") or 0, "max_retries": worker.get("max_retries") or DEFAULT_MAX_RETRIES, "heartbeat_at": worker.get("heartbeat_at")}
-                requeue_or_block(conn, task, "stuck_subagent", "worker process exited without terminal result", "restart with prior attempt context")
+                task = {"task_id": worker["task_id"], "run_id": worker.get("task_run_id") or worker.get("run_id"), "role": worker.get("role"), "selected_folder": worker.get("selected_folder"), "attempt": worker.get("attempt") or 0, "max_retries": worker.get("max_retries") or DEFAULT_MAX_RETRIES, "heartbeat_at": worker.get("heartbeat_at")}
+                summary = "worker process exited without terminal result"
+                artifacts = write_fallback_outbox(task, summary, dict(worker))
+                requeue_or_block(conn, task, "stuck_subagent", summary, "restart with prior attempt context", artifacts)
         conn.commit()
 
 

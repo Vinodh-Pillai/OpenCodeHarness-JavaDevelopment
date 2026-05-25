@@ -9,9 +9,9 @@ const { publishRuntimeEvent } = require("./redis_accelerator")
 
 const args = parseArgs(process.argv.slice(2))
 const workerCwd = path.resolve(args.worker_cwd || process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd())
-const runId = args.run_id || process.env.CODEFACTORY_RUN_ID || "unknown"
+let runId = args.run_id || process.env.CODEFACTORY_RUN_ID || "unknown"
 process.env.CODEFACTORY_RUN_ID = runId
-const runtime = runRuntimeRoot(runId)
+let runtime = runRuntimeRoot(runId)
 const connectionString = process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@192.168.4.102:30432/codefactory"
 const wakeupChannel = process.env.CODEFACTORY_SCHEDULER_WAKEUP_CHANNEL || "codefactory_scheduler_wakeup"
 const notifyEnabled = process.env.CODEFACTORY_SCHEDULER_NOTIFY !== "0"
@@ -24,8 +24,8 @@ const routeOnlyMissingOutboxSeconds = Number(process.env.CODEFACTORY_ROUTE_ONLY_
 const progressHeartbeatMs = Number(process.env.CODEFACTORY_WORKER_PROGRESS_HEARTBEAT_MS || 5000)
 const rawLauncherTemplate = process.env.CODEFACTORY_OPENCODE_WORKER_COMMAND || "opencode run --agent build --dir {resolved_selected_folder} --format json Read {prompt_file} and delegate to CodeFactory role {role} using the durable scheduler contract for Vision-loop handoffs; native OpenCode sub-agent delegation remains for prompt-scoped plan/build parallelism; follow the prompt exactly."
 const launcherTemplate = sanitizeLauncherTemplate(rawLauncherTemplate)
-const logDir = path.join(runtime, "scheduler/logs")
-const workerOutboxDir = path.join(runtime, "worker-outbox")
+let logDir = path.join(runtime, "scheduler/logs")
+let workerOutboxDir = path.join(runtime, "worker-outbox")
 const contextWindowTokens = process.env.OPENCODE_CONTEXT_WINDOW || process.env.CODEFACTORY_CONTEXT_WINDOW_TOKENS || process.env.MODEL_CONTEXT_WINDOW_TOKENS || null
 const configuredDefaultMaxRetries = Number(process.env.CODEFACTORY_TASK_DEFAULT_MAX_RETRIES || 10)
 const defaultMaxRetries = Number.isFinite(configuredDefaultMaxRetries) && configuredDefaultMaxRetries > 0 ? configuredDefaultMaxRetries : 10
@@ -33,6 +33,23 @@ const MAX_ARTIFACT_STEM = 80
 
 function runtimePathRelative(file) {
   return path.relative(runtime, file).replaceAll("\\", "/")
+}
+
+function refreshRuntimeRoot(nextRunId) {
+  if (!nextRunId || nextRunId === runId) return
+  runId = nextRunId
+  process.env.CODEFACTORY_RUN_ID = runId
+  runtime = runRuntimeRoot(runId)
+  logDir = path.join(runtime, "scheduler/logs")
+  workerOutboxDir = path.join(runtime, "worker-outbox")
+}
+
+function selectedRuntimeRoot() {
+  return path.join(workerCwd, ".agent-runtime", "current")
+}
+
+function selectedRuntimeRelative(file) {
+  return path.relative(selectedRuntimeRoot(), file).replaceAll("\\", "/")
 }
 
 const DETERMINISTIC_ROUTE_BY_ROLE = {
@@ -93,10 +110,27 @@ function resolveExecutable(name) {
   for (const folder of pathParts) {
     for (const extension of extensions) {
       const candidate = path.join(folder, name.endsWith(extension) ? name : `${name}${extension}`)
-      try { require("node:fs").accessSync(candidate); return candidate } catch {}
+      try {
+        require("node:fs").accessSync(candidate)
+        return resolveWindowsCmdShimTarget(candidate)
+      } catch {}
     }
   }
   return name
+}
+
+function resolveWindowsCmdShimTarget(candidate) {
+  if (process.platform !== "win32" || !/\.cmd$/i.test(candidate)) return candidate
+  try {
+    const text = require("node:fs").readFileSync(candidate, "utf8")
+    const match = text.match(/"%dp0%\\([^"\r\n]+\.exe)"\s+%\*/i)
+    if (!match) return candidate
+    const target = path.join(path.dirname(candidate), match[1])
+    require("node:fs").accessSync(target)
+    return target
+  } catch {
+    return candidate
+  }
 }
 
 function killChildProcessTree(child) {
@@ -206,6 +240,20 @@ function sanitizeLauncherTemplate(template) {
     parts[agentIndex + 1] = "build"
   }
   return parts.join(" ")
+}
+
+function quoteCmdArg(value) {
+  const text = String(value)
+  if (!/[\s"&()^|<>]/.test(text)) return text
+  return `"${text.replace(/"/g, '\\"')}"`
+}
+
+function spawnCommand(argv) {
+  if (process.platform === "win32" && /\.(cmd|bat)$/i.test(argv[0] || "")) {
+    const shell = process.env.ComSpec || "cmd.exe"
+    return { command: shell, args: ["/d", "/s", "/c", [quoteCmdArg(argv[0]), ...argv.slice(1).map(quoteCmdArg)].join(" ")] }
+  }
+  return { command: argv[0], args: argv.slice(1) }
 }
 
 async function writeJson(file, value) {
@@ -402,21 +450,56 @@ function normalizeWorkerOutboxResult(payload, claimInfo, logs = null) {
 
 async function readWorkerOutbox() {
   const file = workerOutboxPath()
-  const raw = await fs.readFile(file, "utf8").catch(() => null)
-  if (!raw) return null
+  let raw = await fs.readFile(file, "utf8").catch(() => null)
+  if (!raw) {
+    const selectedRuntimeMirror = path.join(workerCwd, ".agent-runtime", "current", "worker-outbox", `${taskArtifactStem()}.json`)
+    const selectedRootMirror = path.join(workerCwd, "worker-outbox", `${taskArtifactStem()}.json`)
+    raw = await fs.readFile(selectedRuntimeMirror, "utf8").catch(() => null)
+    if (!raw) raw = await fs.readFile(selectedRootMirror, "utf8").catch(() => null)
+    if (!raw) return null
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, raw, "utf8")
+  }
   const parsed = JSON.parse(raw)
   const payload = parsed?.payload?.type ? parsed.payload : parsed
   return { file, payload }
 }
 
+async function writeFallbackBlockerOutbox(claimInfo, message, logs = null) {
+  const file = workerOutboxPath()
+  const selectedFile = path.join(selectedRuntimeRoot(), "worker-outbox", `${taskArtifactStem()}.json`)
+  const selectedLog = path.join(selectedRuntimeRoot(), "scheduler", "logs", `${safeArtifactStem(args.worker_id)}.supervisor.log`)
+  await fs.mkdir(path.dirname(selectedLog), { recursive: true })
+  await fs.appendFile(selectedLog, `[worker_supervisor] ${new Date().toISOString()} ${message}\n`, "utf8")
+  const payload = {
+    type: "blocker",
+    status: "blocked",
+    failure_class: "stuck_subagent",
+    summary: message,
+    task_id: args.task_id,
+    role: args.role,
+    run_id: claimInfo.run_id,
+    claim_id: claimInfo.claim_id,
+    worker_id: args.worker_id,
+    session_id: claimInfo.session_id,
+    artifacts: [
+      `sessions/${taskArtifactStem()}/${args.role}.startup.json`,
+      `selected-folder:${selectedRuntimeRelative(selectedFile)}`,
+      `selected-folder:${selectedRuntimeRelative(selectedLog)}`,
+    ],
+    created_by: "worker_supervisor",
+  }
+  await writeJson(file, payload)
+  await writeJson(selectedFile, payload)
+  if (logs) await appendSupervisorFailure(logs, `fallback blocker worker-outbox written ${runtimePathRelative(file)} and selected-folder:${selectedRuntimeRelative(selectedFile)}`)
+  return { file, payload }
+}
+
 function shouldUseDeterministicRoute(claimInfo) {
   if (process.env.CODEFACTORY_DETERMINISTIC_ROUTE_OUTBOX === "0") return false
-  if (!DETERMINISTIC_ROUTE_BY_ROLE[args.role]) return false
-  if (args.role === "developer") return false
+  if (args.role !== "primary-planner") return false
   const metadata = claimInfo.metadata || {}
   if (args.role === "primary-planner" && metadata.route_only === true && claimInfo.workflow_stage === "intake" && claimInfo.next_workflow_stage === "delegated_to_primary_planner") return true
-  if (args.role === "product-owner" && claimInfo.workflow_stage === "pir_initiation" && claimInfo.next_workflow_stage === "story_enrichment") return metadata.route_only === true || metadata.task_category === "planning_route"
-  if (args.role === "staff-engineer" && claimInfo.workflow_stage === "story_enrichment" && claimInfo.next_workflow_stage === "team_lld" && metadata.retry_context?.failure_class === "stuck_subagent") return true
   return false
 }
 
@@ -699,7 +782,7 @@ function startOutboxWatcher(client, claimInfo, child, onHandled) {
 
 function nextTaskId(claimInfo, payload) {
   if (payload.task_id && payload.task_id !== args.task_id) return safeArtifactStem(payload.task_id, 160)
-  const base = `${claimInfo.visioner_task_id || claimInfo.run_id || "task"}-${payload.next_role || payload.role}-${Date.now()}`
+  const base = `${claimInfo.run_id || claimInfo.visioner_task_id || "task"}-${payload.next_role || payload.role}-${crypto.randomUUID().slice(0, 8)}`
   return safeArtifactStem(base, 160)
 }
 
@@ -710,6 +793,50 @@ function downstreamMaxRetries(claimInfo, payload) {
   return Number.isFinite(inherited) && inherited > 0 ? inherited : defaultMaxRetries
 }
 
+async function pathExists(file) {
+  try {
+    await fs.access(file)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function artifactCandidates(artifactPath) {
+  const text = String(artifactPath || "").trim()
+  if (!text || text.startsWith("selected-folder:")) return []
+  if (path.isAbsolute(text)) return [text]
+  return [path.join(runtime, text), path.join(selectedRuntimeRoot(), text), path.join(workerCwd, text)]
+}
+
+async function artifactExists(artifactPath) {
+  for (const candidate of artifactCandidates(artifactPath)) {
+    if (await pathExists(candidate)) return true
+  }
+  return false
+}
+
+function isPrincipalReviewWithoutVerdict(claimInfo, role) {
+  return role === "principal-engineer" && claimInfo.workflow_stage === "team_lld" && claimInfo.next_workflow_stage === "principal_technical_review"
+}
+
+function validatePrincipalReviewVerdict(payload, claimInfo) {
+  if (!isPrincipalReviewWithoutVerdict(claimInfo, args.role)) return
+  const verdict = payload.verdict || payload.review_verdict || payload.metadata?.verdict
+  const status = payload.status
+  if (["approved", "rejected", "changes_required", "blocked"].includes(verdict) || ["approved", "rejected", "changes_required", "blocked"].includes(status)) return
+  throw new Error("principal technical review handoff denied: missing verdict approved|rejected|changes_required|blocked")
+}
+
+async function validateHandoffArtifacts(payload, claimInfo) {
+  const missing = []
+  for (const artifact of Array.isArray(payload.artifacts) ? payload.artifacts : []) {
+    if (!(await artifactExists(artifact))) missing.push(artifact)
+  }
+  if (missing.length) throw new Error(`worker-outbox handoff denied: missing declared artifacts ${JSON.stringify(missing)}`)
+  validatePrincipalReviewVerdict(payload, claimInfo)
+}
+
 async function handleWorkerOutbox(client, claimInfo, outbox, logs = null) {
   if (!outbox?.payload?.type) return false
   let payload = outbox.payload.type === "handoff" ? normalizeWorkerOutboxHandoff(outbox.payload, claimInfo, logs) : normalizeWorkerOutboxResult(outbox.payload, claimInfo, logs)
@@ -718,6 +845,7 @@ async function handleWorkerOutbox(client, claimInfo, outbox, logs = null) {
   try {
   if (payload.type === "handoff") {
     if (!payload.next_role) throw new Error("worker-outbox handoff missing next_role")
+    await validateHandoffArtifacts(payload, claimInfo)
     const taskId = nextTaskId(claimInfo, payload)
     const workflowStage = payload.workflow_stage || claimInfo.next_workflow_stage || claimInfo.workflow_stage
     const nextWorkflowStage = payload.next_workflow_stage || workflowStage
@@ -738,7 +866,7 @@ async function handleWorkerOutbox(client, claimInfo, outbox, logs = null) {
   }
   if (["result", "blocker"].includes(payload.type)) {
     const status = payload.type === "blocker" ? "blocked" : (payload.status || "done")
-    await client.query("update tasks set status=$3, updated_at=now() where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status])
+    await client.query("update tasks set status=$3, claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, updated_at=now() where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status])
     await client.query("update task_attempts set status=$3, finished_at=now(), artifacts=$4::jsonb, bounded_logs=$5 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status, JSON.stringify([runtimePathRelative(outbox.file), ...(payload.artifacts || [])]), payload.summary || "worker-outbox result accepted"])
     await releaseLocks(client, args.task_id, claimInfo.claim_id, claimInfo.session_id)
     await client.query("insert into task_events(event_id, run_id, task_id, event_type, payload) values ($1,$2,$3,'worker_outbox_result',$4::jsonb)", [`evt-${Date.now()}-${args.task_id}`, claimInfo.run_id, args.task_id, JSON.stringify({ status, summary: payload.summary || "" })])
@@ -825,17 +953,17 @@ function watchChildOutput(child, client, claimInfo) {
 }
 
 async function markOutboxFailure(client, claimInfo, logs, message) {
-  await markMissingHandoffFailure(client, claimInfo, logs, message)
+  const outbox = await writeFallbackBlockerOutbox(claimInfo, message, logs)
+  await markMissingHandoffFailure(client, claimInfo, logs, `${message}; fallback_outbox=${runtimePathRelative(outbox.file)}`)
+  await client.query("update worker_processes set status='exited_without_terminal_result', stopped_at=now(), exit_code=1, metadata=coalesce(metadata,'{}'::jsonb) || $2::jsonb where worker_id=$1", [args.worker_id, JSON.stringify({ fallback_outbox: runtimePathRelative(outbox.file), selected_folder_fallback_outbox: outbox.payload.artifacts?.[1], selected_folder_log: outbox.payload.artifacts?.[2] })])
 }
 
 async function markExit(client, claimInfo, code, terminalFound) {
   await client.query("update worker_processes set status=$2, stopped_at=now(), exit_code=$3 where worker_id=$1 and status in ('supervisor_spawned','running','exited_without_terminal_result')", [args.worker_id, terminalFound ? "stopped" : "exited_without_terminal_result", code])
   await client.query("update handoffs set lifecycle_status=case when $2::boolean then 'processed' else lifecycle_status end, completed_at=case when $2::boolean then now() else completed_at end where task_id=$1 and lifecycle_status='claimed'", [args.task_id, terminalFound])
   if (!terminalFound) {
-    await client.query("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) select $1, run_id, task_id, attempt, 'stuck_subagent', 'worker process exited without terminal result', heartbeat_at, $2, 'restart with prior attempt context', '[]'::jsonb from tasks where task_id=$3 on conflict do nothing", [`failure-${args.task_id}-${Date.now()}`, `exit_code=${code}`, args.task_id])
-    await client.query("update tasks set status=case when attempt < max_retries then 'ready' else 'blocked' end, claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', jsonb_build_object('previous_attempt', attempt, 'failure_class', 'stuck_subagent', 'recommended_strategy', 'restart with prior attempt context')) where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id])
-    await releaseLocks(client, args.task_id, claimInfo.claim_id, claimInfo.session_id)
-    await notifyScheduler(client, "task_retry_possible", args.task_id, args.role)
+    const outbox = await writeFallbackBlockerOutbox(claimInfo, `worker process exited without terminal result exit_code=${code}`)
+    await markMissingHandoffFailure(client, claimInfo, null, `worker process exited without terminal result exit_code=${code}; fallback_outbox=${runtimePathRelative(outbox.file)}`)
   }
 }
 
@@ -856,6 +984,10 @@ async function main() {
   if (!args.task_id || !args.role || !args.worker_id) throw new Error("--task_id, --role, and --worker_id are required")
   const client = new Client({ connectionString })
   await client.connect()
+  if (!args.run_id) {
+    const runResult = await client.query("select run_id from tasks where task_id=$1", [args.task_id])
+    refreshRuntimeRoot(runResult.rows[0]?.run_id)
+  }
   const logs = await openLogStreams()
   await appendSupervisorInfo(logs, `started supervisor pid=${process.pid} task=${args.task_id} role=${args.role}`)
   await appendSupervisorInfo(logs, `root=${root}`)
@@ -898,8 +1030,8 @@ async function main() {
   }
   if (argv) {
     await appendSupervisorInfo(logs, "child spawn requested")
-    const needsShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(argv[0] || "")
-    child = spawn(argv[0], argv.slice(1), { cwd: workerCwd, stdio: ["ignore", "pipe", "pipe"], shell: needsShell, windowsHide: true })
+    const command = spawnCommand(argv)
+    child = spawn(command.command, command.args, { cwd: workerCwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
     installShutdownHandlers(child, logs)
     child.stdout?.pipe(logs.stdout)
     child.stderr?.pipe(logs.stderr)

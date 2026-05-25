@@ -472,6 +472,8 @@ def is_initial_visioner_route(body):
 
 def route_only_from(body, metadata):
     if body.get("route_only") is True or metadata.get("route_only") is True:
+        if not is_initial_visioner_route(body):
+            raise ValueError("route_only is allowed only for initial visioner -> primary-planner intake routing")
         return True
     if "route_only" in body or "route_only" in metadata:
         return False
@@ -484,7 +486,20 @@ def task_category_for(body, metadata, route_only):
     category = metadata.get("task_category") or body.get("task_category")
     if category in {"route_only", "planning_route"}:
         return "standard"
-    return category
+    if category:
+        return category
+    role = body.get("role") or body.get("to_agent") or body.get("agent_role")
+    if role in {"visioner", "primary-planner", "principal-product-owner", "principal-planner", "pir-initiator", "product-owner"}:
+        return "planning"
+    if role == "developer":
+        return "implementation"
+    if role in {"tester", "ui-tester", "test-lead", "e2e-runner"}:
+        return "testing"
+    if role in {"code-reviewer", "security-reviewer", "database-reviewer", "integration-agent"}:
+        return "review"
+    if role == "release-agent":
+        return "release"
+    return "standard"
 
 
 def declared_artifact_paths(body):
