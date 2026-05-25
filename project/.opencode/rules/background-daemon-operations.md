@@ -6,7 +6,8 @@ Long-running harness services and workers must be started in the background and 
 
 ## Required Pattern
 
-- On Windows, invoke daemon `start` or `restart` through the Python daemon manager: `python codefactory-platform/backend/runtime_daemons.py start|restart`, or through `powershell -NoProfile -ExecutionPolicy Bypass -File codefactory-platform/backend/runtime_daemons.ps1 -Action start|restart` when PowerShell wrapping is required.
+- On Windows, start or restart through a background PowerShell launch: `Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "start") -WorkingDirectory "<repo-root>" -WindowStyle Hidden` or the same command with `"restart"`.
+- Use `python codefactory-platform/backend/runtime_daemons.py status` and `python codefactory-platform/backend/runtime_daemons.py stop` for foreground status/stop operations.
 - Treat `start` or `restart` as successful when the launcher returns `helper_pid`; do not wait for daemon stdout and do not rerun it repeatedly because the terminal appears quiet.
 - After start or restart, verify with `python codefactory-platform/backend/runtime_daemons.py status` and `GET /api/scheduler`.
 - Diagnose failures from daemon status, backend API responses, and logs under `project/.agent-runtime/current/scheduler/logs/`.

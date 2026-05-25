@@ -733,8 +733,12 @@ function validateSchedulerRuntime() {
   }
   assert(daemons.includes("runtime_daemons.ps1"), "runtime_daemons.js: Windows restart must use PowerShell launcher file")
   assert(!daemons.includes("proc.on(\"exit\""), "runtime_daemons.js: daemon manager must not keep child exit listeners alive")
-  for (const required of ["scheduler_python.py", "runtime_watchdog_python.py", "worker_supervisor_python.py", "CREATE_NO_WINDOW", "DETACHED_PROCESS", "restart-async", "request-restart", "Windows Task Scheduler integration is disabled", "daemon_entrypoint\": \"python\""]) {
+  for (const required of ["scheduler_python.py", "runtime_watchdog_python.py", "worker_supervisor_python.py", "CREATE_NO_WINDOW", "DETACHED_PROCESS", "restart-async", "request-restart", "wait_for_readiness", "Windows Task Scheduler integration is disabled", "daemon_entrypoint\": \"python\""]) {
     assert(daemonsPython.includes(required), `runtime_daemons.py: missing Python daemon behavior ${required}`)
+  }
+  const daemonRule = readText(".opencode/rules/background-daemon-operations.md")
+  for (const required of ["Start-Process -FilePath \"python\"", "runtime_daemons.py", "\"start\"", "\"restart\"", "-WindowStyle Hidden", "status", "stop"]) {
+    assert(daemonRule.includes(required), `background-daemon-operations.md: missing Python Start-Process guidance ${required}`)
   }
   const daemonPs1 = readText("codefactory-platform/backend/runtime_daemons.ps1")
   for (const required of ["Stop-CodeFactoryDaemons", "py -u \"codefactory-platform/backend/runtime_daemons.py\" start", "codefactory-platform/backend/restart_supervisor.js", "CODEFACTORY_DAEMON_POWERSHELL_CHILD", "daemons.json", "OpFile", "CODEFACTORY_RUNTIME_HOME", "Windows Task Scheduler integration is disabled", "scheduler_python.py", "runtime_watchdog_python.py"] ) {
