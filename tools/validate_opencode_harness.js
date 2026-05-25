@@ -316,14 +316,20 @@ function validateBackendEnforcement() {
     assert(schema.includes(required), `backend/schema.sql: missing scheduler performance index ${required}`)
   }
   const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
+  const schedulerPython = readText("codefactory-platform/backend/scheduler_python.py")
   for (const required of ["context_mode: slim", "context_role_manifest", "CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL", "inferTaskCategory", "CODEFACTORY_SCHEDULER_POLL_MS || 1000", "createWakeupListener", "pg_try_advisory_lock"]) {
     assert(scheduler.includes(required), `scheduler_daemon.js: missing efficiency behavior ${required}`)
   }
   assert(scheduler.includes("context_role_manifest: .opencode/context/roles"), "scheduler_daemon.js: role context path must be selected-folder-relative")
+  for (const required of ["CODEFACTORY_PY_SCHEDULER_POLL_SECONDS", "worker_supervisor_python.py", "status in ('ready','retrying')", "worker-outbox", "Do not call cf_runtime_enqueue_task from this worker", "agent-orchestrator", "resolve_selected_folder", "project-registry.json", "--worker_cwd", "--run_id", "worker_runner_agent: build", "delegate_role:", "artifact_mirror_root:", "implementation\": \"python\""]) {
+    assert(schedulerPython.includes(required), `scheduler_python.py: missing Python scheduler behavior ${required}`)
+  }
+  assert(schedulerPython.includes('"30"'), "scheduler_python.py: default poll interval must be 30 seconds")
   for (const required of ["crypto.randomUUID", "status='claimed'", "returning *", "status='claimed' and lease_expires_at is null"]) {
     assert(scheduler.includes(required), `scheduler_daemon.js: missing duplicate-spawn guard ${required}`)
   }
   const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
+  const supervisorPython = readText("codefactory-platform/backend/worker_supervisor_python.py")
   for (const required of ["CODEFACTORY_WORKER_OUTBOX_POLL_MS || 1000", "CODEFACTORY_WORKER_PROGRESS_HEARTBEAT_MS || 5000", "begin", "commit", "missing_handoff", "validateOutboxHandoffRoute", "notifyScheduler", "releaseLocks"]) {
     assert(supervisor.includes(required), `worker_supervisor.js: missing supervisor efficiency/recovery behavior ${required}`)
   }
@@ -331,6 +337,9 @@ function validateBackendEnforcement() {
     assert(supervisor.includes(required), `worker_supervisor.js: missing duplicate/terminal guard ${required}`)
   }
   assert(supervisor.includes("tasks.status in ('ready','retrying')"), "worker_supervisor.js: outbox conflict must not resurrect active/done tasks")
+  for (const required of ["CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "worker process exited without terminal result", "heartbeat_owner\": \"worker_supervisor_python\"", "opencode run --agent build", "native OpenCode sub-agent delegation", "worker_runtime_context", "worker_outbox_handoff", "supervisor_pid", "child_pid"]) {
+    assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing Python supervisor behavior ${required}`)
+  }
 }
 
 function validateRuntimeContractExpectations() {
@@ -339,12 +348,18 @@ function validateRuntimeContractExpectations() {
   const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
   const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
   const watchdog = readText("codefactory-platform/backend/runtime_watchdog.js")
+  const schedulerPython = readText("codefactory-platform/backend/scheduler_python.py")
+  const watchdogPython = readText("codefactory-platform/backend/runtime_watchdog_python.py")
   const redis = readText("codefactory-platform/backend/redis_accelerator.js")
 
   assert(schema.includes("max_retries integer not null default 10"), "schema.sql: tasks.max_retries must default to 10")
   assert(!schema.includes("selected_folder text not null default '.'"), "schema.sql: selected_folder must not persist '.' by default")
   assert(app.includes('int(body.get("max_retries", 10))'), "app.py: enqueue_task must default max_retries to 10")
-  assert(supervisor.includes("maxRetries(payload.max_retries)") || supervisor.includes("Number(payload.max_retries || 10)"), "worker_supervisor.js: worker-outbox handoff enqueue must default max_retries to 10")
+  assert(supervisor.includes("downstreamMaxRetries(claimInfo, payload)"), "worker_supervisor.js: worker-outbox handoff enqueue must inherit bounded max_retries unless payload overrides")
+  assert(supervisor.includes("if (args.role === \"developer\") return false"), "worker_supervisor.js: deterministic route-only fast path must stop before developer implementation")
+  assert(supervisor.includes("route.next_role === \"developer\" ? { route_only: false, task_category: \"implementation\" }"), "worker_supervisor.js: staff-engineer developer handoff must clear route_only planning metadata")
+  assert(supervisor.includes("route.workflow_stage = \"developer_ready_story\"") && supervisor.includes("route.next_workflow_stage = \"implementation\""), "worker_supervisor.js: staff-engineer developer handoff must advance to implementation stage")
+  assert(supervisor.includes("attempt < max_retries"), "worker_supervisor.js: claim must not start attempts after retry budget is exhausted")
   for (const [file, text] of [["scheduler_daemon.js", scheduler], ["runtime_watchdog.js", watchdog]]) {
     assert(!text.includes("max_retries || 2"), `${file}: retry fallback must use configured/default max_retries 10, not 2`)
   }
@@ -352,6 +367,7 @@ function validateRuntimeContractExpectations() {
   assert(app.includes('if value == ".":'), "app.py: normalize_selected_folder must explicitly reject persisted '.'")
   assert(app.includes('raise ValueError("selected_folder'), "app.py: normalize_selected_folder must raise for invalid selected_folder")
   assert(scheduler.includes("selected_folder '.' is not valid in persisted scheduler tasks"), "scheduler_daemon.js: scheduler must reject persisted selected_folder '.'")
+  assert(schedulerPython.includes("selected_folder '.' is not valid in persisted scheduler tasks"), "scheduler_python.py: scheduler must reject persisted selected_folder '.'")
   for (const [file, text] of [["tools/smoke_scheduler_runtime.js", readText("tools/smoke_scheduler_runtime.js")], ["tools/smoke_postgres_scheduler_pg.js", readText("tools/smoke_postgres_scheduler_pg.js")], ["tools/smoke_worker_supervisor_heartbeat.js", readText("tools/smoke_worker_supervisor_heartbeat.js")], ["tools/smoke_postgres_scheduler.js", readText("tools/smoke_postgres_scheduler.js")]]) {
     assert(!text.includes("selected_folder: \".\""), `${file}: smoke must not enqueue/persist selected_folder '.'`)
     assert(!text.includes("selected_folder, '.',"), `${file}: smoke SQL must not persist selected_folder '.'`)
@@ -375,6 +391,9 @@ function validateRuntimeContractExpectations() {
   assert(redis.includes("REDIS_DISABLED_VALUES") && redis.includes("!REDIS_DISABLED_VALUES.has(flag)"), "redis_accelerator.js: Redis must be enabled by default unless explicitly disabled")
   assert(scheduler.includes("redis_acceleration") && scheduler.includes("redisStatus()"), "scheduler_daemon.js: scheduler status must expose Redis metadata")
   assert(app.includes('"redis_acceleration": {"enabled": redis_enabled(), "url_configured": bool(redis_url()), "authoritative": False}'), "app.py: task metadata must record Redis enabled/default status")
+  for (const [file, text] of [["scheduler_python.py", schedulerPython], ["runtime_watchdog_python.py", watchdogPython]]) {
+    assert(!text.includes("max_retries || 2"), `${file}: retry fallback must use configured/default max_retries 10, not 2`)
+  }
 }
 
 function validateContextManifest() {
@@ -670,11 +689,13 @@ function validateSchedulerRuntime() {
     assert(readText("global/.config/opencode/tools/cf_runtime.ts").includes(required), `global/.config/opencode/tools/cf_runtime.ts: missing scheduler runtime behavior ${required}`)
   }
   const scheduler = readText("codefactory-platform/backend/scheduler_daemon.js")
-  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned", "source_of_truth: \"postgres\"", "status in ('ready','retrying')", "task_locks", "worker-outbox", "Supervisor owns heartbeat", "Do not call cf_runtime_enqueue_task from this worker", "agent-orchestrator", "resolveSelectedFolder", "project-registry.json", "--worker_cwd", "worker_runner_agent: build", "delegate_role:", "artifact_mirror_root: .agent-runtime/current", "Write .agent-runtime artifacts under resolved_selected_folder only", "fs.rm(path.join(taskPromptDir, file), { force: true })"]) {
+  const schedulerPython = readText("codefactory-platform/backend/scheduler_python.py")
+  for (const required of ["CODEFACTORY_OPENCODE_WORKER_COMMAND", "worker_supervisor.js", "heartbeat_owner", "retry_context", "globalConcurrency", "roleConcurrency", "supervisor_spawned", "source_of_truth: \"postgres\"", "status in ('ready','retrying')", "task_locks", "worker-outbox", "Supervisor owns heartbeat", "Do not call cf_runtime_enqueue_task from this worker", "agent-orchestrator", "resolveSelectedFolder", "project-registry.json", "--worker_cwd", "--run_id", "worker_runner_agent: build", "delegate_role:", "artifact_mirror_root:", "Write runtime artifacts under the run runtime root only", "importCommonInbox", "pending", "processing", "done", "failed", "fs.rm(path.join(taskPromptDir, file), { force: true })"]) {
     assert(scheduler.includes(required), `scheduler_daemon.js: missing scheduler behavior ${required}`)
   }
   for (const forbidden of ["daemon-state.json", "scheduler.pid", "writeJson(statePath", "tasks.json"]) {
     assert(!scheduler.includes(forbidden), `scheduler_daemon.js: forbidden file-backed scheduler state ${forbidden}`)
+    assert(!schedulerPython.includes(forbidden), `scheduler_python.py: forbidden file-backed scheduler state ${forbidden}`)
   }
   const router = readText("codefactory-platform/backend/handoff_router.js")
   for (const required of ["select * from handoffs", "handoff_route_ready", "scheduler_required", "source_of_truth: \"postgres\""]) {
@@ -688,7 +709,7 @@ function validateSchedulerRuntime() {
   for (const required of ["import psycopg", "source_of_truth\": \"postgres", "insert into tasks", "insert into handoffs", "select * from worker_processes", "runtime_outbox_events", "enqueue_independent_tasks_immediately", "do_not_wait_for_full_plan", "update worker_processes set status='stopped'", "lifecycle_status='processed'"]) {
     assert(app.includes(required), `app.py: missing Postgres-native backend behavior ${required}`)
   }
-  for (const required of ["/api/logs", "empty_reason", "payload_log", "stream=stdout|stderr", "no child output yet; supervisor lifecycle logs are on stderr", "reset_runtime_mirror", "/api/runtime/reset-mirror", "scheduler/logs/worker-*.stdout.log", "scheduler/logs/worker-*.stderr.log", "scheduler/logs/worker-*.chat.log"]) {
+  for (const required of ["/api/logs", "/api/health", "empty_reason", "payload_log", "stream=stdout|stderr", "no child output yet; supervisor lifecycle logs are on stderr", "reset_runtime_mirror", "/api/runtime/reset-mirror", "scheduler/logs/{worker.get('worker_id')}.stdout.log", "scheduler/logs/{worker.get('worker_id')}.stderr.log", "scheduler/logs/{worker.get('worker_id')}.chat.log"]) {
     assert(app.includes(required), `app.py: missing real worker log API behavior ${required}`)
   }
   for (const required of ["dashboard_html", "newest below", "grid-template-areas:'runs flow details'", "flowPanel .lane", "chatLog"]) {
@@ -706,26 +727,43 @@ function validateSchedulerRuntime() {
     assert(schema.includes(required), `schema.sql: missing run archive schema ${required}`)
   }
   const daemons = readText("codefactory-platform/backend/runtime_daemons.js")
-  for (const required of ["runtime_watchdog.js", "runtime-watchdog", "setImmediate(() => process.exit(0))", "runtimeRoot(selectedFolderPath)", "request-restart", "restart-request.json", "restart-async", "restart-child", "restart-ops", "helper_pid", "timeout_seconds", "markStaleRestartOps", "restart timed out after", "launcher: \"node\""]) {
+  const daemonsPython = readText("codefactory-platform/backend/runtime_daemons.py")
+  for (const required of ["runtime_watchdog_python.py", "scheduler_python.py", "runtime-watchdog", "setImmediate(() => process.exit(0))", "serviceRuntimeRoot()", "bootstrap", "request-restart", "restart-request.json", "restart-async", "restart-child", "restart-ops", "helper_pid", "timeout_seconds", "markStaleRestartOps", "restart timed out after", "launcher: \"node\"", "launcher = isWindows ? \"powershell\" : \"node-detached\"", "service-install", "service-uninstall", "service-status", "service-start", "Windows Task Scheduler integration is disabled"] ) {
     assert(daemons.includes(required), `runtime_daemons.js: missing deterministic daemon behavior ${required}`)
   }
-  assert(!daemons.includes("launcher: \"powershell\""), "runtime_daemons.js: restart-async must not use PowerShell launcher")
+  assert(daemons.includes("runtime_daemons.ps1"), "runtime_daemons.js: Windows restart must use PowerShell launcher file")
   assert(!daemons.includes("proc.on(\"exit\""), "runtime_daemons.js: daemon manager must not keep child exit listeners alive")
+  for (const required of ["scheduler_python.py", "runtime_watchdog_python.py", "worker_supervisor_python.py", "CREATE_NO_WINDOW", "DETACHED_PROCESS", "restart-async", "request-restart", "Windows Task Scheduler integration is disabled", "daemon_entrypoint\": \"python\""]) {
+    assert(daemonsPython.includes(required), `runtime_daemons.py: missing Python daemon behavior ${required}`)
+  }
   const daemonPs1 = readText("codefactory-platform/backend/runtime_daemons.ps1")
-  for (const required of ["Stop-CodeFactoryDaemons", "node \"codefactory-platform/backend/runtime_daemons.js\" start", "CODEFACTORY_DAEMON_POWERSHELL_CHILD", "daemons.json"]) {
+  for (const required of ["Stop-CodeFactoryDaemons", "py -u \"codefactory-platform/backend/runtime_daemons.py\" start", "codefactory-platform/backend/restart_supervisor.js", "CODEFACTORY_DAEMON_POWERSHELL_CHILD", "daemons.json", "OpFile", "CODEFACTORY_RUNTIME_HOME", "Windows Task Scheduler integration is disabled", "scheduler_python.py", "runtime_watchdog_python.py"] ) {
     assert(daemonPs1.includes(required), `runtime_daemons.ps1: missing Windows launcher behavior ${required}`)
   }
+  const backendReadme = readText("codefactory-platform/backend/README.md")
+  for (const required of ["Backend Runtime", "CODEFACTORY_RUNTIME_HOME", "common inbox", "runs/<run_id>", "Task Scheduler is not used", "bootstrap"] ) {
+    assert(backendReadme.includes(required), `backend README missing scheduled-task guidance ${required}`)
+  }
   const watchdog = readText("codefactory-platform/backend/runtime_watchdog.js")
+  const watchdogPython = readText("codefactory-platform/backend/runtime_watchdog_python.py")
   for (const required of ["CODEFACTORY_WATCHDOG_INTERVAL_MS || 300000", "runtime-watchdog.log", "checked /api/scheduler", "header-only stdout/stderr logs after spawn grace period", "requeued task", "blocked task", "lifecycle_status='failed'", "lifecycle_status='pending'", "checkRestartRequest", "restart requested", "worker terminal cleanup"]) {
     assert(watchdog.includes(required), `runtime_watchdog.js: missing watchdog recovery behavior ${required}`)
   }
   assert(!scheduler.includes("run-scheduler-worker"), "scheduler_daemon.js: launcher must not append run-scheduler-worker")
+  for (const required of ["CODEFACTORY_PY_WATCHDOG_INTERVAL_SECONDS", "runtime-watchdog-python.log", "requeued task", "blocked task", "lifecycle_status='failed'", "lifecycle_status='pending'", "restart requested", "implementation\": \"python\""]) {
+    assert(watchdogPython.includes(required), `runtime_watchdog_python.py: missing watchdog recovery behavior ${required}`)
+  }
+  assert(watchdogPython.includes('"30"'), "runtime_watchdog_python.py: default interval must be 30 seconds")
+  assert(!schedulerPython.includes("run-scheduler-worker"), "scheduler_python.py: launcher must not append run-scheduler-worker")
   assert(!scheduler.includes("cf_runtime_heartbeat_task"), "scheduler_daemon.js: spawned LLM workers must not be prompted to write heartbeat")
+  assert(!schedulerPython.includes("cf_runtime_heartbeat_task"), "scheduler_python.py: spawned LLM workers must not be prompted to write heartbeat")
   const supervisor = readText("codefactory-platform/backend/worker_supervisor.js")
   for (const required of ["postgresql://codefactory@192.168.4.102:30432/codefactory", "CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "setInterval", "update tasks set heartbeat_at", "update task_locks set heartbeat_at", "worker process exited without terminal result", "heartbeat_owner: \"worker_supervisor\"", "workerCwd", "opencode run --agent build", "delegate to CodeFactory role {role}", "native OpenCode sub-agent delegation", "sanitizeLauncherTemplate", "launcher sanitized from", "progressHeartbeat", "last_progress_at=now()", "claim no longer active", "child.stdout?.pipe", "mirrorStdoutToChat", "chat_log", "expected worker-outbox missing", "worker_runtime_context", "readWorkerOutbox", "handleWorkerOutbox", "worker_outbox_handoff", "supervisor_pid", "child_pid", "installShutdownHandlers", "shutdown ${signal}; killing child process tree"] ) {
     assert(supervisor.includes(required), `worker_supervisor.js: missing non-LLM heartbeat behavior ${required}`)
   }
   assert(!supervisor.includes("Use this exact claim_id for cf_runtime_heartbeat_task"), "worker_supervisor.js: spawned LLM workers must not be told to heartbeat")
+  const supervisorPython = readText("codefactory-platform/backend/worker_supervisor_python.py")
+  assert(!supervisorPython.includes("Use this exact claim_id for cf_runtime_heartbeat_task"), "worker_supervisor_python.py: spawned LLM workers must not be told to heartbeat")
   assert(!supervisor.includes("opencode run --agent {role}"), "worker_supervisor.js: must not launch subagent roles as primary CLI agents")
   assert(!scheduler.includes("opencode run --agent {role}"), "scheduler_daemon.js: must not launch subagent roles as primary CLI agents")
   assert(!supervisor.includes("run-scheduler-worker"), "worker_supervisor.js: launcher must not append run-scheduler-worker")
@@ -740,7 +778,7 @@ function validateSchedulerRuntime() {
   }
   assert(!bootstrap.includes("subprocess"), "runtime_bootstrap.py: must not require local psql or shell subprocess bootstrap")
   const docs = readText("docs/scheduler-runtime.md")
-  for (const required of ["kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml", "postgresql://codefactory@192.168.4.102:30432/codefactory", "python codefactory-platform/backend/runtime_bootstrap.py", "node codefactory-platform/backend/scheduler_daemon.js", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor.js", "heartbeats task, attempt, worker, and edit-lock leases on a timer", "PostgreSQL", "File artifacts are not authoritative"]) {
+  for (const required of ["kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml", "postgresql://codefactory@192.168.4.102:30432/codefactory", "python codefactory-platform/backend/runtime_bootstrap.py", "python codefactory-platform/backend/scheduler_python.py", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor_python.py", "heartbeats task, attempt, worker, and edit-lock leases on a timer", "PostgreSQL", "File artifacts are not authoritative"]) {
     assert(docs.includes(required), `docs/scheduler-runtime.md: missing operator note ${required}`)
   }
   for (const required of ["--agent build", "delegate_role", "sanitizes any subagent role"]) {
@@ -755,10 +793,10 @@ function validateSchedulerRuntime() {
   for (const required of ["postgres:16-alpine", "container_name: codefactory-postgres", "55432", "POSTGRES_HOST_AUTH_METHOD: trust", "pg_isready"]) {
     assert(compose.includes(required), `docker-compose.postgres.yml: missing local Postgres behavior ${required}`)
   }
-  for (const file of ["global/.config/opencode/scheduler/scheduler_daemon.js", "global/.config/opencode/scheduler/handoff_router.js", "global/.config/opencode/scheduler/worker_supervisor.js", "global/.config/opencode/scheduler/docker-compose.postgres.yml", "global/.config/opencode/config/runtime-config.json"]) {
+  for (const file of ["global/.config/opencode/scheduler/scheduler_python.py", "global/.config/opencode/scheduler/worker_supervisor_python.py", "global/.config/opencode/scheduler/runtime_watchdog_python.py", "global/.config/opencode/scheduler/scheduler_daemon.js", "global/.config/opencode/scheduler/handoff_router.js", "global/.config/opencode/scheduler/worker_supervisor.js", "global/.config/opencode/scheduler/docker-compose.postgres.yml", "global/.config/opencode/config/runtime-config.json"]) {
     assert(exists(file), `${file}: missing global scheduler runtime asset`)
   }
-  const globalScheduler = readText("global/.config/opencode/scheduler/scheduler_daemon.js")
+  const globalScheduler = readText("global/.config/opencode/scheduler/scheduler_python.py")
   assert(globalScheduler.includes("CODEFACTORY_SELECTED_FOLDER"), "global scheduler must support selected-folder runtime")
   const globalRouter = readText("global/.config/opencode/scheduler/handoff_router.js")
   assert(!globalRouter.includes("router_spawned"), "global router must not spawn workers directly")
@@ -766,7 +804,7 @@ function validateSchedulerRuntime() {
   assert(globalRuntime.postgres?.host === "192.168.4.102", "global runtime-config.json must include Kubernetes Postgres host")
   assert(globalRuntime.postgres?.port === 30432, "global runtime-config.json must include Kubernetes Postgres NodePort")
   assert(globalRuntime.postgres?.default_url === "postgresql://codefactory@192.168.4.102:30432/codefactory", "global runtime-config.json must include Kubernetes default Postgres URL")
-  assert(globalRuntime.scheduler?.worker_supervisor_script === "scheduler/worker_supervisor.js", "global runtime-config.json must include worker supervisor script")
+  assert(globalRuntime.scheduler?.worker_supervisor_script === "scheduler/worker_supervisor_python.py", "global runtime-config.json must include Python worker supervisor script")
   const schedulerRuntimeDoc = readText("docs/scheduler-runtime.md")
   for (const required of ["Each research-and-repair loop", "delete files under the selected project folder", "clear local runtime mirror state", "PostgreSQL remains the source of truth"]) {
     assert(schedulerRuntimeDoc.includes(required), `docs/scheduler-runtime.md: missing per-loop cleanup rule ${required}`)
@@ -1133,8 +1171,11 @@ for (const required of [
   "project/.opencode/tools/cf_policy.ts",
   "project/.opencode/tools/cf_runtime_push.ts",
   "global/.config/opencode/tools/cf_runtime_push.ts",
-  "global/.config/opencode/scheduler/scheduler_daemon.js",
-  "global/.config/opencode/scheduler/worker_supervisor.js",
+  "global/.config/opencode/scheduler/runtime_daemons.py",
+  "global/.config/opencode/scheduler/runtime_paths.py",
+  "global/.config/opencode/scheduler/scheduler_python.py",
+  "global/.config/opencode/scheduler/worker_supervisor_python.py",
+  "global/.config/opencode/scheduler/runtime_watchdog_python.py",
   "global/.config/opencode/scheduler/docker-compose.postgres.yml",
   "global/.config/opencode/config/runtime-config.json",
   "project/.opencode/tools/cf_orchestrator.ts",
@@ -1148,8 +1189,11 @@ for (const required of [
   "codefactory-platform/backend/app.py",
   "codefactory-platform/backend/schema.sql",
   "codefactory-platform/backend/runtime_bootstrap.py",
-  "codefactory-platform/backend/scheduler_daemon.js",
-  "codefactory-platform/backend/worker_supervisor.js",
+  "codefactory-platform/backend/runtime_daemons.py",
+  "codefactory-platform/backend/runtime_paths.py",
+  "codefactory-platform/backend/scheduler_python.py",
+  "codefactory-platform/backend/worker_supervisor_python.py",
+  "codefactory-platform/backend/runtime_watchdog_python.py",
   "codefactory-platform/docker-compose.postgres.yml",
   "codefactory-platform/backend/README.md",
   "docs/scheduler-runtime.md",

@@ -4,13 +4,14 @@ const path = require("node:path")
 const crypto = require("node:crypto")
 const { spawn } = require("node:child_process")
 const { Client } = require("pg")
-const { root, runtimeRoot, runtimeRelative, killProcessTree } = require("./runtime_paths")
+const { root, runtimeHome, serviceRuntimeRoot, runRuntimeRoot, runtimeRelative, killProcessTree } = require("./runtime_paths")
 const { createPubSubListener, redisEnabled, redisUrl, redisStatus } = require("./redis_accelerator")
 
-const runtime = runtimeRoot()
+const runtime = serviceRuntimeRoot()
 const promptDir = path.join(runtime, "scheduler/prompts")
 const workerOutboxDir = path.join(runtime, "worker-outbox")
 const projectRegistryPath = path.join(runtime, "project-registry.json")
+const inboxRoot = path.join(runtimeHome(), "inbox")
 const config = {
   pollMs: Number(process.env.CODEFACTORY_SCHEDULER_POLL_MS || 1000),
   globalConcurrency: Number(process.env.CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY || 8),
@@ -39,6 +40,8 @@ const config = {
   wakeupChannel: process.env.CODEFACTORY_SCHEDULER_WAKEUP_CHANNEL || "codefactory_scheduler_wakeup",
   notifyEnabled: process.env.CODEFACTORY_SCHEDULER_NOTIFY !== "0",
   redisEnabled: redisEnabled(),
+  inboxImportLimit: Number(process.env.CODEFACTORY_INBOX_IMPORT_LIMIT || 100),
+  inboxProcessingTtlMs: Number(process.env.CODEFACTORY_INBOX_PROCESSING_TTL_MS || 5 * 60 * 1000),
   once: process.argv.includes("--once")
 }
 const contextWindowTokens = process.env.OPENCODE_CONTEXT_WINDOW || process.env.CODEFACTORY_CONTEXT_WINDOW_TOKENS || process.env.MODEL_CONTEXT_WINDOW_TOKENS || null
@@ -102,8 +105,16 @@ function safeArtifactStem(value, maxLength = MAX_ARTIFACT_STEM) {
   return `${text.slice(0, Math.max(12, maxLength - hash.length - 1))}-${hash}`
 }
 
+function runRelative(file, runId) {
+  return path.relative(runRuntimeRoot(runId), file).replaceAll("\\", "/")
+}
+
+function runtimeForRun(runId) {
+  return runRuntimeRoot(runId)
+}
+
 function workerOutboxPath(taskId) {
-  return path.posix.join(".agent-runtime/current/worker-outbox", `${safeArtifactStem(taskId)}.json`)
+  return path.posix.join("worker-outbox", `${safeArtifactStem(taskId)}.json`)
 }
 
 function nextRoleHint(task) {
@@ -200,7 +211,7 @@ async function buildPrompt(task, resolvedSelectedFolder) {
   const retryContext = task.metadata?.retry_context || null
   const safeTaskId = safeArtifactStem(task.task_id)
   const outboxPath = workerOutboxPath(task.task_id)
-  const startupReceiptPath = path.posix.join(".agent-runtime/current/sessions", safeTaskId, `${task.role}.startup.json`)
+  const startupReceiptPath = path.posix.join("sessions", safeTaskId, `${task.role}.startup.json`)
   const taskCategory = task.metadata?.task_category || inferTaskCategory(task.role)
   const routeHint = nextRoleHint(task)
   const selectedFolderDisplay = displaySelectedFolder(task.selected_folder)
@@ -245,11 +256,11 @@ async function buildPrompt(task, resolvedSelectedFolder) {
     `iteration: ${task.iteration || 1}`,
     `context_window_tokens: ${contextWindowTokens || "unknown"}`,
     "runtime_reference: postgres tasks/handoffs tables",
-    "artifact_mirror_root: .agent-runtime/current",
-    "Artifact paths are relative to the selected application folder.",
+    `artifact_mirror_root: ${runtimeForRun(task.run_id).replaceAll("\\", "/")}`,
+    "Runtime artifact paths are relative to the run runtime root. Source paths remain relative to the selected application folder.",
     "Treat selected_folder as project-relative context only. Use resolved_selected_folder only as process cwd/display context; do not put absolute paths in worker-outbox JSON, handoff payloads, artifacts, read_scope, edit_scope, or execute_scope.",
-    "Write .agent-runtime artifacts under resolved_selected_folder only; do not write runtime artifacts in the harness repo.",
-    `session_reference: .agent-runtime/current/sessions/${safeTaskId}/${task.role}.json`,
+    "Write runtime artifacts under the run runtime root only; do not write runtime artifacts in the harness repo or selected application folder.",
+    `session_reference: sessions/${safeTaskId}/${task.role}.json`,
     `startup_receipt_path: ${startupReceiptPath}`,
     "The worker_supervisor has already claimed this DB task before launching you.",
     "Supervisor owns heartbeat, lease extension, and output-based progress detection. Do not call heartbeat tools.",
@@ -315,7 +326,7 @@ async function spawnWorker(client, task) {
   if (!reserved.rows[0]) return null
   task = reserved.rows[0]
   const workerCwd = await resolveSelectedFolder(task.selected_folder)
-  const taskRuntime = runtimeRoot(workerCwd)
+  const taskRuntime = runtimeForRun(task.run_id)
   const taskPromptDir = path.join(taskRuntime, "scheduler/prompts")
   const taskOutboxDir = path.join(taskRuntime, "worker-outbox")
   const promptPath = path.join(taskPromptDir, `${safeTaskId}-${task.role}.md`)
@@ -326,12 +337,12 @@ async function spawnWorker(client, task) {
   }
   await fs.rm(path.join(taskOutboxDir, `${safeTaskId}.json`), { force: true })
   await fs.writeFile(promptPath, await buildPrompt(task, workerCwd), "utf8")
-  const promptRelative = runtimeRelative(promptPath, workerCwd)
+  const promptRelative = runRelative(promptPath, task.run_id)
   const supervisorScript = process.env.CODEFACTORY_WORKER_SUPERVISOR || path.join(__dirname, "worker_supervisor.js")
-  const supervisorArgv = [process.execPath, supervisorScript, "--task_id", task.task_id, "--role", task.role, "--worker_id", workerId, "--claim_id", claimId, "--selected_folder", task.selected_folder, "--prompt_file", promptPath, "--worker_cwd", workerCwd]
+  const supervisorArgv = [process.execPath, supervisorScript, "--task_id", task.task_id, "--role", task.role, "--worker_id", workerId, "--claim_id", claimId, "--selected_folder", task.selected_folder, "--prompt_file", promptPath, "--worker_cwd", workerCwd, "--run_id", task.run_id]
     await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, command, status, metadata) values ($1,$2,$3,$4,$5,$6::jsonb,'supervisor_spawned',$7::jsonb) on conflict (worker_id) do update set status='supervisor_spawned', metadata=excluded.metadata", [workerId, task.run_id, task.task_id, task.role, task.selected_folder, JSON.stringify(supervisorArgv), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: null, prompt_path: promptRelative, prompt_file: promptPath, resolved_selected_folder: workerCwd, runtime_root: taskRuntime, visioner_task_id: task.visioner_task_id || null, iteration: task.iteration || 1, context_window_tokens: contextWindowTokens })])
-  const supervisorEnv = { ...process.env, CODEFACTORY_SELECTED_FOLDER: workerCwd }
-  const proc = spawn(supervisorArgv[0], supervisorArgv.slice(1), { cwd: root, stdio: "ignore", detached: true, env: supervisorEnv })
+  const supervisorEnv = { ...process.env, CODEFACTORY_SELECTED_FOLDER: workerCwd, CODEFACTORY_RUN_ID: task.run_id }
+  const proc = spawn(supervisorArgv[0], supervisorArgv.slice(1), { cwd: root, stdio: "ignore", detached: true, windowsHide: true, env: supervisorEnv })
   await client.query("update worker_processes set pid=$2, heartbeat_at=now() where worker_id=$1", [workerId, proc.pid])
   proc.unref()
   return { worker_id: workerId, run_id: task.run_id, task_id: task.task_id, role: task.role, status: "supervisor_spawned", pid: proc.pid, prompt_path: promptRelative }
@@ -365,6 +376,119 @@ async function reapStale(client) {
   return result.rows.map((task) => task.task_id)
 }
 
+async function ensureInboxDirs() {
+  await Promise.all(["pending", "processing", "done", "failed"].map((name) => fs.mkdir(path.join(inboxRoot, name), { recursive: true })))
+}
+
+function safeRequestId(value) {
+  const text = String(value || "").replace(/\.json$/i, "")
+  if (!/^[A-Za-z0-9_.-]{1,160}$/.test(text)) return null
+  return text
+}
+
+function shardForRequestId(requestId) {
+  return crypto.createHash("sha256").update(requestId).digest("hex").slice(0, 2)
+}
+
+async function recoverStaleInboxProcessing() {
+  const processingRoot = path.join(inboxRoot, "processing")
+  const shards = await fs.readdir(processingRoot).catch(() => [])
+  const now = Date.now()
+  for (const shard of shards) {
+    if (!/^[A-Fa-f0-9]{2}$/.test(shard)) continue
+    const dir = path.join(processingRoot, shard)
+    const files = await fs.readdir(dir).catch(() => [])
+    for (const file of files) {
+      if (!file.endsWith(".json")) continue
+      const full = path.join(dir, file)
+      const stat = await fs.stat(full).catch(() => null)
+      if (!stat || now - stat.mtimeMs < config.inboxProcessingTtlMs) continue
+      const requestId = safeRequestId(file.replace(/\.pid-[^.]+\.json$/i, ".json"))
+      if (!requestId) continue
+      const pendingDir = path.join(inboxRoot, "pending", shard)
+      await fs.mkdir(pendingDir, { recursive: true })
+      await fs.rename(full, path.join(pendingDir, `${requestId}.json`)).catch(() => {})
+    }
+  }
+}
+
+async function moveInboxFile(source, target) {
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  await fs.rename(source, target)
+}
+
+async function importInboxRequest(client, processingFile, requestId) {
+  const raw = await fs.readFile(processingFile, "utf8")
+  const body = JSON.parse(raw)
+  const runId = safeRequestId(body.run_id || `run-${requestId}`) || `run-${requestId}`
+  const taskId = safeRequestId(body.task_id || `${runId}-primary-planner`) || `${runId}-primary-planner`
+  if (!body.selected_folder) throw new Error("selected_folder is required")
+  if (!body.required_action && !body.objective) throw new Error("required_action or objective is required")
+  const selectedFolder = await resolveSelectedFolder(body.selected_folder)
+  const fromAgent = body.from_agent || "visioner"
+  const toAgent = body.to_agent || body.role || "primary-planner"
+  if (fromAgent !== "visioner" || toAgent !== "primary-planner") throw new Error("common inbox accepts only visioner -> primary-planner intake requests")
+  const visionerTaskId = body.visioner_task_id || `${runId}-visioner`
+  const requiredAction = body.required_action || `spawn_required:true. ${body.objective}`
+  const metadata = { ...(body.metadata || {}), source_of_truth: "common_inbox", request_id: requestId, runtime_root: runtimeForRun(runId) }
+  await client.query("begin")
+  try {
+    await client.query("insert into runs(run_id, selected_folder, root_task_id, iteration, visioner_task_id, status, metadata) values ($1,$2,$3,1,$4,'active',$5::jsonb) on conflict (run_id) do update set selected_folder=excluded.selected_folder, resumed_at=now(), metadata=runs.metadata || excluded.metadata", [runId, selectedFolder, visionerTaskId, visionerTaskId, JSON.stringify(metadata)])
+    await client.query("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, required_action, acceptance_criteria, metadata) values ($1,$2,null,$1,1,'visioner',$3,'done','intake','delegated_to_primary_planner','Intake captured from common inbox and delegated to primary-planner','[]'::jsonb,$4::jsonb) on conflict (task_id) do update set status='done', updated_at=now()", [visionerTaskId, runId, selectedFolder, JSON.stringify({ source_of_truth: "common_inbox", intake_parent: true, request_id: requestId })])
+    await client.query("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values ($1,$2,$3,$3,1,$4,$5,'ready','intake','delegated_to_primary_planner',$6::jsonb,$7::jsonb,$8::jsonb,$9,$10::jsonb,$11,$12::jsonb,true) on conflict (task_id) do update set status='ready', selected_folder=excluded.selected_folder, required_action=excluded.required_action, metadata=tasks.metadata || excluded.metadata, updated_at=now()", [taskId, runId, visionerTaskId, toAgent, selectedFolder, JSON.stringify(body.read_scope || ["."]), JSON.stringify(body.edit_scope || []), JSON.stringify(body.execute_scope || []), requiredAction, JSON.stringify(body.acceptance_criteria || []), Number(body.max_retries || DEFAULT_MAX_RETRIES), JSON.stringify(metadata)])
+    await client.query("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values ($1,$2,$3,$4,1,$5,$6,'pending','intake','delegated_to_primary_planner',$7::jsonb,true) on conflict (handoff_id) do update set lifecycle_status='pending', payload=excluded.payload, spawn_required=true", [body.handoff_id || `handoff-${taskId}`, runId, taskId, visionerTaskId, fromAgent, toAgent, JSON.stringify({ ...body, run_id: runId, task_id: taskId, selected_folder: selectedFolder, from_agent: fromAgent, to_agent: toAgent, spawn_required: true })])
+    await client.query("insert into task_events(event_id, run_id, task_id, event_type, payload) values ($1,$2,$3,'common_inbox_imported',$4::jsonb) on conflict do nothing", [`evt-inbox-${requestId}`, runId, taskId, JSON.stringify({ request_id: requestId })])
+    await client.query("select pg_notify($1, $2)", [config.wakeupChannel, JSON.stringify({ event_type: "common_inbox_imported", task_id: taskId, role: toAgent, ts: Date.now() })])
+    await client.query("commit")
+  } catch (error) {
+    await client.query("rollback").catch(() => {})
+    throw error
+  }
+  return { run_id: runId, task_id: taskId }
+}
+
+async function importCommonInbox(client) {
+  await ensureInboxDirs()
+  await recoverStaleInboxProcessing()
+  const pendingRoot = path.join(inboxRoot, "pending")
+  const shards = (await fs.readdir(pendingRoot).catch(() => [])).filter((name) => /^[A-Fa-f0-9]{2}$/.test(name)).sort()
+  const imported = []
+  const failed = []
+  for (const shard of shards) {
+    if (imported.length + failed.length >= config.inboxImportLimit) break
+    const dir = path.join(pendingRoot, shard)
+    const files = (await fs.readdir(dir).catch(() => [])).filter((file) => file.endsWith(".json")).sort()
+    for (const file of files) {
+      if (imported.length + failed.length >= config.inboxImportLimit) break
+      const requestId = safeRequestId(file)
+      if (!requestId || shardForRequestId(requestId) !== shard.toLowerCase()) continue
+      const pendingFile = path.join(dir, file)
+      const processingFile = path.join(inboxRoot, "processing", shard, `${requestId}.pid-${process.pid}.json`)
+      try {
+        await moveInboxFile(pendingFile, processingFile)
+      } catch {
+        continue
+      }
+      let runId = "unknown"
+      try {
+        const result = await importInboxRequest(client, processingFile, requestId)
+        runId = result.run_id || runId
+        await moveInboxFile(processingFile, path.join(inboxRoot, "done", runId, `${requestId}.json`))
+        imported.push({ request_id: requestId, ...result })
+      } catch (error) {
+        try {
+          const body = JSON.parse(await fs.readFile(processingFile, "utf8"))
+          runId = safeRequestId(body.run_id) || "unknown"
+          await fs.writeFile(processingFile, JSON.stringify({ ...body, import_error: error.message, failed_at: new Date().toISOString() }, null, 2), "utf8")
+        } catch {}
+        await moveInboxFile(processingFile, path.join(inboxRoot, "failed", runId, `${requestId}.json`)).catch(() => {})
+        failed.push({ request_id: requestId, run_id: runId, error: error.message })
+      }
+    }
+  }
+  return { imported, failed }
+}
+
 async function poll() {
   const client = new Client({ connectionString: config.postgresUrl })
   await client.connect()
@@ -374,6 +498,7 @@ async function poll() {
     schedulerLocked = Boolean(lockResult.rows[0]?.locked)
     if (!schedulerLocked) return []
     await client.query("update scheduler_state set status='stale', updated_at=now() where scheduler_id <> $1 and status='running' and heartbeat_at < now() - ($2::text || ' seconds')::interval", [schedulerId, String(staleSchedulerSeconds)])
+    const inbox = await importCommonInbox(client)
     const reaped = await reapStale(client)
     const activeResult = await client.query("select role, count(*)::int as count from worker_processes where status in ('supervisor_spawned','running') and heartbeat_at > now() - interval '60 seconds' group by role")
     const roleActive = Object.fromEntries(activeResult.rows.map((row) => [row.role, row.count]))
@@ -398,7 +523,7 @@ async function poll() {
     if (!redisAcceleration.last_error && redisEvent?.error) redisAcceleration.last_error = redisEvent.error
     if (redisAcceleration.reachable === null && redisEvent?.reachable === false) redisAcceleration.reachable = false
     const state = { scheduler_id: schedulerId, status: "running", last_poll_at: new Date().toISOString(), global_concurrency: config.globalConcurrency, role_concurrency: config.roleConcurrency, launcher_configured: Boolean(config.launcherTemplate), source_of_truth: "postgres" }
-    await client.query("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ($1,'running',now(),now(),$2,$3::jsonb,$4::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [state.scheduler_id, config.globalConcurrency, JSON.stringify(config.roleConcurrency), JSON.stringify({ source_of_truth: "postgres", redis_acceleration: redisAcceleration, spawned, reaped, max_spawn_per_poll: config.maxSpawnPerPoll, default_max_retries: DEFAULT_MAX_RETRIES, action_bias: "bounded_parallel" })])
+    await client.query("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ($1,'running',now(),now(),$2,$3::jsonb,$4::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [state.scheduler_id, config.globalConcurrency, JSON.stringify(config.roleConcurrency), JSON.stringify({ source_of_truth: "postgres", runtime_home: runtimeHome(), common_inbox: inbox, redis_acceleration: redisAcceleration, spawned, reaped, max_spawn_per_poll: config.maxSpawnPerPoll, default_max_retries: DEFAULT_MAX_RETRIES, action_bias: "bounded_parallel" })])
     return spawned
   } finally {
     if (schedulerLocked) await client.query("select pg_advisory_unlock(hashtext('codefactory:scheduler:agent-orchestrator'))").catch(() => {})

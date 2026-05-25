@@ -18,13 +18,13 @@
   "scheduler": {
     "execution_transport": "scheduler",
     "receiver_claim_required_for_started": true,
-    "scheduler_script": "scheduler/scheduler_daemon.js",
+    "scheduler_script": "scheduler/scheduler_python.py",
     "handoff_router_script": "scheduler/handoff_router.js",
-    "worker_supervisor_script": "scheduler/worker_supervisor.js",
+    "worker_supervisor_script": "scheduler/worker_supervisor_python.py",
     "compose_file": "scheduler/docker-compose.postgres.yml",
     "selected_folder_env": "CODEFACTORY_SELECTED_FOLDER",
     "launcher_template_env": "CODEFACTORY_OPENCODE_WORKER_COMMAND",
-    "poll_ms_default": 5000,
+    "poll_ms_default": 30000,
     "heartbeat_ms_default": 30000,
     "lease_seconds_default": 300,
     "continuous_start_command": "node ~/.config/opencode/scheduler/handoff_router.js"

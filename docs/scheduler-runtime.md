@@ -26,16 +26,16 @@ The committed Kubernetes manifest is local/dev-only and uses Postgres trust auth
 
 ## Scheduler
 
-Start the lightweight scheduler daemon:
+Start the lightweight Python scheduler daemon:
 
 ```text
-node codefactory-platform/backend/scheduler_daemon.js
+python codefactory-platform/backend/scheduler_python.py
 ```
 
 For a global OpenCode install, use the mirrored scheduler script and point it at the selected project folder:
 
 ```text
-CODEFACTORY_SELECTED_FOLDER=. node ~/.config/opencode/scheduler/scheduler_daemon.js
+CODEFACTORY_SELECTED_FOLDER=. python ~/.config/opencode/scheduler/scheduler_python.py
 ```
 
 The global scheduler has a local/dev default database URL of `postgresql://codefactory@192.168.4.102:30432/codefactory`, matching the committed Kubernetes Postgres service. Override `CODEFACTORY_PG_URL` only when using a different database.
@@ -43,10 +43,10 @@ The global scheduler has a local/dev default database URL of `postgresql://codef
 Run it continuously in a separate terminal before or during a factory run:
 
 ```text
-node ~/.config/opencode/scheduler/scheduler_daemon.js
+python ~/.config/opencode/scheduler/scheduler_python.py
 ```
 
-The scheduler and handoff router read `tasks`, `handoffs`, `worker_processes`, and `scheduler_state` from PostgreSQL. File artifacts are not authoritative.
+The Python scheduler and handoff router read `tasks`, `handoffs`, `worker_processes`, and `scheduler_state` from PostgreSQL. File artifacts are not authoritative. By default, the Python scheduler polls every 30 seconds; override with `CODEFACTORY_PY_SCHEDULER_POLL_SECONDS` only for local diagnostics.
 
 Redis acceleration is enabled by default for local/dev with `CODEFACTORY_REDIS_URL=redis://192.168.4.102:30379` unless explicitly disabled with `CODEFACTORY_REDIS_ENABLED=0` (also accepts `false`, `no`, `off`, or `disabled`). Redis is Kubernetes-only for the shared local/dev setup and is deployed by `codefactory-platform/kubernetes/redis-dev.yaml` in the `codefactory-dev` namespace. Redis carries wakeup/event hints only. A task is successful only after PostgreSQL commits; scheduler claims, locks, retries, and recovery still happen in PostgreSQL. If Redis is down or misses an event, scheduler `LISTEN/NOTIFY` and polling continue to recover from PostgreSQL. `scheduler_state.metadata.redis_acceleration` reports `enabled`, `url_configured`, cheap `reachable` status when known, `last_error` after listener/publish failures, and `authoritative: false`.
 
@@ -55,9 +55,9 @@ Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override 
 ## Lifecycle
 
 1. Parent records an enqueue-only handoff/task with status `ready` and `started: false`.
-2. Scheduler polls role inboxes and concurrency limits.
+2. Python scheduler polls role inboxes and concurrency limits.
 3. Scheduler writes a deterministic worker prompt under the selected folder's `.agent-runtime/current/scheduler/prompts/`.
-4. Scheduler launches `codefactory-platform/backend/worker_supervisor.js`, a non-LLM wrapper.
+4. Scheduler launches `codefactory-platform/backend/worker_supervisor_python.py`, a non-LLM wrapper.
 5. The supervisor claims atomically, writes session/start artifact, and heartbeats task, attempt, worker, and edit-lock leases on a timer. The LLM worker must not call heartbeat tools.
 6. The LLM worker writes exactly one worker-outbox artifact under the selected folder's `.agent-runtime/current/worker-outbox/<task_id>.json` with `type=handoff|result|blocker`.
 7. The supervisor reads the worker-outbox artifact and performs PostgreSQL handoff/result/blocker mutation directly, avoiding LLM-owned heartbeat and core enqueue calls. If the exact expected outbox file is missing beyond `CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS`, the supervisor records a bounded `missing_handoff` retry/blocker instead of waiting indefinitely.

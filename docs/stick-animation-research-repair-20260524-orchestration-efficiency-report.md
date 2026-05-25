@@ -37,15 +37,15 @@ The run used an absolute selected folder for `StickAnimation`, which is correct 
 
 ## Backend Scheduler Behavior
 
-The backend scheduler polls PostgreSQL, claims ready tasks, writes worker prompts under the selected folder, and launches `worker_supervisor.js`. The supervisor owns heartbeat, lease extension, worker logs, and final PostgreSQL mutation from worker-outbox artifacts. The fixed behavior strengthens the boundary: no accepted cross-role handoff without declared artifacts, and missing handoff returns recovery to the parent owner.
+The backend scheduler polls PostgreSQL, claims ready tasks, writes worker prompts under the selected folder, and launches `worker_supervisor_python.py`. The supervisor owns heartbeat, lease extension, worker logs, and final PostgreSQL mutation from worker-outbox artifacts. The fixed behavior strengthens the boundary: no accepted cross-role handoff without declared artifacts, and missing handoff returns recovery to the parent owner.
 
 ## Validation Checklist
 
 - `python -m py_compile codefactory-platform/backend/app.py`
-- `node --check codefactory-platform/backend/scheduler_daemon.js`
+- `python -m py_compile codefactory-platform/backend/scheduler_python.py`
 - `node --check codefactory-platform/backend/redis_accelerator.js`
-- `node --check codefactory-platform/backend/runtime_watchdog.js`
-- `node --check codefactory-platform/backend/worker_supervisor.js`
+- `python -m py_compile codefactory-platform/backend/runtime_watchdog_python.py`
+- `python -m py_compile codefactory-platform/backend/worker_supervisor_python.py`
 - `node --check tools/validate_opencode_harness.js`
 - `node tools/sync_harness_mirrors.js`
 - `node tools/validate_opencode_harness.js`

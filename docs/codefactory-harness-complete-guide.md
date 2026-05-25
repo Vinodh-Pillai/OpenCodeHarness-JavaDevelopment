@@ -89,11 +89,11 @@ Important capabilities:
 
 This layer is implemented by:
 
-- `codefactory-platform/backend/scheduler_daemon.js`
-- `codefactory-platform/backend/worker_supervisor.js`
-- `codefactory-platform/backend/runtime_daemons.js`
+- `codefactory-platform/backend/scheduler_python.py`
+- `codefactory-platform/backend/worker_supervisor_python.py`
+- `codefactory-platform/backend/runtime_daemons.py`
 - `codefactory-platform/backend/handoff_router.js`
-- `codefactory-platform/backend/runtime_watchdog.js`
+- `codefactory-platform/backend/runtime_watchdog_python.py`
 
 The scheduler finds ready work in PostgreSQL, reserves it, creates a deterministic worker prompt, launches a worker supervisor, and lets the supervisor manage the OpenCode worker process. The LLM worker does not own leases, heartbeats, or final PostgreSQL mutations. It writes one worker-outbox artifact, and the supervisor validates and persists the result.
 
@@ -235,7 +235,7 @@ The scheduler lifecycle is:
 8. Scheduler skips tasks with active task locks.
 9. Scheduler reserves a task by setting `status='claimed'`, `worker_id`, `claim_id`, and `spawned_at`.
 10. Scheduler writes a deterministic prompt under `.agent-runtime/current/scheduler/prompts/`.
-11. Scheduler launches `worker_supervisor.js` detached from the scheduler loop.
+11. Scheduler launches `worker_supervisor_python.py` detached from the scheduler loop.
 12. Supervisor verifies selected folder and atomically transitions its reserved task to `running` using the matching `worker_id` and `claim_id`.
 13. Supervisor writes a session artifact.
 14. Supervisor starts heartbeats for task, attempt, locks, and worker process rows.
@@ -247,7 +247,7 @@ The scheduler lifecycle is:
 
 ## Scheduler Daemon
 
-The scheduler daemon is `codefactory-platform/backend/scheduler_daemon.js`.
+The scheduler daemon is `codefactory-platform/backend/scheduler_python.py`.
 
 Capabilities:
 
@@ -277,7 +277,7 @@ Important environment variables:
 
 ## Worker Supervisor
 
-The worker supervisor is `codefactory-platform/backend/worker_supervisor.js`.
+The worker supervisor is `codefactory-platform/backend/worker_supervisor_python.py`.
 
 The supervisor is intentionally non-LLM. It owns process and runtime mechanics so the LLM worker can focus on task reasoning.
 
@@ -483,7 +483,7 @@ Hot-path state mutations mark the mirror `sync_pending` rather than synchronousl
 
 ## Background Daemons
 
-Use `codefactory-platform/backend/runtime_daemons.js` to manage long-running harness daemons.
+Use `codefactory-platform/backend/runtime_daemons.py` to manage long-running harness daemons.
 
 The harness tracks daemon state in PostgreSQL through `scheduler_state` and exposes it in dashboard summaries.
 
@@ -639,16 +639,16 @@ python codefactory-platform/backend/runtime_bootstrap.py
 Start scheduler:
 
 ```text
-node codefactory-platform/backend/scheduler_daemon.js
+python codefactory-platform/backend/scheduler_python.py
 ```
 
 Manage daemons:
 
 ```text
-node codefactory-platform/backend/runtime_daemons.js status
-node codefactory-platform/backend/runtime_daemons.js start
-node codefactory-platform/backend/runtime_daemons.js restart
-node codefactory-platform/backend/runtime_daemons.js stop
+python codefactory-platform/backend/runtime_daemons.py status
+python codefactory-platform/backend/runtime_daemons.py start
+python codefactory-platform/backend/runtime_daemons.py restart
+python codefactory-platform/backend/runtime_daemons.py stop
 ```
 
 Generate dashboard status markdown:

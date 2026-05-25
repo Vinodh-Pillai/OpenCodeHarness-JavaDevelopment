@@ -4,15 +4,15 @@ const fsp = require("node:fs/promises")
 const path = require("node:path")
 const http = require("node:http")
 const { spawn, execFile } = require("node:child_process")
-const { root, selectedFolder, runtimeRoot, runtimeRelative } = require("./runtime_paths")
+const { root, selectedFolder, serviceRuntimeRoot, runtimeRelative } = require("./runtime_paths")
 
 const selectedFolderPath = selectedFolder()
-const runtimeDir = path.join(runtimeRoot(selectedFolderPath), "scheduler")
+const runtimeDir = path.join(serviceRuntimeRoot(), "scheduler")
 const logDir = path.join(runtimeDir, "logs")
 const pidFile = path.join(runtimeDir, "daemons.json")
 const backendScript = path.join(root, "codefactory-platform/backend/app.py")
-const schedulerScript = path.join(root, "codefactory-platform/backend/scheduler_daemon.js")
-const watchdogScript = path.join(root, "codefactory-platform/backend/runtime_watchdog.js")
+const schedulerScript = path.join(root, "codefactory-platform/backend/scheduler_python.py")
+const watchdogScript = path.join(root, "codefactory-platform/backend/runtime_watchdog_python.py")
 const restartSupervisorScript = path.join(root, "codefactory-platform/backend/restart_supervisor.js")
 const restartRequestFile = path.join(runtimeDir, "restart-request.json")
 const restartOpsDir = path.join(runtimeDir, "restart-ops")
@@ -122,10 +122,10 @@ async function listProcesses() {
 
 async function codefactoryDaemons() {
   const known = pidFileDaemons()
-  if (process.platform === "win32" || known.length) return known
+  if (known.length) return known
   const matched = (await listProcesses()).filter((proc) => {
     const command = proc.command.replaceAll("\\", "/")
-    return command.includes("codefactory-platform/backend/scheduler_daemon.js") || command.includes("codefactory-platform/backend/app.py") || command.includes("codefactory-platform/backend/runtime_watchdog.js")
+    return command.includes("codefactory-platform/backend/scheduler_python.py") || command.includes("codefactory-platform/backend/app.py") || command.includes("codefactory-platform/backend/runtime_watchdog_python.py")
   })
   if (matched.length) return matched
   return known
@@ -145,7 +145,7 @@ async function selectedProjectWorkers() {
   const harnessRoot = root.replaceAll("\\", "/")
   return (await listProcesses()).filter((proc) => {
     const command = proc.command.replaceAll("\\", "/")
-    return command.includes(harnessRoot) && command.includes("codefactory-platform/backend/worker_supervisor.js")
+    return command.includes(harnessRoot) && (command.includes("codefactory-platform/backend/worker_supervisor_python.py") || command.includes("codefactory-platform/backend/worker_supervisor.js"))
   })
 }
 
@@ -181,6 +181,10 @@ function spawnDaemon(command, args, name, env) {
   return proc
 }
 
+function spawnPythonDaemon(script, name, env) {
+  return spawnDaemon(process.platform === "win32" ? "py" : "python3", ["-u", script], name, env)
+}
+
 async function start() {
   await ensureDirs()
   const daemonEnv = { ...process.env, CODEFACTORY_SELECTED_FOLDER: selectedFolderPath }
@@ -191,15 +195,15 @@ async function start() {
     runtime_watchdog_pid: isAlive(existing.runtime_watchdog_pid) ? existing.runtime_watchdog_pid : null,
   }
   if (!active.backend_pid) {
-    const proc = spawnDaemon("python", [backendScript], "backend", daemonEnv)
+    const proc = spawnPythonDaemon(backendScript, "backend", daemonEnv)
     active.backend_pid = proc.pid
   }
   if (!active.agent_orchestrator_pid) {
-    const proc = spawnDaemon(process.execPath, [schedulerScript], "agent-orchestrator", daemonEnv)
+    const proc = spawnPythonDaemon(schedulerScript, "agent-orchestrator", daemonEnv)
     active.agent_orchestrator_pid = proc.pid
   }
   if (!active.runtime_watchdog_pid) {
-    const proc = spawnDaemon(process.execPath, [watchdogScript], "runtime-watchdog", daemonEnv)
+    const proc = spawnPythonDaemon(watchdogScript, "runtime-watchdog", daemonEnv)
     active.runtime_watchdog_pid = proc.pid
   }
   await fsp.writeFile(pidFile, JSON.stringify({ ...active, selected_folder: selectedFolderPath, updated_at: new Date().toISOString() }, null, 2))
@@ -213,22 +217,16 @@ async function launchSupervisor(action) {
   const opId = `${action}-${Date.now()}`
   const opFile = path.join(restartOpsDir, `${opId}.json`)
   await fsp.writeFile(opFile, JSON.stringify({ op_id: opId, action, status: "requested", requested_at: new Date().toISOString(), timeout_seconds: Math.ceil(restartTimeoutMs / 1000), stdout_log: runtimeRelative(path.join(logDir, `${opId}.stdout.log`), selectedFolderPath), stderr_log: runtimeRelative(path.join(logDir, `${opId}.stderr.log`), selectedFolderPath) }, null, 2))
-  if (process.platform === "win32") {
-    const ps = [
-      `$env:CODEFACTORY_SELECTED_FOLDER = ${JSON.stringify(selectedFolderPath)}`,
-      `$p = Start-Process -FilePath ${JSON.stringify(process.execPath)} -ArgumentList @(${JSON.stringify(restartSupervisorScript)}, '--op-file', ${JSON.stringify(opFile)}, '--action', ${JSON.stringify(action)}) -WorkingDirectory ${JSON.stringify(root)} -WindowStyle Hidden -PassThru`,
-      "$p.Id",
-    ].join("; ")
-    const out = await execFileBounded("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], 5000)
-    const supervisorPid = Number(String(out).trim().split(/\r?\n/).pop()) || null
-    await fsp.writeFile(opFile, JSON.stringify({ op_id: opId, action, status: "supervisor_spawned", supervisor_pid: supervisorPid, requested_at: new Date().toISOString(), timeout_seconds: Math.ceil(restartTimeoutMs / 1000), stdout_log: runtimeRelative(path.join(logDir, `${opId}.stdout.log`), selectedFolderPath), stderr_log: runtimeRelative(path.join(logDir, `${opId}.stderr.log`), selectedFolderPath), launcher: "powershell-start-process-hidden" }, null, 2))
-    console.log(JSON.stringify({ ok: true, action, launcher: "powershell-start-process-hidden", supervisor_pid: supervisorPid, op_id: opId, op_file: path.relative(root, opFile).replaceAll("\\", "/"), timeout_seconds: Math.ceil(restartTimeoutMs / 1000) }, null, 2))
-    return
-  }
-  const proc = spawn(process.execPath, [restartSupervisorScript, "--op-file", opFile, "--action", action], { cwd: root, detached: true, windowsHide: true, stdio: "ignore", env: { ...process.env, CODEFACTORY_SELECTED_FOLDER: selectedFolderPath } })
+  const isWindows = process.platform === "win32" && process.env.CODEFACTORY_DAEMON_POWERSHELL_CHILD !== "1"
+  const command = isWindows ? "powershell.exe" : process.execPath
+  const args = isWindows
+    ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(root, "codefactory-platform/backend/runtime_daemons.ps1"), "-Action", action, "-OpFile", opFile]
+    : [restartSupervisorScript, "--op-file", opFile, "--action", action]
+  const proc = spawn(command, args, { cwd: root, detached: true, windowsHide: true, stdio: "ignore", env: { ...process.env, CODEFACTORY_SELECTED_FOLDER: selectedFolderPath } })
   proc.unref()
-  await fsp.writeFile(opFile, JSON.stringify({ op_id: opId, action, status: "supervisor_spawned", supervisor_pid: proc.pid, requested_at: new Date().toISOString(), timeout_seconds: Math.ceil(restartTimeoutMs / 1000), stdout_log: runtimeRelative(path.join(logDir, `${opId}.stdout.log`), selectedFolderPath), stderr_log: runtimeRelative(path.join(logDir, `${opId}.stderr.log`), selectedFolderPath), launcher: "node-detached" }, null, 2))
-  console.log(JSON.stringify({ ok: true, action, launcher: "node-detached", supervisor_pid: proc.pid, op_id: opId, op_file: path.relative(root, opFile).replaceAll("\\", "/"), timeout_seconds: Math.ceil(restartTimeoutMs / 1000) }, null, 2))
+  const launcher = isWindows ? "powershell" : "node-detached"
+  await fsp.writeFile(opFile, JSON.stringify({ op_id: opId, action, status: "supervisor_spawned", supervisor_pid: proc.pid, requested_at: new Date().toISOString(), timeout_seconds: Math.ceil(restartTimeoutMs / 1000), stdout_log: runtimeRelative(path.join(logDir, `${opId}.stdout.log`), selectedFolderPath), stderr_log: runtimeRelative(path.join(logDir, `${opId}.stderr.log`), selectedFolderPath), launcher }, null, 2))
+  console.log(JSON.stringify({ ok: true, action, launcher, supervisor_pid: proc.pid, op_id: opId, op_file: path.relative(root, opFile).replaceAll("\\", "/"), timeout_seconds: Math.ceil(restartTimeoutMs / 1000) }, null, 2))
 }
 
 function requestBackendHealth() {
@@ -240,6 +238,16 @@ function requestBackendHealth() {
     req.on("timeout", () => req.destroy(new Error("backend readiness timeout")))
     req.on("error", reject)
   })
+}
+
+async function bootstrap() {
+  await ensureDirs()
+  const health = await waitForReadiness()
+  if (health.ok) {
+    console.log(JSON.stringify({ ok: true, action: "bootstrap", already_running: true, readiness: health, runtime_home: path.dirname(path.dirname(runtimeDir)) }, null, 2))
+    return
+  }
+  await launchSupervisor("start")
 }
 
 async function waitForReadiness() {
@@ -280,6 +288,11 @@ async function status() {
   await ensureDirs()
   const pids = readJson(pidFile, {})
   console.log(JSON.stringify({ ok: true, pid_file: pids, matching_processes: await codefactoryDaemons(), matching_worker_processes: await selectedProjectWorkers(), selected_folder: selectedFolderPath }, null, 2))
+}
+
+async function service(action) {
+  console.log(JSON.stringify({ ok: false, action, deprecated: true, error: "Windows Task Scheduler integration is disabled. Use `python codefactory-platform/backend/runtime_daemons.py start` or backend bootstrap; the backend scheduler owns polling and recovery." }, null, 2))
+  process.exitCode = 2
 }
 
 async function requestRestart() {
@@ -349,18 +362,23 @@ async function restartChild(opFile) {
 }
 
 const action = process.argv[2]
-if (!["start", "stop", "restart", "restart-async", "restart-child", "status", "request-restart"].includes(action)) {
-  console.error("usage: node codefactory-platform/backend/runtime_daemons.js <start|stop|restart|restart-async|status|request-restart>")
+if (!["start", "bootstrap", "stop", "restart", "restart-async", "restart-child", "status", "request-restart", "service-install", "service-uninstall", "service-status", "service-start"].includes(action)) {
+  console.error("usage: python codefactory-platform/backend/runtime_daemons.py <start|bootstrap|stop|restart|restart-async|status|request-restart|service-install|service-uninstall|service-status|service-start>")
   process.exit(2)
 }
 
 ;(async () => {
   if (action === "start") await launchSupervisor("start")
+  if (action === "bootstrap") await bootstrap()
   if (action === "stop") await stop()
   if (action === "restart") await restartAndWait()
   if (action === "restart-async") await restartAsync()
   if (action === "restart-child") await restartChild(process.argv[3])
   if (action === "status") await status()
   if (action === "request-restart") await requestRestart()
+  if (action === "service-install") await service("service-install")
+  if (action === "service-uninstall") await service("service-uninstall")
+  if (action === "service-status") await service("service-status")
+  if (action === "service-start") await service("service-start")
   setImmediate(() => process.exit(0))
 })().catch((error) => { console.error(error.stack || error.message); setImmediate(() => process.exit(1)) })

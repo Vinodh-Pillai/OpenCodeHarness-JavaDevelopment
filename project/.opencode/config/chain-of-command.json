@@ -286,6 +286,12 @@
       "to_workflow_stage": "team_lld"
     },
     {
+      "from_role": "principal-engineer",
+      "to_role": "staff-engineer",
+      "from_workflow_stage": "principal_technical_review",
+      "to_workflow_stage": "developer_ready_story"
+    },
+    {
       "from_role": "staff-engineer",
       "to_role": "developer",
       "from_workflow_stage": "principal_technical_review",

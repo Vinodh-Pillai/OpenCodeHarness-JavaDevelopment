@@ -6,9 +6,9 @@ Long-running harness services and workers must be started in the background and 
 
 ## Required Pattern
 
-- On Windows, invoke daemon `start` or `restart` only through a nonblocking PowerShell-launched Node manager: `powershell -NoProfile -ExecutionPolicy Bypass -File codefactory-platform/backend/runtime_daemons.ps1 -Action start|restart` or `node codefactory-platform/backend/runtime_daemons.js start|restart`, which must immediately spawn that PowerShell launcher and return `{ launcher: "powershell" }`.
+- On Windows, invoke daemon `start` or `restart` through the Python daemon manager: `python codefactory-platform/backend/runtime_daemons.py start|restart`, or through `powershell -NoProfile -ExecutionPolicy Bypass -File codefactory-platform/backend/runtime_daemons.ps1 -Action start|restart` when PowerShell wrapping is required.
 - Treat `start` or `restart` as successful when the launcher returns `helper_pid`; do not wait for daemon stdout and do not rerun it repeatedly because the terminal appears quiet.
-- After start or restart, verify with `node codefactory-platform/backend/runtime_daemons.js status` and `GET /api/scheduler`.
+- After start or restart, verify with `python codefactory-platform/backend/runtime_daemons.py status` and `GET /api/scheduler`.
 - Diagnose failures from daemon status, backend API responses, and logs under `project/.agent-runtime/current/scheduler/logs/`.
 - For worker agents, read stdout/stderr log files or `/api/logs?worker_id=<id>&stream=stdout|stderr`; do not push stdio into PostgreSQL just to display it.
 

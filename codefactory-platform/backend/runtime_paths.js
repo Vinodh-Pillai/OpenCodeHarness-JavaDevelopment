@@ -3,16 +3,37 @@ const path = require("node:path")
 
 const root = path.resolve(__dirname, "../..")
 
+function defaultRuntimeHome() {
+  if (process.env.CODEFACTORY_RUNTIME_HOME) return path.resolve(process.env.CODEFACTORY_RUNTIME_HOME)
+  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || process.cwd(), "AppData", "Local"), "CodeFactory")
+  return path.join(process.env.XDG_STATE_HOME || path.join(process.env.HOME || process.cwd(), ".local", "state"), "codefactory")
+}
+
+function runtimeHome() {
+  return defaultRuntimeHome()
+}
+
 function selectedFolder(value = process.env.CODEFACTORY_SELECTED_FOLDER) {
   return path.resolve(value || process.cwd() || process.env.CODEFACTORY_SELECTED_FOLDER)
 }
 
 function runtimeRoot(value = process.env.CODEFACTORY_SELECTED_FOLDER) {
-  return path.join(selectedFolder(value), ".agent-runtime", "current")
+  if (process.env.CODEFACTORY_RUN_ID) return runRuntimeRoot(process.env.CODEFACTORY_RUN_ID)
+  return serviceRuntimeRoot()
+}
+
+function serviceRuntimeRoot() {
+  return path.join(runtimeHome(), "service")
+}
+
+function runRuntimeRoot(runId) {
+  const safeRunId = String(runId || "unknown").replace(/[^A-Za-z0-9_.-]/g, "-")
+  return path.join(runtimeHome(), "runs", safeRunId)
 }
 
 function runtimeRelative(file, value = process.env.CODEFACTORY_SELECTED_FOLDER) {
-  return path.relative(selectedFolder(value), file).replaceAll("\\", "/")
+  const base = process.env.CODEFACTORY_RUN_ID ? runRuntimeRoot(process.env.CODEFACTORY_RUN_ID) : runtimeRoot(value)
+  return path.relative(base, file).replaceAll("\\", "/")
 }
 
 function ensureRuntimeDirs(value = process.env.CODEFACTORY_SELECTED_FOLDER) {
@@ -43,4 +64,4 @@ function killProcessTree(pid) {
   }
 }
 
-module.exports = { root, selectedFolder, runtimeRoot, runtimeRelative, ensureRuntimeDirs, killProcessTree }
+module.exports = { root, selectedFolder, runtimeHome, serviceRuntimeRoot, runRuntimeRoot, runtimeRoot, runtimeRelative, ensureRuntimeDirs, killProcessTree }

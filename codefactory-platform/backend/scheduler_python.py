@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import psycopg
+from psycopg.rows import dict_row
+
+from runtime_paths import ROOT, run_runtime_root, service_runtime_root, safe_name
+
+
+RUNTIME = service_runtime_root()
+PROMPT_DIR = RUNTIME / "scheduler" / "prompts"
+PROJECT_REGISTRY = RUNTIME / "project-registry.json"
+POSTGRES_URL = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@192.168.4.102:30432/codefactory"
+POLL_SECONDS = int(os.environ.get("CODEFACTORY_PY_SCHEDULER_POLL_SECONDS") or os.environ.get("CODEFACTORY_SCHEDULER_POLL_SECONDS") or "30")
+GLOBAL_CONCURRENCY = int(os.environ.get("CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY") or "8")
+MAX_SPAWN_PER_POLL = int(os.environ.get("CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL") or str(GLOBAL_CONCURRENCY))
+DEFAULT_MAX_RETRIES = int(os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or "10")
+
+ROLE_CONCURRENCY = {
+    "primary-planner": 2,
+    "principal-product-owner": 2,
+    "principal-planner": 3,
+    "principal-engineer": 3,
+    "pir-initiator": 2,
+    "product-owner": 2,
+    "staff-engineer": 3,
+    "developer": 4,
+    "code-reviewer": 3,
+    "tester": 3,
+    "ui-tester": 2,
+    "security-reviewer": 2,
+    "database-reviewer": 2,
+    "integration-agent": 2,
+    "release-agent": 1,
+    "runtime-maintainer": 1,
+}
+try:
+    ROLE_CONCURRENCY.update(json.loads(os.environ.get("CODEFACTORY_SCHEDULER_ROLE_CONCURRENCY") or "{}"))
+except Exception:
+    pass
+
+NEXT_ROLE_BY_ROLE = {
+    "primary-planner": "principal-product-owner",
+    "principal-product-owner": "principal-planner",
+    "principal-planner": "principal-engineer",
+    "principal-engineer": "pir-initiator or staff-engineer, depending on the approved technical stage",
+    "pir-initiator": "product-owner",
+    "product-owner": "staff-engineer, principal-product-owner, principal-engineer, or visioner only when allowed by the route contract",
+    "staff-engineer": "developer, code-reviewer, product-owner, or principal-engineer only when allowed by the route contract",
+    "developer": "staff-engineer, code-reviewer, tester, or ui-tester only when allowed by the route contract",
+    "code-reviewer": "developer or staff-engineer",
+    "tester": "developer, ui-tester, product-owner, or test-lead",
+    "ui-tester": "developer, product-owner, or test-lead",
+}
+
+ROUTE_HINT_BY_ROLE_AND_STAGE = {
+    "staff-engineer": {
+        "team_lld": "principal-engineer with workflow_stage=team_lld and next_workflow_stage=principal_technical_review; do not hand directly to developer from team_lld",
+        "principal_technical_review": "developer with workflow_stage=developer_ready_story and next_workflow_stage=implementation, or product-owner if story context must be revised",
+        "staff_implementation_review": "code-reviewer with workflow_stage=staff_implementation_review and next_workflow_stage=code_review when implementation review passes; otherwise developer with next_workflow_stage=implementation",
+    },
+    "developer": {
+        "developer_ready_story": "staff-engineer with workflow_stage=implementation and next_workflow_stage=staff_implementation_review after implementation evidence is written; do not hand directly to code-reviewer from initial implementation",
+        "implementation": "staff-engineer with workflow_stage=implementation and next_workflow_stage=staff_implementation_review after implementation evidence is written; use tester/ui-tester only for valid defect loops after review/test stages",
+        "code_review": "tester with workflow_stage=code_review and next_workflow_stage=functional_test when code review is accepted and no source edits are made; staff-engineer with workflow_stage=implementation and next_workflow_stage=staff_implementation_review only after code-review fixes are completed; do not hand off to developer itself",
+    },
+    "code-reviewer": {"code_review": "developer with workflow_stage=code_review and next_workflow_stage=implementation; do not return to staff_implementation_review because that is the prior stage"},
+    "tester": {"functional_test": "ui-tester with workflow_stage=functional_test and next_workflow_stage=ui_ux_test when functional validation passes; product-owner closure happens after ui_ux_test"},
+}
+
+
+def connect():
+    return psycopg.connect(POSTGRES_URL, row_factory=dict_row)
+
+
+def safe_artifact_stem(value, max_length=80):
+    text = safe_name(value, "artifact")
+    if len(text) <= max_length:
+        return text
+    digest = hashlib.sha256(text.encode()).hexdigest()[:12]
+    return f"{text[: max(12, max_length - len(digest) - 1)]}-{digest}"
+
+
+def resolve_selected_folder(value):
+    if not value:
+        raise RuntimeError("selected_folder is required")
+    text = str(value)
+    path = Path(text)
+    if path.is_absolute():
+        resolved = path.resolve()
+        if not resolved.is_dir():
+            raise RuntimeError(f"selected_folder does not exist or is not a directory: {resolved}")
+        return resolved
+    try:
+        registry = json.loads(PROJECT_REGISTRY.read_text(encoding="utf-8"))
+        registered = registry.get("projects", {}).get(text, {}).get("path") or registry.get(text)
+        if registered:
+            resolved = Path(registered).resolve()
+            if not resolved.is_dir():
+                raise RuntimeError(f"registered selected_folder does not exist or is not a directory: {resolved}")
+            return resolved
+    except Exception:
+        pass
+    if text == ".":
+        raise RuntimeError("selected_folder '.' is not valid in persisted scheduler tasks; enqueue the canonical selected project path")
+    resolved = (ROOT / text).resolve()
+    if resolved.is_dir():
+        return resolved
+    raise RuntimeError(f"selected_folder must be absolute or registered alias: {text}")
+
+
+def task_category(task):
+    metadata = task.get("metadata") or {}
+    if metadata.get("task_category"):
+        return metadata["task_category"]
+    role = task.get("role")
+    if role in {"visioner", "primary-planner", "principal-product-owner", "principal-planner", "pir-initiator", "product-owner"}:
+        return "planning"
+    if role in {"principal-engineer", "staff-engineer"}:
+        return "architecture_review"
+    if role == "developer":
+        return "implementation"
+    if role in {"tester", "ui-tester", "test-lead", "e2e-runner"}:
+        return "functional_test"
+    if role in {"code-reviewer", "security-reviewer", "database-reviewer", "integration-agent"}:
+        return "review"
+    if role == "release-agent":
+        return "release_validation"
+    return "runtime_maintenance"
+
+
+def next_role_hint(task):
+    role = task.get("role") or ""
+    stage = task.get("workflow_stage") or ""
+    next_stage = task.get("next_workflow_stage") or stage
+    return ROUTE_HINT_BY_ROLE_AND_STAGE.get(role, {}).get(stage) or ROUTE_HINT_BY_ROLE_AND_STAGE.get(role, {}).get(next_stage) or NEXT_ROLE_BY_ROLE.get(role) or "the next role allowed by chain-of-command.json"
+
+
+def build_prompt(task, resolved_selected_folder):
+    category = task_category(task)
+    safe_task_id = safe_artifact_stem(task["task_id"])
+    outbox_path = f"worker-outbox/{safe_task_id}.json"
+    task_packet = {
+        "required_action": task.get("required_action") or "",
+        "acceptance_criteria": task.get("acceptance_criteria") or [],
+        "read_scope": task.get("read_scope") or [],
+        "edit_scope": task.get("edit_scope") or [],
+        "execute_scope": task.get("execute_scope") or [],
+    }
+    if category in {"route_only", "planning_route"}:
+        return "\n".join([
+            "CodeFactory route-only worker bootstrap.",
+            "context_mode: route_only_fast_path",
+            f"task_id: {task['task_id']}",
+            f"role: {task['role']}",
+            f"selected_folder: {task.get('selected_folder')}",
+            f"run_id: {task['run_id']}",
+            f"worker_outbox_path: {outbox_path}",
+            f"next_role_hint: {next_role_hint(task)}",
+            f"task_packet: {json.dumps(task_packet)}",
+            "Do not read application source, do not plan, do not call runtime/orchestration tools.",
+            "Immediately write exactly one worker-outbox JSON with type=handoff, next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true.",
+            "Finish after worker_outbox_path exists. The supervisor will mutate PostgreSQL and launch the receiver.",
+        ])
+    return "\n".join([
+        "CodeFactory scheduler worker bootstrap.",
+        "context_mode: slim",
+        f"task_category: {category}",
+        f"task_id: {task['task_id']}",
+        f"role: {task['role']}",
+        "worker_runner_agent: build",
+        f"delegate_role: {task['role']}",
+        f"selected_folder: {task.get('selected_folder')}",
+        f"resolved_selected_folder: {resolved_selected_folder}",
+        f"run_id: {task['run_id']}",
+        "runtime_reference: postgres tasks/handoffs tables",
+        f"artifact_mirror_root: {run_runtime_root(task['run_id']).as_posix()}",
+        "Runtime artifact paths are relative to the run runtime root. Source paths remain relative to the selected application folder.",
+        "Treat selected_folder as project-relative context only. Use resolved_selected_folder only as process cwd/display context; do not put absolute paths in worker-outbox JSON, handoff payloads, artifacts, read_scope, edit_scope, or execute_scope.",
+        f"startup_receipt_path: sessions/{safe_task_id}/{task['role']}.startup.json",
+        "The worker_supervisor has already claimed this DB task before launching you.",
+        "Supervisor owns heartbeat, lease extension, and output-based progress detection. Do not call heartbeat tools.",
+        "Do not call cf_runtime_enqueue_task from this worker. Core delegation is handled by worker_supervisor after it reads your worker-outbox artifact.",
+        f"worker_outbox_path: {outbox_path}",
+        f"next_role_hint: {next_role_hint(task)}",
+        f"task_packet: {json.dumps(task_packet)}",
+        "Mandatory first action after reading this prompt: write startup_receipt_path JSON before any directory reads, source reads, analysis, planning, or tool calls.",
+        f"Write exactly one worker-outbox JSON artifact at {outbox_path} before exit. Do not reuse, edit, rename, or infer from any other worker-outbox file.",
+        "The worker-outbox JSON must include type=handoff to continue to the next role, type=result only for true terminal product/mission closure evidence, or type=blocker for a safe stop.",
+        "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true unless this is a parent-return handoff.",
+        f"For {task['role']} work, follow this exact route hint when applicable: {next_role_hint(task)}. Do not mark done while delegated work remains.",
+        "Finish only after worker_outbox_path exists and contains valid JSON. The supervisor will mutate PostgreSQL and enqueue the next task deterministically.",
+    ])
+
+
+def active_counts(conn):
+    rows = conn.execute("select role, count(*) as count from tasks where status in ('claimed','running') group by role").fetchall()
+    role_counts = {row["role"]: int(row["count"]) for row in rows}
+    total = sum(role_counts.values())
+    return total, role_counts
+
+
+def windows_creationflags():
+    if os.name != "nt":
+        return 0
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+
+
+def spawn_worker(conn, task):
+    safe_task_id = safe_artifact_stem(task["task_id"])
+    worker_id = safe_name(f"worker-{safe_task_id}-{uuid.uuid4()}")
+    claim_id = safe_name(f"claim-{safe_task_id}-{uuid.uuid4()}")
+    reserved = conn.execute("update tasks set status='claimed', claim_id=%s, worker_id=%s, spawned_at=coalesce(spawned_at, now()), updated_at=now() where task_id=%s and role=%s and status in ('ready','retrying') and claim_id is null returning *", [claim_id, worker_id, task["task_id"], task["role"]]).fetchone()
+    if not reserved:
+        return None
+    task = dict(reserved)
+    worker_cwd = resolve_selected_folder(task["selected_folder"])
+    task_runtime = run_runtime_root(task["run_id"])
+    prompt_dir = task_runtime / "scheduler" / "prompts"
+    outbox_dir = task_runtime / "worker-outbox"
+    prompt_dir.mkdir(parents=True, exist_ok=True)
+    outbox_dir.mkdir(parents=True, exist_ok=True)
+    prompt_path = prompt_dir / f"{safe_task_id}-{task['role']}.md"
+    for existing in prompt_dir.glob(f"*-{task['role']}.md"):
+        if existing != prompt_path:
+            existing.unlink(missing_ok=True)
+    (outbox_dir / f"{safe_task_id}.json").unlink(missing_ok=True)
+    prompt_path.write_text(build_prompt(task, worker_cwd), encoding="utf-8")
+    supervisor = Path(os.environ.get("CODEFACTORY_WORKER_SUPERVISOR") or (ROOT / "codefactory-platform" / "backend" / "worker_supervisor_python.py"))
+    argv = [sys.executable, str(supervisor), "--task_id", task["task_id"], "--role", task["role"], "--worker_id", worker_id, "--claim_id", claim_id, "--selected_folder", task["selected_folder"], "--prompt_file", str(prompt_path), "--worker_cwd", str(worker_cwd), "--run_id", task["run_id"]]
+    prompt_relative = prompt_path.relative_to(task_runtime).as_posix()
+    conn.execute("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, command, status, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,'supervisor_spawned',%s::jsonb) on conflict (worker_id) do update set status='supervisor_spawned', metadata=excluded.metadata", [worker_id, task["run_id"], task["task_id"], task["role"], task["selected_folder"], json.dumps(argv), json.dumps({"heartbeat_owner": "worker_supervisor_python", "supervisor_pid": None, "prompt_path": prompt_relative, "prompt_file": str(prompt_path), "resolved_selected_folder": str(worker_cwd), "runtime_root": str(task_runtime), "visioner_task_id": task.get("visioner_task_id"), "iteration": task.get("iteration") or 1})])
+    env = {**os.environ, "CODEFACTORY_SELECTED_FOLDER": str(worker_cwd), "CODEFACTORY_RUN_ID": task["run_id"]}
+    proc = subprocess.Popen(argv, cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, creationflags=windows_creationflags(), close_fds=True)
+    conn.execute("update worker_processes set pid=%s, heartbeat_at=now() where worker_id=%s", [proc.pid, worker_id])
+    return {"worker_id": worker_id, "task_id": task["task_id"], "role": task["role"], "pid": proc.pid}
+
+
+def reap_stale(conn):
+    conn.execute("update task_locks set status='stale' where status='active' and coalesce(lease_expires_at, now() - interval '1 second') <= now()")
+    rows = conn.execute("select * from tasks where (status in ('claimed','running') and lease_expires_at is not null and lease_expires_at < now()) or (status='claimed' and lease_expires_at is null and updated_at < now() - interval '60 seconds')").fetchall()
+    for task in rows:
+        context = {"failure_class": "stuck_subagent", "summary": "lease expired without recent heartbeat", "recommended_strategy": "restart with prior attempt context"}
+        conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values (%s,%s,%s,%s,'stuck_subagent',%s,%s,%s,'[]'::jsonb) on conflict do nothing", [f"failure-{task['task_id']}-{int(time.time()*1000)}", task["run_id"], task["task_id"], task.get("attempt") or 0, context["summary"], task.get("heartbeat_at"), context["recommended_strategy"]])
+        if int(task.get("attempt") or 0) < int(task.get("max_retries") or DEFAULT_MAX_RETRIES):
+            conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(context), task["task_id"]])
+        else:
+            conn.execute("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(context), task["task_id"]])
+
+
+def poll_once():
+    with connect() as conn:
+        conn.execute("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, metadata, updated_at) values ('agent-orchestrator','running',now(),now(),%s::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), metadata=excluded.metadata, updated_at=now()", [json.dumps({"poll_seconds": POLL_SECONDS, "implementation": "python", "source_of_truth": "postgres"})])
+        reap_stale(conn)
+        total, roles = active_counts(conn)
+        capacity = max(0, GLOBAL_CONCURRENCY - total)
+        spawned = []
+        if capacity:
+            tasks = conn.execute("select * from tasks where status in ('ready','retrying') and spawn_required=true order by created_at limit %s", [min(MAX_SPAWN_PER_POLL, capacity)]).fetchall()
+            for task in tasks:
+                role = task["role"]
+                if roles.get(role, 0) >= int(ROLE_CONCURRENCY.get(role, 1)):
+                    continue
+                result = spawn_worker(conn, dict(task))
+                if result:
+                    spawned.append(result)
+                    roles[role] = roles.get(role, 0) + 1
+                    total += 1
+                    if len(spawned) >= MAX_SPAWN_PER_POLL or total >= GLOBAL_CONCURRENCY:
+                        break
+        conn.commit()
+        return spawned
+
+
+def main():
+    (RUNTIME / "scheduler" / "logs").mkdir(parents=True, exist_ok=True)
+    log = RUNTIME / "scheduler" / "logs" / "agent-orchestrator-python.log"
+    once = "--once" in sys.argv
+    while True:
+        try:
+            spawned = poll_once()
+            log.write_text(log.read_text(encoding="utf-8") + f"[scheduler_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} spawned={len(spawned)}\n" if log.exists() else f"[scheduler_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} spawned={len(spawned)}\n", encoding="utf-8")
+        except Exception as error:
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(f"[scheduler_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} error={error}\n")
+        if once:
+            break
+        time.sleep(POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    main()

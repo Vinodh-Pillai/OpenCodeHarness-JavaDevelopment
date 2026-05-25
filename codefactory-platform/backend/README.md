@@ -9,6 +9,26 @@ $env:CODEFACTORY_API_TOKEN="dev-token"
 python codefactory-platform/backend/app.py
 ```
 
+## Backend Runtime
+
+Task Scheduler is not used. Start the backend/scheduler/watchdog through the daemon manager, or let Visioner/bootstrap start the backend when it is stopped:
+
+```powershell
+python codefactory-platform/backend/runtime_daemons.py start
+python codefactory-platform/backend/runtime_daemons.py bootstrap
+python codefactory-platform/backend/runtime_daemons.py status
+```
+
+The daemon manager returns immediately after spawning background processes. `bootstrap` first checks backend health and starts the runtime only when the backend is stopped, which is the intended Visioner/harness entrypoint behavior. Service PID/log state lives under `CODEFACTORY_RUNTIME_HOME` or the default user-local runtime home.
+
+`CODEFACTORY_RUNTIME_HOME` defaults to `%LOCALAPPDATA%\CodeFactory` on Windows and `~/.local/state/codefactory` on Linux/macOS.
+
+The scheduler also imports durable common inbox requests from:
+
+`<runtime-home>/inbox/pending/<shard>/<request_id>.json`
+
+Imported request files move to `processing/<shard>/<request_id>.pid-<pid>.json`, then `done/<run_id>/<request_id>.json` or `failed/<run_id-or-unknown>/<request_id>.json`. Runtime artifacts are stored under `runs/<run_id>`.
+
 Tools should set:
 
 ```powershell
@@ -20,13 +40,13 @@ $env:CODEFACTORY_API_TOKEN="dev-token"
 
 The OpenCode harness runs in PostgreSQL-backed mode. Runtime tools call the backend API, and the backend persists accepted async events in the `runtime_outbox_events` table.
 
-The backend also writes local mirror artifacts for human inspection, including:
+The backend also writes local mirror artifacts for human inspection under the common runtime home, including:
 
-`.agent-runtime/current/dashboard/task-matrix.json`
+`runs/<run_id>/dashboard/task-matrix.json`
 
 ## PostgreSQL Contract
 
-`schema.sql` defines the PostgreSQL runtime tables. PostgreSQL is required for scheduler/runtime operation; `.agent-runtime/current` is a mirror for dashboard, session, prompt, and log evidence only.
+`schema.sql` defines the PostgreSQL runtime tables. PostgreSQL is required for scheduler/runtime operation; `CODEFACTORY_RUNTIME_HOME/runs/<run_id>` is a mirror for dashboard, session, prompt, and log evidence only.
 
 ## Optional Redis Acceleration
 

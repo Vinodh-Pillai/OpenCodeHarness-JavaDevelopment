@@ -34,8 +34,8 @@ The exploration considered patterns from:
 
 The exploration also used local harness sources:
 
-- `codefactory-platform/backend/scheduler_daemon.js`
-- `codefactory-platform/backend/worker_supervisor.js`
+- `codefactory-platform/backend/scheduler_python.py`
+- `codefactory-platform/backend/worker_supervisor_python.py`
 - `codefactory-platform/backend/app.py`
 - `codefactory-platform/backend/schema.sql`
 - `project/.opencode/config/chain-of-command.json`
@@ -60,7 +60,7 @@ Influence on the harness:
 
 Concrete changes:
 
-- `codefactory-platform/backend/worker_supervisor.js` validates outbox handoff role/stage routes before DB mutation.
+- `codefactory-platform/backend/worker_supervisor_python.py` validates outbox handoff role/stage routes before DB mutation.
 - `project/.opencode/schemas/task-packet.schema.json` now requires scheduler enqueue.
 - `project/.opencode/schemas/shard-rollup.schema.json` now requires scheduler enqueue and declares scheduler transport.
 - `tools/validate_opencode_harness.js` validates these route/transport constraints.
@@ -78,11 +78,11 @@ Influence on the harness:
 
 Concrete changes:
 
-- `worker_supervisor.js` transaction-wraps worker-outbox DB changes.
-- `worker_supervisor.js` handles malformed outbox as bounded `missing_handoff` recovery.
-- `worker_supervisor.js` prevents watcher/main-exit double-processing.
-- `worker_supervisor.js` releases locks on handoff/result/blocker/failure paths.
-- `worker_supervisor.js` prevents duplicate handoffs from resurrecting active/done work or reopening processed handoffs.
+- `worker_supervisor_python.py` transaction-wraps worker-outbox DB changes.
+- `worker_supervisor_python.py` handles malformed outbox as bounded `missing_handoff` recovery.
+- `worker_supervisor_python.py` prevents watcher/main-exit double-processing.
+- `worker_supervisor_python.py` releases locks on handoff/result/blocker/failure paths.
+- `worker_supervisor_python.py` prevents duplicate handoffs from resurrecting active/done work or reopening processed handoffs.
 
 ### Event Wakeups Are Faster Than Polling Alone
 
@@ -96,9 +96,9 @@ Influence on the harness:
 
 Concrete changes:
 
-- `scheduler_daemon.js` listens on `codefactory_scheduler_wakeup`.
+- `scheduler_python.py` polls PostgreSQL every 30 seconds and may consume scheduler wakeup hints when enabled.
 - `app.py` notifies scheduler on enqueue/requeue.
-- `worker_supervisor.js` notifies scheduler when worker outbox creates downstream work or retryable work.
+- `worker_supervisor_python.py` records downstream work in PostgreSQL for the scheduler to pick up on the next poll.
 - Polling remains fallback through `CODEFACTORY_SCHEDULER_POLL_MS`.
 
 ### Bounded Parallel Crews Need Backpressure
@@ -114,12 +114,11 @@ Influence on the harness:
 
 Concrete changes:
 
-- `scheduler_daemon.js` default global concurrency increased.
-- `scheduler_daemon.js` has per-role concurrency defaults.
-- `scheduler_daemon.js` has `CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL`.
-- `scheduler_daemon.js` uses `pg_try_advisory_lock` per poll.
-- `scheduler_daemon.js` skips tasks with active `task_locks`.
-- `worker_supervisor.js` creates and releases `task_locks`.
+- `scheduler_python.py` default global concurrency is configurable.
+- `scheduler_python.py` has per-role concurrency defaults.
+- `scheduler_python.py` has `CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL`.
+- `scheduler_python.py` reaps stale tasks per poll.
+- `worker_supervisor_python.py` creates and releases `task_locks`.
 - `schema.sql` includes active-task lock index and scheduler hot-path indexes.
 
 ### Context Retrieval Should Be Deterministic Before Vectorized
@@ -140,7 +139,7 @@ Concrete changes:
 - Added `project/.opencode/context/role-capabilities.json`.
 - Added `project/.opencode/context/tool-groups.json`.
 - Added `project/.opencode/context/roles/<role>.json` files.
-- `scheduler_daemon.js` worker prompts reference `.opencode/context/roles/<role>.json` first.
+- `scheduler_python.py` worker prompts preserve slim role/task context and delegate via `build` runner.
 
 ### Durable Outbox/Mailbox Contracts Matter More Than Chat Summaries
 
@@ -354,8 +353,8 @@ The harness already has a durable mailbox-like model through PostgreSQL `tasks`,
 
 The reference and loop learnings influenced these files most directly:
 
-- `codefactory-platform/backend/scheduler_daemon.js`
-- `codefactory-platform/backend/worker_supervisor.js`
+- `codefactory-platform/backend/scheduler_python.py`
+- `codefactory-platform/backend/worker_supervisor_python.py`
 - `codefactory-platform/backend/app.py`
 - `codefactory-platform/backend/schema.sql`
 - `tools/generate_context_manifest.js`

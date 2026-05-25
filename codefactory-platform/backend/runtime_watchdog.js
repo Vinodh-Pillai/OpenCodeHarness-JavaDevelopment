@@ -5,11 +5,11 @@ const http = require("node:http")
 const { execFile } = require("node:child_process")
 const { promisify } = require("node:util")
 const { Client } = require("pg")
-const { root, selectedFolder, runtimeRoot, killProcessTree } = require("./runtime_paths")
+const { root, selectedFolder, serviceRuntimeRoot, runRuntimeRoot, killProcessTree } = require("./runtime_paths")
 
 const execFileAsync = promisify(execFile)
 const selectedFolderPath = selectedFolder()
-const runtime = runtimeRoot(selectedFolderPath)
+const runtime = serviceRuntimeRoot()
 const logDir = path.join(runtime, "scheduler/logs")
 const watchdogLog = path.join(logDir, "runtime-watchdog.log")
 const restartRequestFile = path.join(runtime, "scheduler/restart-request.json")
@@ -136,9 +136,9 @@ async function checkDatabase() {
     for (const worker of workers) {
       const ageSeconds = Math.max(0, Math.floor((Date.now() - new Date(worker.started_at).getTime()) / 1000))
       const metadata = worker.metadata || {}
-      const selected = worker.selected_folder || selectedFolderPath
-      const stdout = await payloadLines(path.join(selected, metadata.stdout_log || `.agent-runtime/current/scheduler/logs/${worker.worker_id}.stdout.log`))
-      const stderr = await payloadLines(path.join(selected, metadata.stderr_log || `.agent-runtime/current/scheduler/logs/${worker.worker_id}.stderr.log`))
+      const workerRuntime = runRuntimeRoot(worker.task_run_id || worker.run_id || "unknown")
+      const stdout = await payloadLines(path.join(workerRuntime, metadata.stdout_log || `scheduler/logs/${worker.worker_id}.stdout.log`))
+      const stderr = await payloadLines(path.join(workerRuntime, metadata.stderr_log || `scheduler/logs/${worker.worker_id}.stderr.log`))
       const alive = await processAlive(worker.pid)
       const task = { task_id: worker.task_id, run_id: worker.task_run_id || worker.run_id, attempt: worker.attempt || 0, max_retries: worker.max_retries || DEFAULT_MAX_RETRIES, heartbeat_at: worker.task_heartbeat_at }
       if (["done", "handoff", "review", "blocked", "failed", "cancelled"].includes(worker.task_status)) {
@@ -175,8 +175,7 @@ async function checkDatabase() {
         continue
       }
       const payload = handoff.payload || {}
-      const selected = payload.selected_folder || payload.resolved_selected_folder || selectedFolderPath
-      const sessionPath = path.join(selected, ".agent-runtime/current/sessions", handoff.task_id, `${handoff.to_agent}.json`)
+      const sessionPath = path.join(runRuntimeRoot(handoff.run_id || "unknown"), "sessions", handoff.task_id, `${handoff.to_agent}.json`)
       const exists = await fs.stat(sessionPath).then(() => true).catch(() => false)
       if (handoff.lifecycle_status === "claimed" && !exists) {
         await requeueOrBlock(client, { task_id: handoff.task_id, run_id: handoff.run_id, attempt: handoff.attempt || 0, max_retries: handoff.max_retries || DEFAULT_MAX_RETRIES }, "missing_handoff", "missing child/parent handoff or session artifact", "restart child with prior handoff context")

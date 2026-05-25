@@ -4,12 +4,14 @@ const path = require("node:path")
 const crypto = require("node:crypto")
 const { spawn, execFile } = require("node:child_process")
 const { Client } = require("pg")
-const { root, runtimeRoot, runtimeRelative } = require("./runtime_paths")
+const { root, runRuntimeRoot } = require("./runtime_paths")
 const { publishRuntimeEvent } = require("./redis_accelerator")
 
 const args = parseArgs(process.argv.slice(2))
 const workerCwd = path.resolve(args.worker_cwd || process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd())
-const runtime = runtimeRoot(workerCwd)
+const runId = args.run_id || process.env.CODEFACTORY_RUN_ID || "unknown"
+process.env.CODEFACTORY_RUN_ID = runId
+const runtime = runRuntimeRoot(runId)
 const connectionString = process.env.CODEFACTORY_PG_URL || process.env.DATABASE_URL || "postgresql://codefactory@192.168.4.102:30432/codefactory"
 const wakeupChannel = process.env.CODEFACTORY_SCHEDULER_WAKEUP_CHANNEL || "codefactory_scheduler_wakeup"
 const notifyEnabled = process.env.CODEFACTORY_SCHEDULER_NOTIFY !== "0"
@@ -29,6 +31,10 @@ const configuredDefaultMaxRetries = Number(process.env.CODEFACTORY_TASK_DEFAULT_
 const defaultMaxRetries = Number.isFinite(configuredDefaultMaxRetries) && configuredDefaultMaxRetries > 0 ? configuredDefaultMaxRetries : 10
 const MAX_ARTIFACT_STEM = 80
 
+function runtimePathRelative(file) {
+  return path.relative(runtime, file).replaceAll("\\", "/")
+}
+
 const DETERMINISTIC_ROUTE_BY_ROLE = {
   "primary-planner": {
     next_role: "principal-product-owner",
@@ -47,6 +53,24 @@ const DETERMINISTIC_ROUTE_BY_ROLE = {
     workflow_stage: "pii_planning",
     next_workflow_stage: "team_and_scope_design",
     required_action: "Review the PII plan for technical scope, team topology, dependencies, platform boundaries, and implementation readiness.",
+  },
+  "principal-engineer": {
+    next_role: "pir-initiator",
+    workflow_stage: "team_and_scope_design",
+    next_workflow_stage: "pir_initiation",
+    required_action: "Initiate the PIR from the approved team and scope design, preserve the product requirements, and route to Product Owner for story enrichment.",
+  },
+  "pir-initiator": {
+    next_role: "product-owner",
+    workflow_stage: "pir_initiation",
+    next_workflow_stage: "story_enrichment",
+    required_action: "Enrich the team-owned story context from the initiated PIR and prepare the scope for staff-engineer LLD.",
+  },
+  "product-owner": {
+    next_role: "staff-engineer",
+    workflow_stage: "story_enrichment",
+    next_workflow_stage: "team_lld",
+    required_action: "Create developer-ready story context from the active PII plan, preserve vertical-slice acceptance criteria, and prepare staff-engineer LLD with dependency-safe parallelization guidance.",
   },
   "staff-engineer": {
     next_role: "principal-engineer",
@@ -78,7 +102,7 @@ function resolveExecutable(name) {
 function killChildProcessTree(child) {
   if (!child?.pid) return
   if (process.platform === "win32") {
-    execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], () => {})
+    execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {})
     return
   }
   child.kill()
@@ -150,7 +174,7 @@ function workerOutboxPath() {
 }
 
 function workerOutboxRelativePath() {
-  return `.agent-runtime/current/worker-outbox/${taskArtifactStem()}.json`
+  return `worker-outbox/${taskArtifactStem()}.json`
 }
 
 function parseArgs(argv) {
@@ -221,7 +245,7 @@ async function writeStartupReceipt(claimInfo) {
     stop_condition: "worker_outbox_handoff_result_or_blocker",
     created_at: new Date().toISOString(),
   })
-  return runtimeRelative(file, workerCwd)
+  return path.relative(runtime, file).replaceAll("\\", "/")
 }
 
 async function notifyScheduler(client, eventType, taskId, role) {
@@ -301,6 +325,21 @@ function normalizeWorkerOutboxHandoff(payload, claimInfo, logs) {
     corrections.push("staff-engineer team_lld->implementation normalized to principal-engineer principal_technical_review")
   }
 
+  if (args.role === "principal-engineer" && normalized.next_role === "pir-initiator" && workflowStage === "pii_planning" && nextWorkflowStage === "pir_initiation") {
+    normalized.workflow_stage = "team_and_scope_design"
+    normalized.next_workflow_stage = "pir_initiation"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Initiate PIR."} Supervisor normalized route: principal-engineer approval completes team_and_scope_design before PIR initiation.`
+    corrections.push("principal-engineer pii_planning->pir_initiation normalized to team_and_scope_design->pir_initiation")
+  }
+
+  if (args.role === "principal-engineer" && normalized.next_role === "staff-engineer" && workflowStage === "team_and_scope_design" && nextWorkflowStage === "team_lld") {
+    normalized.next_role = "pir-initiator"
+    normalized.workflow_stage = "team_and_scope_design"
+    normalized.next_workflow_stage = "pir_initiation"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Initiate PIR."} Supervisor normalized route: team_and_scope_design must proceed through pir-initiator before product-owner story enrichment and staff LLD.`
+    corrections.push("principal-engineer team_and_scope_design->team_lld normalized to pir-initiator pir_initiation")
+  }
+
   if (args.role === "code-reviewer" && normalized.next_role === "staff-engineer" && workflowStage === "code_review" && nextWorkflowStage === "staff_implementation_review") {
     normalized.next_role = "developer"
     normalized.workflow_stage = "code_review"
@@ -324,6 +363,13 @@ function normalizeWorkerOutboxHandoff(payload, claimInfo, logs) {
     corrections.push("tester product_owner_closure normalized to tester->ui-tester functional_test->ui_ux_test")
   }
 
+  if (args.role === "product-owner" && normalized.next_role === "visioner" && workflowStage === "product_owner_closure" && nextWorkflowStage === "closed") {
+    normalized.workflow_stage = "product_owner_closure"
+    normalized.next_workflow_stage = "mission_loop_review"
+    normalized.required_action = `${normalized.required_action || normalized.summary || "Review product closure and decide whether the mission has another scope."} Supervisor normalized route: product-owner returns closure evidence to Visioner for mission_loop_review; Visioner may then close the mission if no scopes remain.`
+    corrections.push("product-owner closed normalized to product-owner->visioner product_owner_closure->mission_loop_review")
+  }
+
   if (corrections.length) {
     normalized.metadata = { ...(normalized.metadata || {}), supervisor_normalized_outbox: corrections }
     appendSupervisorInfo(logs, `normalized worker-outbox: ${corrections.join("; ")}`).catch(() => {})
@@ -342,7 +388,7 @@ function normalizeWorkerOutboxResult(payload, claimInfo, logs = null) {
       required_action: "spawn_required:true. Code review is accepted with no blocking findings. Do not edit source unless a concrete blocker requires it; carry the review evidence forward and create the valid downstream handoff to tester for functional validation.",
       acceptance_criteria: Array.isArray(payload.acceptance_criteria) ? payload.acceptance_criteria : [],
       read_scope: normalizeScopeList(payload.read_scope, ["."]),
-      edit_scope: normalizeScopeList(payload.edit_scope, [".agent-runtime/current/worker-outbox/**", ".agent-runtime/current/sessions/**"]),
+      edit_scope: normalizeScopeList(payload.edit_scope, ["worker-outbox/**", "sessions/**"]),
       execute_scope: normalizeScopeList(payload.execute_scope, []),
       artifacts: Array.isArray(payload.artifacts) ? payload.artifacts : [],
       spawn_required: true,
@@ -366,15 +412,28 @@ async function readWorkerOutbox() {
 function shouldUseDeterministicRoute(claimInfo) {
   if (process.env.CODEFACTORY_DETERMINISTIC_ROUTE_OUTBOX === "0") return false
   if (!DETERMINISTIC_ROUTE_BY_ROLE[args.role]) return false
+  if (args.role === "developer") return false
   const metadata = claimInfo.metadata || {}
+  if (args.role === "product-owner" && claimInfo.workflow_stage === "pir_initiation" && claimInfo.next_workflow_stage === "story_enrichment") return metadata.route_only === true || metadata.task_category === "planning_route"
   if (args.role === "staff-engineer" && claimInfo.workflow_stage === "story_enrichment" && claimInfo.next_workflow_stage === "team_lld" && metadata.retry_context?.failure_class === "stuck_subagent") return true
-  if (args.role === "code-reviewer" && claimInfo.workflow_stage === "staff_implementation_review" && claimInfo.next_workflow_stage === "code_review" && ["missing_handoff", "stuck_subagent"].includes(metadata.retry_context?.failure_class)) return true
   return metadata.route_only === true || metadata.task_category === "planning_route"
 }
 
 async function writeDeterministicRouteOutbox(claimInfo, logs) {
   if (!shouldUseDeterministicRoute(claimInfo)) return null
-  const route = DETERMINISTIC_ROUTE_BY_ROLE[args.role]
+  const route = { ...DETERMINISTIC_ROUTE_BY_ROLE[args.role] }
+  if (args.role === "principal-engineer" && claimInfo.workflow_stage === "team_lld" && claimInfo.next_workflow_stage === "principal_technical_review") {
+    route.next_role = "staff-engineer"
+    route.workflow_stage = "principal_technical_review"
+    route.next_workflow_stage = "developer_ready_story"
+    route.required_action = "Use principal technical approval to finalize developer-ready story context and create bounded developer implementation packets for dependency-safe vertical slices."
+  }
+  if (args.role === "staff-engineer" && claimInfo.workflow_stage === "principal_technical_review" && claimInfo.next_workflow_stage === "developer_ready_story") {
+    route.next_role = "developer"
+    route.workflow_stage = "developer_ready_story"
+    route.next_workflow_stage = "implementation"
+    route.required_action = "Implement the smallest concrete developer-ready vertical slice described in the task context. Produce changed files, validation evidence, risks, and a terminal worker-outbox result or blocker; do not emit another route-only planning handoff."
+  }
   const file = workerOutboxPath()
   const sourceAction = String(claimInfo.required_action || "Continue CodeFactory work.")
   const roleAction = route.required_action || sourceAction
@@ -387,14 +446,14 @@ async function writeDeterministicRouteOutbox(claimInfo, logs) {
     required_action: `${roleAction} Source task action: ${sourceAction}`,
     acceptance_criteria: Array.isArray(claimInfo.acceptance_criteria) ? claimInfo.acceptance_criteria : [],
     read_scope: normalizeScopeList(claimInfo.read_scope, ["."]),
-    edit_scope: normalizeScopeList(claimInfo.edit_scope, [".agent-runtime/current"]),
+    edit_scope: normalizeScopeList(claimInfo.edit_scope, ["worker-outbox/**", "sessions/**"]),
     execute_scope: normalizeScopeList(claimInfo.execute_scope, []),
     artifacts: [],
     spawn_required: true,
-    metadata: { route_only: true, task_category: "planning_route" },
+    metadata: route.next_role === "developer" ? { route_only: false, task_category: "implementation" } : { route_only: true, task_category: "planning_route" },
   }
   await writeJson(file, payload)
-  await appendSupervisorInfo(logs, `deterministic worker-outbox written ${runtimeRelative(file, workerCwd)}`)
+  await appendSupervisorInfo(logs, `deterministic worker-outbox written ${runtimePathRelative(file)}`)
   return { file, payload }
 }
 
@@ -601,7 +660,7 @@ function startOutboxWatcher(client, claimInfo, child, onHandled) {
         const ageSeconds = Math.floor((Date.now() - startedAt) / 1000)
         if (ageSeconds >= outboxDeadlineSeconds) {
           const unexpected = await listUnexpectedOutboxes()
-          const message = `expected worker-outbox missing after ${ageSeconds}s: .agent-runtime/current/worker-outbox/${args.task_id}.json${unexpected.length ? `; found ${unexpected.join(", ")}` : ""}`
+          const message = `expected worker-outbox missing after ${ageSeconds}s: worker-outbox/${args.task_id}.json${unexpected.length ? `; found ${unexpected.join(", ")}` : ""}`
           if (!missingLogged) {
             missingLogged = true
             await appendSupervisorFailure(onHandled.logs, message)
@@ -638,8 +697,16 @@ function startOutboxWatcher(client, claimInfo, child, onHandled) {
 }
 
 function nextTaskId(claimInfo, payload) {
-  if (payload.task_id && payload.task_id !== args.task_id) return payload.task_id
-  return `${args.task_id}-${payload.next_role || payload.role}-${Date.now()}`.replace(/[^A-Za-z0-9_.-]/g, "-")
+  if (payload.task_id && payload.task_id !== args.task_id) return safeArtifactStem(payload.task_id, 160)
+  const base = `${claimInfo.visioner_task_id || claimInfo.run_id || "task"}-${payload.next_role || payload.role}-${Date.now()}`
+  return safeArtifactStem(base, 160)
+}
+
+function downstreamMaxRetries(claimInfo, payload) {
+  const explicit = Number(payload.max_retries)
+  if (Number.isFinite(explicit) && explicit > 0) return explicit
+  const inherited = Number(claimInfo.max_retries)
+  return Number.isFinite(inherited) && inherited > 0 ? inherited : defaultMaxRetries
 }
 
 async function handleWorkerOutbox(client, claimInfo, outbox, logs = null) {
@@ -656,12 +723,12 @@ async function handleWorkerOutbox(client, claimInfo, outbox, logs = null) {
     validateOutboxHandoffRoute(payload, args.role, payload.next_role, workflowStage, nextWorkflowStage)
     const requiredAction = payload.required_action || payload.summary || "Continue delegated CodeFactory work."
     const acceptance = Array.isArray(payload.acceptance_criteria) ? payload.acceptance_criteria : []
-    const metadata = { source_of_truth: "postgres", worker_outbox: runtimeRelative(outbox.file, workerCwd), delegated_by: args.role, ...(payload.metadata || {}) }
+    const metadata = { source_of_truth: "postgres", worker_outbox: runtimePathRelative(outbox.file), delegated_by: args.role, ...(payload.metadata || {}) }
     const spawnRequired = payload.spawn_required !== false
-    await client.query("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values ($1,$2,$3,$4,$5,$6,$7,'ready',$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14::jsonb,$15,$16::jsonb,$17) on conflict (task_id) do update set status=case when tasks.status in ('ready','retrying') then 'ready' else tasks.status end, parent_task_id=case when tasks.status in ('ready','retrying') then excluded.parent_task_id else tasks.parent_task_id end, role=case when tasks.status in ('ready','retrying') then excluded.role else tasks.role end, selected_folder=case when tasks.status in ('ready','retrying') then excluded.selected_folder else tasks.selected_folder end, required_action=case when tasks.status in ('ready','retrying') then excluded.required_action else tasks.required_action end, acceptance_criteria=case when tasks.status in ('ready','retrying') then excluded.acceptance_criteria else tasks.acceptance_criteria end, metadata=tasks.metadata || excluded.metadata, spawn_required=case when tasks.status in ('ready','retrying') then excluded.spawn_required else tasks.spawn_required end, updated_at=now()", [taskId, claimInfo.run_id, args.task_id, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, payload.next_role, persistentSelectedFolder(), workflowStage, nextWorkflowStage, JSON.stringify(payload.read_scope || []), JSON.stringify(payload.edit_scope || []), JSON.stringify(payload.execute_scope || []), requiredAction, JSON.stringify(acceptance), Number(payload.max_retries || 10), JSON.stringify(metadata), spawnRequired])
+    await client.query("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values ($1,$2,$3,$4,$5,$6,$7,'ready',$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14::jsonb,$15,$16::jsonb,$17) on conflict (task_id) do update set status=case when tasks.status in ('ready','retrying') then 'ready' else tasks.status end, parent_task_id=case when tasks.status in ('ready','retrying') then excluded.parent_task_id else tasks.parent_task_id end, role=case when tasks.status in ('ready','retrying') then excluded.role else tasks.role end, selected_folder=case when tasks.status in ('ready','retrying') then excluded.selected_folder else tasks.selected_folder end, required_action=case when tasks.status in ('ready','retrying') then excluded.required_action else tasks.required_action end, acceptance_criteria=case when tasks.status in ('ready','retrying') then excluded.acceptance_criteria else tasks.acceptance_criteria end, max_retries=case when tasks.status in ('ready','retrying') then excluded.max_retries else tasks.max_retries end, metadata=tasks.metadata || excluded.metadata, spawn_required=case when tasks.status in ('ready','retrying') then excluded.spawn_required else tasks.spawn_required end, updated_at=now()", [taskId, claimInfo.run_id, args.task_id, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, payload.next_role, persistentSelectedFolder(), workflowStage, nextWorkflowStage, JSON.stringify(payload.read_scope || []), JSON.stringify(payload.edit_scope || []), JSON.stringify(payload.execute_scope || []), requiredAction, JSON.stringify(acceptance), downstreamMaxRetries(claimInfo, payload), JSON.stringify(metadata), spawnRequired])
     await client.query("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10::jsonb,$11) on conflict (handoff_id) do update set lifecycle_status=case when handoffs.lifecycle_status in ('pending','claimed') then handoffs.lifecycle_status else excluded.lifecycle_status end, payload=case when handoffs.lifecycle_status in ('pending','claimed') then excluded.payload else handoffs.payload end, spawn_required=case when handoffs.lifecycle_status in ('pending','claimed') then excluded.spawn_required else handoffs.spawn_required end", [payload.handoff_id || `handoff-${taskId}`, claimInfo.run_id, taskId, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, args.role, payload.next_role, workflowStage, nextWorkflowStage, JSON.stringify({ ...payload, from_agent: args.role, to_agent: payload.next_role, task_id: taskId, parent_task_id: args.task_id, run_id: claimInfo.run_id, spawn_required: spawnRequired }), spawnRequired])
     await client.query("update tasks set status='handoff', updated_at=now() where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id])
-    await client.query("update task_attempts set status='handoff', finished_at=now(), artifacts=$3::jsonb, bounded_logs=$4 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, JSON.stringify([runtimeRelative(outbox.file, workerCwd), ...(payload.artifacts || [])]), payload.summary || "worker-outbox handoff accepted"])
+    await client.query("update task_attempts set status='handoff', finished_at=now(), artifacts=$3::jsonb, bounded_logs=$4 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, JSON.stringify([runtimePathRelative(outbox.file), ...(payload.artifacts || [])]), payload.summary || "worker-outbox handoff accepted"])
     await releaseLocks(client, args.task_id, claimInfo.claim_id, claimInfo.session_id)
     await client.query("insert into task_events(event_id, run_id, task_id, event_type, payload) values ($1,$2,$3,'worker_outbox_handoff',$4::jsonb)", [`evt-${Date.now()}-${args.task_id}`, claimInfo.run_id, args.task_id, JSON.stringify({ next_task_id: taskId, next_role: payload.next_role })])
     await notifyScheduler(client, "worker_outbox_handoff", taskId, payload.next_role)
@@ -671,7 +738,7 @@ async function handleWorkerOutbox(client, claimInfo, outbox, logs = null) {
   if (["result", "blocker"].includes(payload.type)) {
     const status = payload.type === "blocker" ? "blocked" : (payload.status || "done")
     await client.query("update tasks set status=$3, updated_at=now() where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status])
-    await client.query("update task_attempts set status=$3, finished_at=now(), artifacts=$4::jsonb, bounded_logs=$5 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status, JSON.stringify([runtimeRelative(outbox.file, workerCwd), ...(payload.artifacts || [])]), payload.summary || "worker-outbox result accepted"])
+    await client.query("update task_attempts set status=$3, finished_at=now(), artifacts=$4::jsonb, bounded_logs=$5 where task_id=$1 and claim_id=$2", [args.task_id, claimInfo.claim_id, status, JSON.stringify([runtimePathRelative(outbox.file), ...(payload.artifacts || [])]), payload.summary || "worker-outbox result accepted"])
     await releaseLocks(client, args.task_id, claimInfo.claim_id, claimInfo.session_id)
     await client.query("insert into task_events(event_id, run_id, task_id, event_type, payload) values ($1,$2,$3,'worker_outbox_result',$4::jsonb)", [`evt-${Date.now()}-${args.task_id}`, claimInfo.run_id, args.task_id, JSON.stringify({ status, summary: payload.summary || "" })])
     await client.query("commit")
@@ -713,7 +780,7 @@ async function claim(client) {
   const claimId = args.claim_id || `claim-${Date.now()}`
   const sessionId = args.session_id || `${args.role}-${Date.now()}`
   const result = await client.query(
-    "with claimed as (update tasks set status='running', claim_id=$2::text, worker_id=$3::text, session_id=$4::text, attempt=attempt+1, lease_expires_at=now()+($5::text || ' seconds')::interval, heartbeat_at=now(), started_at=now(), updated_at=now(), metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{action_bias}', jsonb_build_object('execute_now', true, 'enqueue_independent_tasks_immediately', true)) where task_id=$1::text and role=$6::text and status in ('claimed','ready','retrying') and (worker_id is null or worker_id=$3::text) and (claim_id is null or claim_id=$2::text) returning *), inserted as (insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at, commands_run) select task_id || '-' || attempt::text, run_id, task_id, attempt, claim_id, worker_id, session_id, 'running', heartbeat_at, heartbeat_at, '[]'::jsonb from claimed on conflict (task_id, attempt) do update set heartbeat_at=excluded.heartbeat_at returning task_id), locked as (insert into task_locks(lock_id, run_id, task_id, agent_role, session_id, worker_id, claim_id, selected_folder, canonical_scope, status, lease_expires_at, heartbeat_at, recovery_owner) select 'task-lock-' || task_id || '-' || claim_id, run_id, task_id, role, session_id, worker_id, claim_id, selected_folder, jsonb_build_object('read_scope', read_scope, 'edit_scope', edit_scope, 'execute_scope', execute_scope), 'active', lease_expires_at, heartbeat_at, parent_task_id from claimed on conflict do nothing returning task_id) select task_id, run_id, attempt, claim_id, session_id, visioner_task_id, iteration, workflow_stage, next_workflow_stage, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, metadata from claimed",
+    "with claimed as (update tasks set status='running', claim_id=$2::text, worker_id=$3::text, session_id=$4::text, attempt=attempt+1, lease_expires_at=now()+($5::text || ' seconds')::interval, heartbeat_at=now(), started_at=now(), updated_at=now(), metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{action_bias}', jsonb_build_object('execute_now', true, 'enqueue_independent_tasks_immediately', true)) where task_id=$1::text and role=$6::text and status in ('claimed','ready','retrying') and attempt < max_retries and (worker_id is null or worker_id=$3::text) and (claim_id is null or claim_id=$2::text) returning *), inserted as (insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at, commands_run) select task_id || '-' || attempt::text, run_id, task_id, attempt, claim_id, worker_id, session_id, 'running', heartbeat_at, heartbeat_at, '[]'::jsonb from claimed on conflict (task_id, attempt) do update set heartbeat_at=excluded.heartbeat_at returning task_id), locked as (insert into task_locks(lock_id, run_id, task_id, agent_role, session_id, worker_id, claim_id, selected_folder, canonical_scope, status, lease_expires_at, heartbeat_at, recovery_owner) select 'task-lock-' || task_id || '-' || claim_id, run_id, task_id, role, session_id, worker_id, claim_id, selected_folder, jsonb_build_object('read_scope', read_scope, 'edit_scope', edit_scope, 'execute_scope', execute_scope), 'active', lease_expires_at, heartbeat_at, parent_task_id from claimed on conflict do nothing returning task_id) select task_id, run_id, attempt, claim_id, session_id, visioner_task_id, iteration, workflow_stage, next_workflow_stage, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, metadata, max_retries from claimed",
     [args.task_id, claimId, args.worker_id, sessionId, String(leaseSeconds), args.role]
   )
   if (!result.rows[0]) throw new Error("claim failed or task already claimed")
@@ -729,7 +796,7 @@ async function heartbeat(client, claimInfo, childPid) {
   await client.query("update task_attempts set heartbeat_at=now() where task_id=$1::text and claim_id=$2::text", [args.task_id, claimInfo.claim_id])
   await client.query("update task_locks set heartbeat_at=now(), lease_expires_at=now()+($3::text || ' seconds')::interval where task_id=$1::text and claim_id=$2::text and status='active'", [args.task_id, claimInfo.claim_id, String(leaseSeconds)])
   const safeWorkerId = safeArtifactStem(args.worker_id)
-  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || workerCwd, childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: process.pid, child_pid: childPid || null, resolved_selected_folder: workerCwd, runtime_root: runtime, visioner_task_id: claimInfo.visioner_task_id || null, iteration: claimInfo.iteration || 1, prompt_file: resolvePromptFile(args.prompt_file), stdout_log: `.agent-runtime/current/scheduler/logs/${safeWorkerId}.stdout.log`, stderr_log: `.agent-runtime/current/scheduler/logs/${safeWorkerId}.stderr.log`, chat_log: `.agent-runtime/current/scheduler/logs/${safeWorkerId}.chat.log`, worker_outbox_path: workerOutboxRelativePath(), context_window_tokens: contextWindowTokens, lifecycle: "heartbeat" })])
+  await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'running',now(),$8::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, claimInfo.run_id, args.task_id, args.role, args.selected_folder || workerCwd, childPid || process.pid, JSON.stringify(splitTemplate(launcherTemplate) || []), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: process.pid, child_pid: childPid || null, resolved_selected_folder: workerCwd, runtime_root: runtime, visioner_task_id: claimInfo.visioner_task_id || null, iteration: claimInfo.iteration || 1, prompt_file: resolvePromptFile(args.prompt_file), stdout_log: `scheduler/logs/${safeWorkerId}.stdout.log`, stderr_log: `scheduler/logs/${safeWorkerId}.stderr.log`, chat_log: `scheduler/logs/${safeWorkerId}.chat.log`, worker_outbox_path: workerOutboxRelativePath(), context_window_tokens: contextWindowTokens, lifecycle: "heartbeat" })])
 }
 
 async function releaseLocks(client, taskId, claimId, sessionId) {
@@ -831,7 +898,7 @@ async function main() {
   if (argv) {
     await appendSupervisorInfo(logs, "child spawn requested")
     const needsShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(argv[0] || "")
-    child = spawn(argv[0], argv.slice(1), { cwd: workerCwd, stdio: ["ignore", "pipe", "pipe"], shell: needsShell })
+    child = spawn(argv[0], argv.slice(1), { cwd: workerCwd, stdio: ["ignore", "pipe", "pipe"], shell: needsShell, windowsHide: true })
     installShutdownHandlers(child, logs)
     child.stdout?.pipe(logs.stdout)
     child.stderr?.pipe(logs.stderr)

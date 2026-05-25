@@ -4,12 +4,32 @@
     "mirrors": ["global/.config/opencode/scheduler/scheduler_daemon.js"]
   },
   {
+    "source": "codefactory-platform/backend/runtime_daemons.py",
+    "mirrors": ["global/.config/opencode/scheduler/runtime_daemons.py"]
+  },
+  {
+    "source": "codefactory-platform/backend/runtime_paths.py",
+    "mirrors": ["global/.config/opencode/scheduler/runtime_paths.py"]
+  },
+  {
+    "source": "codefactory-platform/backend/scheduler_python.py",
+    "mirrors": ["global/.config/opencode/scheduler/scheduler_python.py"]
+  },
+  {
     "source": "codefactory-platform/backend/redis_accelerator.js",
     "mirrors": ["global/.config/opencode/scheduler/redis_accelerator.js"]
   },
   {
     "source": "codefactory-platform/backend/worker_supervisor.js",
     "mirrors": ["global/.config/opencode/scheduler/worker_supervisor.js"]
+  },
+  {
+    "source": "codefactory-platform/backend/worker_supervisor_python.py",
+    "mirrors": ["global/.config/opencode/scheduler/worker_supervisor_python.py"]
+  },
+  {
+    "source": "codefactory-platform/backend/runtime_watchdog_python.py",
+    "mirrors": ["global/.config/opencode/scheduler/runtime_watchdog_python.py"]
   },
   {
     "source": "codefactory-platform/backend/handoff_router.js",

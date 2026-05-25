@@ -18,7 +18,17 @@ from dashboard_ui import dashboard_html
 logging.basicConfig(level=logging.INFO, format="[backend] %(asctime)s %(levelname)s %(message)s")
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SELECTED_FOLDER = Path(os.environ.get("CODEFACTORY_SELECTED_FOLDER") or os.getcwd() or ROOT).resolve()
-RUNTIME = DEFAULT_SELECTED_FOLDER / ".agent-runtime" / "current"
+def default_runtime_home():
+    if os.environ.get("CODEFACTORY_RUNTIME_HOME"):
+        return Path(os.environ["CODEFACTORY_RUNTIME_HOME"]).resolve()
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "CodeFactory"
+    return Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")) / "codefactory"
+
+
+RUNTIME_HOME = default_runtime_home()
+RUNTIME = RUNTIME_HOME / "service"
 DASHBOARD = RUNTIME / "dashboard" / "task-matrix.json"
 LOG_DIR = RUNTIME / "scheduler" / "logs"
 HANDOFF_DIR = RUNTIME / "handoffs"
@@ -246,16 +256,30 @@ def rmtree_best_effort(path):
 
 
 def selected_runtime_root(selected_folder=None):
-    folder = Path(selected_folder or DEFAULT_SELECTED_FOLDER).resolve()
-    return folder / ".agent-runtime" / "current"
+    return RUNTIME
+
+
+def run_runtime_root(run_id):
+    safe = "".join(ch if ch.isalnum() or ch in "_.-" else "-" for ch in str(run_id or "unknown"))
+    return RUNTIME_HOME / "runs" / safe
+
+
+def runtime_root_for_run_or_selected(run_id=None, selected_folder=None):
+    if run_id:
+        return run_runtime_root(run_id)
+    return selected_runtime_root(selected_folder)
 
 
 def runtime_path_for(selected_folder, *parts):
     return selected_runtime_root(selected_folder).joinpath(*parts)
 
 
+def runtime_path_for_run(run_id, *parts):
+    return run_runtime_root(run_id).joinpath(*parts)
+
+
 def selected_relative(path, selected_folder=None):
-    folder = Path(selected_folder or DEFAULT_SELECTED_FOLDER).resolve()
+    folder = RUNTIME
     try:
         return str(Path(path).resolve().relative_to(folder)).replace("\\", "/")
     except Exception:
@@ -674,7 +698,7 @@ def mirror_dashboard(conn):
             "handoff_lifecycle": ["pending", "claimed", "processed", "failed"],
         },
     }
-    target = runtime_path_for(tasks[0]["selected_folder"] if tasks else None, "dashboard", "task-matrix.json")
+    target = runtime_path_for_run(tasks[0]["run_id"], "dashboard", "task-matrix.json") if tasks else runtime_path_for(None, "dashboard", "task-matrix.json")
     write_json(target, body)
     return body
 
@@ -749,12 +773,12 @@ def daemons_from_scheduler_state(scheduler_rows):
     return daemons
 
 
-def session_artifact_path(task_id, role, selected_folder=None):
-    return runtime_path_for(selected_folder, "sessions", task_id, f"{role}.json")
+def session_artifact_path(task_id, role, selected_folder=None, run_id=None):
+    return runtime_root_for_run_or_selected(run_id, selected_folder) / "sessions" / task_id / f"{role}.json"
 
 
 def write_session_artifact(task):
-    path = session_artifact_path(task["task_id"], task["role"], task.get("selected_folder"))
+    path = session_artifact_path(task["task_id"], task["role"], task.get("selected_folder"), task.get("run_id"))
     write_json(path, {
         "task_id": task["task_id"],
         "run_id": task.get("run_id"),
@@ -770,13 +794,13 @@ def write_session_artifact(task):
         "db_backed": True,
         "next_handoff": "record result, handoff, blocker, or failure through runtime APIs"
     })
-    return selected_relative(path, task.get("selected_folder"))
+    return str(path.resolve().relative_to(run_runtime_root(task.get("run_id")))).replace("\\", "/") if task.get("run_id") else selected_relative(path, task.get("selected_folder"))
 
 
 def write_handoff_mirror(handoff_id, body):
     task_id = body["task_id"]
     selected_folder = body.get("selected_folder")
-    path = runtime_path_for(selected_folder, "handoffs", f"{task_id}.json")
+    path = runtime_root_for_run_or_selected(body.get("run_id"), selected_folder) / "handoffs" / f"{task_id}.json"
     payload = {
         "source_of_truth": "postgres",
         "mirror_only": True,
@@ -795,14 +819,14 @@ def write_handoff_mirror(handoff_id, body):
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     write_json(path, payload)
-    return selected_relative(path, selected_folder)
+    return str(path.resolve().relative_to(run_runtime_root(body.get("run_id")))).replace("\\", "/") if body.get("run_id") else selected_relative(path, selected_folder)
 
 
 def load_sessions(conn):
     sessions = rows(conn.execute("select task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, claim_id, worker_id, session_id, attempt, created_at, started_at, heartbeat_at, lease_expires_at, updated_at from tasks where session_id is not null order by updated_at desc limit 500"))
     for item in sessions:
         decorate_runtime_row(item)
-        item["artifact_path"] = selected_relative(session_artifact_path(item["task_id"], item["role"], item.get("selected_folder")), item.get("selected_folder"))
+        item["artifact_path"] = str(session_artifact_path(item["task_id"], item["role"], item.get("selected_folder"), item.get("run_id")).resolve().relative_to(run_runtime_root(item.get("run_id")))).replace("\\", "/") if item.get("run_id") else selected_relative(session_artifact_path(item["task_id"], item["role"], item.get("selected_folder")), item.get("selected_folder"))
     return sessions
 
 
@@ -941,9 +965,9 @@ def scheduler_view():
             decorate_runtime_row(worker)
             metadata = to_json(worker.get("metadata")) or {}
             worker["resolved_selected_folder"] = metadata.get("resolved_selected_folder") or worker.get("resolved_selected_folder")
-            worker["stdout_log"] = metadata.get("stdout_log") or f".agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stdout.log"
-            worker["stderr_log"] = metadata.get("stderr_log") or f".agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.stderr.log"
-            worker["chat_log"] = metadata.get("chat_log") or f".agent-runtime/current/scheduler/logs/{worker.get('worker_id')}.chat.log"
+            worker["stdout_log"] = metadata.get("stdout_log") or f"scheduler/logs/{worker.get('worker_id')}.stdout.log"
+            worker["stderr_log"] = metadata.get("stderr_log") or f"scheduler/logs/{worker.get('worker_id')}.stderr.log"
+            worker["chat_log"] = metadata.get("chat_log") or f"scheduler/logs/{worker.get('worker_id')}.chat.log"
             worker["context_window_tokens"] = context_window_tokens(metadata)
         scheduler = rows(conn.execute("select * from scheduler_state order by updated_at desc limit 10"))
         run_rows = rows(conn.execute("select * from runs order by created_at desc limit 200"))
@@ -1207,17 +1231,17 @@ def task_logs(query):
         raise ValueError("stream must be stdout or stderr")
     with connect() as conn:
         if attempt is not None:
-            row = conn.execute("select a.*, t.selected_folder from task_attempts a join tasks t on t.task_id=a.task_id where a.task_id=%s and a.attempt=%s order by a.started_at desc limit 1", [task_id, int(attempt)]).fetchone()
+            row = conn.execute("select a.*, t.selected_folder, t.run_id from task_attempts a join tasks t on t.task_id=a.task_id where a.task_id=%s and a.attempt=%s order by a.started_at desc limit 1", [task_id, int(attempt)]).fetchone()
         else:
-            row = conn.execute("select a.*, t.selected_folder from task_attempts a join tasks t on t.task_id=a.task_id where a.task_id=%s order by a.attempt desc, a.started_at desc limit 1", [task_id]).fetchone()
+            row = conn.execute("select a.*, t.selected_folder, t.run_id from task_attempts a join tasks t on t.task_id=a.task_id where a.task_id=%s order by a.attempt desc, a.started_at desc limit 1", [task_id]).fetchone()
     if not row:
         return {"ok": True, "task_id": task_id, "attempt": attempt, "log": "", "path": None, "empty": True, "empty_reason": "task attempt not found"}
     selected_folder = row.get("selected_folder")
-    path = runtime_path_for(selected_folder, "scheduler", "logs", f"{row.get('worker_id')}.{stream}.log") if row.get("worker_id") else None
+    path = runtime_path_for_run(row.get("run_id"), "scheduler", "logs", f"{row.get('worker_id')}.{stream}.log") if row.get("worker_id") and row.get("run_id") else (runtime_path_for(selected_folder, "scheduler", "logs", f"{row.get('worker_id')}.{stream}.log") if row.get("worker_id") else None)
     log = tail_text(path) if path else ""
     fallback = row.get("bounded_logs") or ""
     display = log or fallback
-    return {"ok": True, "task_id": task_id, "attempt": row.get("attempt"), "stream": stream, "path": selected_relative(path, selected_folder) if path else None, "log": display, "from_bounded_logs": not bool(log) and bool(fallback), "empty": not bool(display)}
+    return {"ok": True, "task_id": task_id, "attempt": row.get("attempt"), "stream": stream, "path": str(path.resolve().relative_to(run_runtime_root(row.get("run_id")))).replace("\\", "/") if path and row.get("run_id") else (selected_relative(path, selected_folder) if path else None), "log": display, "from_bounded_logs": not bool(log) and bool(fallback), "empty": not bool(display)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1271,6 +1295,9 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path in {"/scheduler/state", "/api/scheduler"}:
             self._send(200, scheduler_view())
             return
+        if parsed.path in {"/health", "/api/health"}:
+            self._send(200, {"ok": True, "runtime_home": str(RUNTIME_HOME), "source_of_truth": "postgres"})
+            return
         if parsed.path == "/api/dashboard/summary":
             self._send(200, dashboard_summary())
             return
@@ -1287,8 +1314,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with connect() as conn:
                 worker_rows = rows(conn.execute("select * from worker_processes where worker_id=%s limit 1", [worker_id]))
-            selected_folder = worker_rows[0].get("selected_folder") if worker_rows else None
-            path = runtime_path_for(selected_folder, "scheduler", "logs", f"{worker_id}.{stream}.log")
+            worker = worker_rows[0] if worker_rows else {}
+            path = runtime_path_for_run(worker.get("run_id"), "scheduler", "logs", f"{worker_id}.{stream}.log") if worker.get("run_id") else runtime_path_for(worker.get("selected_folder"), "scheduler", "logs", f"{worker_id}.{stream}.log")
             raw = query.get("raw", ["0"])[0] == "1"
             log, payload = log_payload_text(path)
             reason = log_empty_reason(worker_rows[0] if worker_rows else None, stream, payload)

@@ -4,10 +4,10 @@ const fsp = require("node:fs/promises")
 const path = require("node:path")
 const http = require("node:http")
 const { spawn, execFile } = require("node:child_process")
-const { root, selectedFolder, runtimeRoot, runtimeRelative } = require("./runtime_paths")
+const { root, selectedFolder, serviceRuntimeRoot, runtimeRelative } = require("./runtime_paths")
 
 const selectedFolderPath = selectedFolder()
-const runtimeDir = path.join(runtimeRoot(selectedFolderPath), "scheduler")
+const runtimeDir = path.join(serviceRuntimeRoot(), "scheduler")
 const logDir = path.join(runtimeDir, "logs")
 const pidFile = path.join(runtimeDir, "daemons.json")
 const backendScript = path.join(root, "codefactory-platform/backend/app.py")
@@ -75,6 +75,10 @@ function spawnDaemon(command, args, name, env) {
   return proc
 }
 
+function spawnPythonDaemon(script, name, env) {
+  return spawnDaemon(process.platform === "win32" ? "py" : "python3", ["-u", script], name, env)
+}
+
 async function stopKnownDaemons() {
   const killed = []
   for (const proc of pidFileDaemons()) {
@@ -86,10 +90,15 @@ async function stopKnownDaemons() {
 
 async function startDaemons() {
   const env = { ...process.env, CODEFACTORY_SELECTED_FOLDER: selectedFolderPath }
-  const active = {}
-  active.backend_pid = spawnDaemon("python", [backendScript], "backend", env).pid
-  active.agent_orchestrator_pid = spawnDaemon(process.execPath, [schedulerScript], "agent-orchestrator", env).pid
-  active.runtime_watchdog_pid = spawnDaemon(process.execPath, [watchdogScript], "runtime-watchdog", env).pid
+  const existing = readJson(pidFile, {})
+  const active = {
+    backend_pid: isAlive(existing.backend_pid) ? existing.backend_pid : null,
+    agent_orchestrator_pid: isAlive(existing.agent_orchestrator_pid) ? existing.agent_orchestrator_pid : null,
+    runtime_watchdog_pid: isAlive(existing.runtime_watchdog_pid) ? existing.runtime_watchdog_pid : null,
+  }
+  if (!active.backend_pid) active.backend_pid = spawnPythonDaemon(backendScript, "backend", env).pid
+  if (!active.agent_orchestrator_pid) active.agent_orchestrator_pid = spawnDaemon(process.execPath, [schedulerScript], "agent-orchestrator", env).pid
+  if (!active.runtime_watchdog_pid) active.runtime_watchdog_pid = spawnDaemon(process.execPath, [watchdogScript], "runtime-watchdog", env).pid
   await fsp.writeFile(pidFile, JSON.stringify({ ...active, selected_folder: selectedFolderPath, updated_at: new Date().toISOString() }, null, 2))
   return active
 }
