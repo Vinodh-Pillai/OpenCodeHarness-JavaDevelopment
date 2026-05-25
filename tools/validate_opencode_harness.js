@@ -177,6 +177,10 @@ function validatePolicyTool(relativePath) {
     "operational mutation requires local/dev environment proof",
     "APP_WRITE_ROLES",
     "application code writes require developer role or explicit approval artifact",
+    "FOREGROUND_DAEMON_MUTATION",
+    "foreground daemon start/restart is denied",
+    "INLINE_SCHEDULER_ENV",
+    "inline scheduler concurrency environment assignment is denied",
     "policy_event_required",
   ]) {
     assert(text.includes(required), `${relativePath}: missing policy behavior ${required}`)
@@ -337,7 +341,7 @@ function validateBackendEnforcement() {
     assert(supervisor.includes(required), `worker_supervisor.js: missing duplicate/terminal guard ${required}`)
   }
   assert(supervisor.includes("tasks.status in ('ready','retrying')"), "worker_supervisor.js: outbox conflict must not resurrect active/done tasks")
-  for (const required of ["CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "worker process exited without terminal result", "heartbeat_owner\": \"worker_supervisor_python\"", "opencode run --agent build", "native OpenCode sub-agent delegation", "worker_runtime_context", "worker_outbox_handoff", "supervisor_pid", "child_pid"]) {
+  for (const required of ["CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "worker process exited without terminal result", "heartbeat_owner\": \"worker_supervisor_python\"", "{opencode_executable} run --agent build", "native OpenCode sub-agent delegation", "worker_runtime_context", "worker_outbox_handoff", "supervisor_pid", "child_pid"]) {
     assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing Python supervisor behavior ${required}`)
   }
 }

@@ -4,6 +4,8 @@ const SECRET_PATH = /(^|\/)(\.env(\..*)?|credentials?|keys?|tokens?|\.aws|\.azur
 const EXTERNAL_PATH = /^(\.\.|~|[a-zA-Z]:\\|\\\\|\/)/
 const APPLICATION_PATH = /^(src|app|apps|packages|services|code)\//
 const HARNESS_PATH = /^(project\/\.opencode|project\/\.agent-runtime|project\/\.agent-dag|docs|tools|global\/\.config\/opencode|README\.md|AGENTS\.md)/
+const FOREGROUND_DAEMON_MUTATION = /(?:^|\s)(?:python|py)(?:\.exe)?\s+codefactory-platform[\\/]backend[\\/]runtime_daemons\.py\s+(?:start|restart)(?:\s|$)/i
+const INLINE_SCHEDULER_ENV = /CODEFACTORY_SCHEDULER_(?:GLOBAL_CONCURRENCY|MAX_SPAWN_PER_POLL|ROLE_CONCURRENCY)\s*=/i
 const APP_WRITE_ROLES = new Set(["developer"])
 
 function classifyTarget(target: string) {
@@ -61,6 +63,13 @@ export const evaluate = tool({
     if (args.operation === "write" && !scopeAllows(args.target, args.edit_scope || [])) reasons.push("target is outside edit scope")
     if (args.operation === "read" && !scopeAllows(args.target, args.read_scope || [])) reasons.push("target is outside read scope")
     if (args.operation === "execute" && !scopeAllows(args.target, args.execute_scope || [])) reasons.push("command target is outside execute scope")
+
+    if (args.operation === "execute" && FOREGROUND_DAEMON_MUTATION.test(args.target)) {
+      reasons.push("foreground daemon start/restart is denied; on Windows use Start-Process -FilePath \"python\" -ArgumentList @('codefactory-platform/backend/runtime_daemons.py','start'|'restart') -WorkingDirectory <repo-root> -WindowStyle Hidden, then run status")
+    }
+    if (args.operation === "execute" && INLINE_SCHEDULER_ENV.test(args.target)) {
+      reasons.push("inline scheduler concurrency environment assignment is denied; set daemon env through a scoped launcher/config and restart with the approved background daemon pattern")
+    }
 
     const operational = ["docker", "kubernetes", "database", "kafka", "browser", "external_access"].includes(args.operation)
     if (operational && !["local", "dev"].includes(args.environment || "unknown")) reasons.push("operational mutation requires local/dev environment proof")

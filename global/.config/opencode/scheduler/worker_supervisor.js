@@ -414,9 +414,10 @@ function shouldUseDeterministicRoute(claimInfo) {
   if (!DETERMINISTIC_ROUTE_BY_ROLE[args.role]) return false
   if (args.role === "developer") return false
   const metadata = claimInfo.metadata || {}
+  if (args.role === "primary-planner" && metadata.route_only === true && claimInfo.workflow_stage === "intake" && claimInfo.next_workflow_stage === "delegated_to_primary_planner") return true
   if (args.role === "product-owner" && claimInfo.workflow_stage === "pir_initiation" && claimInfo.next_workflow_stage === "story_enrichment") return metadata.route_only === true || metadata.task_category === "planning_route"
   if (args.role === "staff-engineer" && claimInfo.workflow_stage === "story_enrichment" && claimInfo.next_workflow_stage === "team_lld" && metadata.retry_context?.failure_class === "stuck_subagent") return true
-  return metadata.route_only === true || metadata.task_category === "planning_route"
+  return false
 }
 
 async function writeDeterministicRouteOutbox(claimInfo, logs) {
@@ -450,7 +451,7 @@ async function writeDeterministicRouteOutbox(claimInfo, logs) {
     execute_scope: normalizeScopeList(claimInfo.execute_scope, []),
     artifacts: [],
     spawn_required: true,
-    metadata: route.next_role === "developer" ? { route_only: false, task_category: "implementation" } : { route_only: true, task_category: "planning_route" },
+    metadata: route.next_role === "developer" ? { route_only: false, task_category: "implementation" } : { route_only: false, task_category: "planning" },
   }
   await writeJson(file, payload)
   await appendSupervisorInfo(logs, `deterministic worker-outbox written ${runtimePathRelative(file)}`)

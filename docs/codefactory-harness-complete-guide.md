@@ -646,10 +646,12 @@ Manage daemons:
 
 ```text
 python codefactory-platform/backend/runtime_daemons.py status
-python codefactory-platform/backend/runtime_daemons.py start
-python codefactory-platform/backend/runtime_daemons.py restart
+Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "start") -WorkingDirectory "<repo-root>" -WindowStyle Hidden
+Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "restart") -WorkingDirectory "<repo-root>" -WindowStyle Hidden
 python codefactory-platform/backend/runtime_daemons.py stop
 ```
+
+On Windows, never run daemon `start` or `restart` in the foreground and never concatenate scheduler environment assignments with daemon restart. Use the background `Start-Process` form, then verify with `status` and `/api/scheduler`.
 
 Generate dashboard status markdown:
 
