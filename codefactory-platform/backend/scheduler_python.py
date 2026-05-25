@@ -224,6 +224,11 @@ def build_prompt(task, resolved_selected_folder):
         f"Write exactly one worker-outbox JSON artifact at {outbox_path} before exit. Do not reuse, edit, rename, or infer from any other worker-outbox file.",
         "The worker-outbox JSON must include type=handoff to continue to the next role, type=result only for true terminal product/mission closure evidence, or type=blocker for a safe stop.",
         "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true unless this is a parent-return handoff.",
+        "Substantive role artifact gate: because this is not the initial Visioner route-only task, your worker-outbox will be rejected unless route_only=false and you create a separate substantive artifact outside worker-outbox.",
+        "The substantive artifact must live under .agent-runtime/current/product/, .agent-runtime/current/planning/, .agent-runtime/current/engineering/, .agent-runtime/current/developer/, .agent-runtime/current/review/, .agent-runtime/current/testing/, .agent-runtime/current/security/, .agent-runtime/current/integration/, .agent-runtime/current/release/, .agent-runtime/current/shards/, .agent-runtime/current/assumptions/, .agent-dag/current/, product/, planning/, engineering/, developer/, tests/, or docs/.",
+        "Your worker-outbox must include inputs_read, artifacts_created, source_citations, and terminal_artifact. terminal_artifact must point to the separate substantive artifact, not to the worker-outbox JSON itself.",
+        "Planning/product/engineering/developer roles must cite .agent-runtime/current/intake/requirement-source-index.md and actual requirement or project sources such as Mortgage Rules and Pricing Engine.md, Mortgage Dynamic Pricing PII Plans.md, world-class-pricing-engine/, or projects/.",
+        "Do not delegate until you have added role-specific value in the substantive artifact: requirement enrichment, PII slice plan, team/scope design, story context, LLD/developer-ready packet, implementation evidence, review evidence, or test evidence as appropriate for your role.",
         f"For {task['role']} work, follow this exact route hint when applicable: {next_role_hint(task)}. Do not mark done while delegated work remains.",
         *principal_review_verdict_instructions(task),
         "Finish only after worker_outbox_path exists and contains valid JSON. The supervisor will mutate PostgreSQL and enqueue the next task deterministically.",
@@ -258,9 +263,12 @@ def spawn_worker(conn, task):
     prompt_dir.mkdir(parents=True, exist_ok=True)
     outbox_dir.mkdir(parents=True, exist_ok=True)
     prompt_path = prompt_dir / f"{safe_task_id}-{task['role']}.md"
+    archive_prompt_dir = prompt_dir / "archived"
+    archive_prompt_dir.mkdir(parents=True, exist_ok=True)
     for existing in prompt_dir.glob(f"*-{task['role']}.md"):
         if existing != prompt_path:
-            existing.unlink(missing_ok=True)
+            archived_name = f"{existing.stem}.{int(time.time() * 1000)}{existing.suffix}"
+            shutil.move(str(existing), str(archive_prompt_dir / archived_name))
     (outbox_dir / f"{safe_task_id}.json").unlink(missing_ok=True)
     prompt_path.write_text(build_prompt(task, worker_cwd), encoding="utf-8")
     supervisor = ROOT / "codefactory-platform" / "backend" / "worker_supervisor_python.py"

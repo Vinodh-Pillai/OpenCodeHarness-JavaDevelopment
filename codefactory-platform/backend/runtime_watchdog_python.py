@@ -50,6 +50,44 @@ def selected_runtime_relative(file: Path, selected_root: Path):
         return str(file).replace("\\", "/")
 
 
+def is_principal_review_task(task, worker=None):
+    role = task.get("role") or (worker or {}).get("role")
+    return role == "principal-engineer" and task.get("next_workflow_stage") == "principal_technical_review"
+
+
+def principal_review_blocker_fields(task):
+    metadata = task.get("metadata") or {}
+    inputs_read = [
+        ".agent-runtime/current/intake/requirement-source-index.md",
+        metadata.get("worker_outbox"),
+    ]
+    inputs_read = [item for item in inputs_read if item]
+    return {
+        "verdict": "blocked",
+        "failure_subclass": "principal_review_no_verdict",
+        "workflow_stage": task.get("workflow_stage"),
+        "next_workflow_stage": task.get("next_workflow_stage"),
+        "required_next_owner": "runtime-maintainer",
+        "recommended_strategy": "restart with prior attempt context; do not synthesize principal technical approval",
+        "no_approval_synthesized": True,
+        "route_only": False,
+        "inputs_read": inputs_read,
+        "artifacts_created": [f"worker-outbox/{safe_artifact_stem(task['task_id'])}.json"],
+        "source_citations": [
+            ".agent-runtime/current/intake/requirement-source-index.md",
+            "Mortgage Rules and Pricing Engine.md",
+            "Mortgage Dynamic Pricing PII Plans.md",
+            "world-class-pricing-engine/05-implementation-roadmap.md",
+            "projects/scenario-service/",
+        ],
+        "terminal_artifact": f"worker-outbox/{safe_artifact_stem(task['task_id'])}.json",
+        "next_role": "runtime-maintainer",
+        "spawn_required": False,
+        "acceptance_criteria": task.get("acceptance_criteria") or [],
+        "current_workflow_stage": task.get("workflow_stage"),
+    }
+
+
 def write_fallback_outbox(task, summary, worker=None):
     stem = safe_artifact_stem(task["task_id"])
     run_root = run_runtime_root(task["run_id"])
@@ -67,11 +105,17 @@ def write_fallback_outbox(task, summary, worker=None):
             f"selected-folder:{selected_runtime_relative(selected_outbox_path, selected_root)}",
             f"selected-folder:{selected_runtime_relative(selected_log_path, selected_root)}",
         ])
+    principal_review_blocked = is_principal_review_task(task, worker)
+    terminal_summary = (
+        f"principal technical review exited without verdict or handoff; {summary}; no approval synthesized"
+        if principal_review_blocked
+        else summary
+    )
     payload = {
         "type": "blocker",
         "status": "blocked",
         "failure_class": "stuck_subagent",
-        "summary": summary,
+        "summary": terminal_summary,
         "task_id": task["task_id"],
         "role": task.get("role") or (worker or {}).get("role"),
         "run_id": task["run_id"],
@@ -79,6 +123,8 @@ def write_fallback_outbox(task, summary, worker=None):
         "artifacts": artifacts[1:],
         "created_by": "runtime_watchdog_python",
     }
+    if principal_review_blocked:
+        payload.update(principal_review_blocker_fields(task))
     write_json(outbox_path, payload)
     if selected_outbox_path:
         write_json(selected_outbox_path, payload)
