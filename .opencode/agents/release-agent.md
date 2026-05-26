@@ -1,7 +1,7 @@
 ---
 description: Builds Docker images and deploys to local/dev Kubernetes with gates.
 mode: primary
-model: openai/gpt-5.5
+model: local-llm/Qwen/Qwen3.6-27B-FP8
 permission:
   read: allow
   edit: allow

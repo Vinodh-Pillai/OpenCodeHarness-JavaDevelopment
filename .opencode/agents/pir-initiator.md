@@ -1,7 +1,7 @@
 ---
 description: Starts and tracks PIR after PII/team plan approval; does not plan or design.
 mode: primary
-model: openai/gpt-5.5
+model: local-llm/Qwen/Qwen3.6-27B-FP8
 permission:
   read: allow
   edit: allow

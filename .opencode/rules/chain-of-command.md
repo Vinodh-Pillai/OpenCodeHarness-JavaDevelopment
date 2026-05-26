@@ -6,9 +6,9 @@ The harness must enforce strict delegation with an executable role graph, workfl
 
 ## Model Responsibility
 
-- GPT-5.5 owns planning, requirement analysis, team design validation, architecture/staff review, testing review, product closure, and final verification.
+- Default factory policy assigns planning, requirement analysis, team design validation, architecture/staff review, testing review, product closure, and final verification to the configured intelligence model. For all-local runs this is `local-llm/Qwen/Qwen3.6-27B-FP8`.
 - Ram/local implementation model `local-implementation/Qwen/Qwen3.6-27B-FP8` owns concrete implementation only through developer agents.
-- Developer implementation packets must include `implementation_model: local-implementation/Qwen/Qwen3.6-27B-FP8` and return to GPT-5.5-owned review before acceptance.
+- Developer implementation packets must include `implementation_model: local-implementation/Qwen/Qwen3.6-27B-FP8` and return to configured verification-model review before acceptance. For all-local runs, verification is `local-llm/Qwen/Qwen3.6-27B-FP8`.
 
 ## Role Hierarchy
 
@@ -31,7 +31,7 @@ The harness must enforce strict delegation with an executable role graph, workfl
 visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> visioner -> next_scope_or_mission_completed
 ```
 
-Developer(Ram local implementation) is the only concrete implementation stage; all planning and validation stages remain GPT-5.5-owned.
+Developer(Ram local implementation) is the only concrete implementation stage; planning and validation stages use the configured intelligence/verification model for the run.
 
 ## Context Budget And Parallelization
 

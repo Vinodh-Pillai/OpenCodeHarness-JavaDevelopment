@@ -10,7 +10,7 @@ Enable the harness to work with multiple LLM providers through endpoint abstract
 - **Configurable Endpoint**: Each provider configured via endpoint URL and auth tokens
 - **Runtime Switching**: No hard-coded model selection; choose via spec or runtime flag
 - **Lazy Loading**: defer OpenAI SDK until needed (~240ms savings)
-- **Intelligence Owner**: GPT-5.5 owns requirement analysis, product decisions, planning, architecture, task slicing, risk review, and acceptance decisions.
+- **Intelligence Owner**: Default factory runs may use GPT-5.5 for requirement analysis, product decisions, planning, architecture, task slicing, risk review, and acceptance decisions. When a run or config explicitly sets all-local routing, those stages use `local-llm/Qwen/Qwen3.6-27B-FP8` and must record that policy in the startup receipt.
 - **Implementation Delegation**: Implementation task packets are assigned to the local OpenAI-compatible model `local-implementation/Qwen/Qwen3.6-27B-FP8` at `http://192.168.4.103:8000/v1/`.
 - **Verification Return**: Every local-model implementation must return artifacts, changed files, commands, and risks to GPT-5.5 for independent post-implementation verification before acceptance.
 
@@ -24,9 +24,9 @@ Enable the harness to work with multiple LLM providers through endpoint abstract
 
 ## Active Routing
 
-- `intelligence`: `openai/gpt-5.5`
+- `intelligence`: `local-llm/Qwen/Qwen3.6-27B-FP8`
 - `implementation`: `local-implementation/Qwen/Qwen3.6-27B-FP8`
-- `verification`: `openai/gpt-5.5`
+- `verification`: `local-llm/Qwen/Qwen3.6-27B-FP8`
 - `implementation_endpoint`: `http://192.168.4.103:8000/v1/`
 
 Task packets that delegate implementation must include `implementation_model`, `verification_model`, expected artifacts, and an explicit handoff back to GPT-5.5 verification.
@@ -52,11 +52,11 @@ Task packets that delegate implementation must include `implementation_model`, `
       }
     }
   },
-  "model": "openai/gpt-5.5",
+  "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
   "modelRouting": {
-    "intelligence": "openai/gpt-5.5",
+    "intelligence": "local-llm/Qwen/Qwen3.6-27B-FP8",
     "implementation": "local-implementation/Qwen/Qwen3.6-27B-FP8",
-    "verification": "openai/gpt-5.5"
+    "verification": "local-llm/Qwen/Qwen3.6-27B-FP8"
   }
 }
 ```

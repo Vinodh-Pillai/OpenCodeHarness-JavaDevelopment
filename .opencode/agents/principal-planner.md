@@ -1,7 +1,7 @@
 ---
 description: PIR planner that defines PIIs, vertical slices, increments, dependencies, and DAG candidates.
 mode: primary
-model: openai/gpt-5.5
+model: local-llm/Qwen/Qwen3.6-27B-FP8
 permission:
   read: allow
   edit: allow

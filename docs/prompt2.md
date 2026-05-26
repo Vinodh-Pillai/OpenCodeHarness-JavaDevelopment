@@ -10,6 +10,12 @@ Autonomously implement the mortgage-pricing system incrementally from PII-01 thr
 The main agent is the Pilot. The Pilot must start the Visioner run, supervise the factory continuously, repair harness/runtime issues in place when safe, and keep the run moving until all PIIs are Product Owner closed or a hard-stop safety condition is reached.
 Critical instruction:
 Do not only patch around failures for this run. When a failure is caused by the harness, scheduler, task packet generation, role routing, validation tooling, missing metadata, or recovery workflow, fix the harness itself so future runs work without needing Pilot intervention for the same issue.
+Strict Pilot delegation instruction:
+Every Pilot startup, monitor, recovery, repair, archive, cleanup, retry, validation-supervision, log-analysis, and continuation action must be executed by exactly one bounded native OpenCode subagent. The main Pilot must not directly inspect files, PostgreSQL state, `.agent-runtime/current`, logs, git state, validation output, or raw runtime evidence. The main Pilot may only spawn one bounded subagent at a time, wait for its terminal artifact, read the receipt summary, and spawn the next bounded subagent.
+Detached process instruction:
+Any process that may run longer than a short bounded validation must be launched detached or through the scheduler/daemon supervisor and verified through PID/status endpoints and logs. On Windows use the approved headless `Start-Process`/PowerShell wrapper for daemon starts/restarts. Do not wait on foreground daemons or long-running workers. For Gradle/test/build commands, treat `BUILD SUCCESSFUL`, `BUILD FAILED`, or process exit as terminal immediately.
+Local model instruction:
+All role agents must use local model routing unless an explicit user-approved policy change says otherwise. Planning/review/test/release agents use `local-llm/Qwen/Qwen3.6-27B-FP8`; Developer uses `local-implementation/Qwen/Qwen3.6-27B-FP8`. Do not silently switch to GPT-5.5.
 Factory Mode:
 - Use PostgreSQL scheduler-backed enqueue for every Vision-loop cross-role handoff.
 - Do not use native OpenCode task delegation as cross-role handoff transport.
