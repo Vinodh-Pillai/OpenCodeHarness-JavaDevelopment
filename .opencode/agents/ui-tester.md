@@ -1,6 +1,7 @@
 ---
 description: Runs UI validation against Docker/local deployed apps.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

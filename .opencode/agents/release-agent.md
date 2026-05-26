@@ -1,6 +1,7 @@
 ---
 description: Builds Docker images and deploys to local/dev Kubernetes with gates.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

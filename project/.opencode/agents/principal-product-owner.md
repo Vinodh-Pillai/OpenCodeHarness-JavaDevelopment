@@ -1,6 +1,7 @@
 ---
 description: Enhances top-level requirements and owns business scope changes.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

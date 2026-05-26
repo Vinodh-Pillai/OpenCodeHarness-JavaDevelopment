@@ -468,6 +468,7 @@ Each monitor/recovery subagent must:
 9. Restart daemons if backend changed.
 10. Requeue through valid scheduler/orchestrator mechanisms or archive/start fresh if unrecoverable.
 11. Write exactly one terminal artifact under `.agent-runtime/current/pilot-monitor/`.
+    Before writing, list existing `.agent-runtime/current/pilot-monitor/monitor-repair-*.md` receipts, choose a filename timestamp that is strictly greater than the latest existing receipt timestamp, and set `prior_terminal_artifact` to that latest existing receipt only. If the current clock would produce a duplicate or earlier timestamp, add a monotonic numeric suffix such as `-01` rather than reusing or backdating a filename.
 Monitor terminal artifact must include:
 - current run id
 - current task id

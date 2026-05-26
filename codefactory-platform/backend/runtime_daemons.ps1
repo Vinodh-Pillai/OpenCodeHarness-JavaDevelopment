@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")
+Set-Location -LiteralPath $Root
 $SelectedFolder = if ($env:CODEFACTORY_SELECTED_FOLDER) { $env:CODEFACTORY_SELECTED_FOLDER } else { (Get-Location).Path }
 $RuntimeHome = if ($env:CODEFACTORY_RUNTIME_HOME) { $env:CODEFACTORY_RUNTIME_HOME } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "CodeFactory" } else { Join-Path $env:USERPROFILE "AppData\Local\CodeFactory" }
 $Runtime = Join-Path $RuntimeHome "service\scheduler"

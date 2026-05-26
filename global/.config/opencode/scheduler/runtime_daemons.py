@@ -189,11 +189,26 @@ def request_restart():
 
 
 def deprecated_service(action):
-    return {"ok": False, "action": action, "deprecated": True, "error": "Windows Task Scheduler integration is disabled. Use python codefactory-platform/backend/runtime_daemons.py start or backend bootstrap; the backend scheduler owns polling and recovery."}
+    return {"ok": False, "action": action, "deprecated": True, "error": "Windows Task Scheduler integration is disabled. Use the PowerShell runtime_daemons.ps1 wrapper for start/restart; the backend scheduler owns polling and recovery."}
+
+
+def require_windows_wrapper(action):
+    if os.name == "nt" and action in {"start", "restart"} and os.environ.get("CODEFACTORY_DAEMON_POWERSHELL_CHILD") != "1":
+        command = (
+            'Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", '
+            f'"-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "{action}") '
+            '-WorkingDirectory "<repo-root>" -WindowStyle Hidden'
+        )
+        return {"ok": False, "action": action, "error": f"Windows runtime daemon {action} must use the PowerShell wrapper background launch: {command}"}
+    return None
 
 
 def main():
     action = sys.argv[1] if len(sys.argv) > 1 else "status"
+    wrapper_error = require_windows_wrapper(action)
+    if wrapper_error:
+        print(json.dumps(wrapper_error, indent=2, default=str))
+        sys.exit(2)
     if action == "start":
         result = start_direct()
     elif action == "bootstrap":

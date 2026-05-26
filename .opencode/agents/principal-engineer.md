@@ -1,6 +1,7 @@
 ---
 description: Owns broad technical scope, team topology, and cross-team engineering approval.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

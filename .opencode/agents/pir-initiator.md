@@ -1,6 +1,7 @@
 ---
 description: Starts and tracks PIR after PII/team plan approval; does not plan or design.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

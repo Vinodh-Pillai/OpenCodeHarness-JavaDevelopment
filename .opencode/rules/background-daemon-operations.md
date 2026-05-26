@@ -6,7 +6,7 @@ Long-running harness services and workers must be started in the background and 
 
 ## Required Pattern
 
-- On Windows, start or restart through a background PowerShell launch: `Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "start") -WorkingDirectory "<repo-root>" -WindowStyle Hidden` or the same command with `"restart"`.
+- On Windows, start or restart only through the PowerShell wrapper in a headless conhost background launch: `Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "start") -WorkingDirectory "<repo-root>" -WindowStyle Hidden` or the same command with `"restart"`.
 - Use `python codefactory-platform/backend/runtime_daemons.py status` and `python codefactory-platform/backend/runtime_daemons.py stop` for foreground status/stop operations.
 - Treat the background `Start-Process` call as successful when it returns; do not rerun it repeatedly because the terminal appears quiet.
 - After start or restart, verify with `python codefactory-platform/backend/runtime_daemons.py status` and `GET /api/scheduler`.
@@ -17,7 +17,7 @@ Long-running harness services and workers must be started in the background and 
 ## Forbidden
 
 - Starting backend, scheduler, worker supervisor, Docker, Kubernetes watches, or other daemons as foreground commands that block the agent loop.
-- Running `python codefactory-platform/backend/runtime_daemons.py start` or `python codefactory-platform/backend/runtime_daemons.py restart` in the foreground on Windows.
+- Running `python codefactory-platform/backend/runtime_daemons.py start` or `python codefactory-platform/backend/runtime_daemons.py restart` directly on Windows. The Python entrypoint rejects direct start/restart unless invoked by `runtime_daemons.ps1`.
 - Running commands such as `$env:CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY=...; ...; python codefactory-platform/backend/runtime_daemons.py restart`.
 - Re-running daemon start commands without first checking status.
 - Treating lack of terminal output from a daemon manager as a stuck process when a PID/status endpoint is available.

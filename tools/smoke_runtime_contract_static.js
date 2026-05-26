@@ -24,7 +24,7 @@ assert(app.includes("int(body.get(\"max_retries\", 10))"), "enqueue must default
 assert(app.includes("if value == \".\":"), "backend must explicitly reject persisted selected_folder '.'")
 assert(app.includes("route_only_from(body, metadata)"), "enqueue must compute explicit route_only metadata")
 assert(app.includes('metadata["route_only"] = route_only_from(body, metadata_input)'), "enqueue must persist explicit route_only true/false")
-assert(app.includes("return is_initial_visioner_route(body)"), "only initial Visioner route may default to route_only true")
+assert(app.includes("return False"), "route_only must default false")
 assert(app.includes("missing_declared_artifacts(body, selected_folder)"), "enqueue must gate cross-role spawn on declared artifacts")
 assert(app.includes("missing declared artifacts"), "artifact-gated enqueue must report missing artifacts")
 assert(runtimeTool.includes("artifact_paths: tool.schema.array") && runtimeTool.includes("expected_artifacts: tool.schema.array"), "cf_runtime enqueue tool must expose artifact validation fields")

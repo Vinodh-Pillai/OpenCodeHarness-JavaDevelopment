@@ -4,4 +4,4 @@ $env:CODEFACTORY_PG_READONLY_URL = "postgresql://codefactory@192.168.4.102:30432
 $logDir = Join-Path $root "project/.agent-runtime/current/scheduler/logs"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
-python codefactory-platform/backend/runtime_daemons.py start
+Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "start") -WorkingDirectory $root -WindowStyle Hidden

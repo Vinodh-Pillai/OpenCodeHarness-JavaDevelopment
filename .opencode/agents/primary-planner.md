@@ -1,6 +1,7 @@
 ---
 description: Receives Visioner intake and starts strict delegated factory planning.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

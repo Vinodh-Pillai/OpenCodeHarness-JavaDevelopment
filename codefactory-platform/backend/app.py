@@ -170,8 +170,16 @@ def notify_scheduler(conn, event_type, task_id=None, role=None):
 
 
 def setup_schema():
-    with connect() as conn:
-        conn.execute(SCHEMA.read_text(encoding="utf-8"))
+    sql = SCHEMA.read_text(encoding="utf-8")
+    for attempt in range(3):
+        try:
+            with connect() as conn:
+                conn.execute(sql)
+            return
+        except psycopg.errors.DeadlockDetected:
+            if attempt == 2:
+                raise
+            time.sleep(0.5 * (attempt + 1))
 
 
 def to_json(value):
@@ -472,12 +480,10 @@ def is_initial_visioner_route(body):
 
 def route_only_from(body, metadata):
     if body.get("route_only") is True or metadata.get("route_only") is True:
-        if not is_initial_visioner_route(body):
-            raise ValueError("route_only is allowed only for initial visioner -> primary-planner intake routing")
-        return True
+        raise ValueError("route_only is disabled for receiver tasks; every spawned role must produce a terminal artifact")
     if "route_only" in body or "route_only" in metadata:
         return False
-    return is_initial_visioner_route(body)
+    return False
 
 
 def task_category_for(body, metadata, route_only):
@@ -519,6 +525,46 @@ def declared_artifact_paths(body):
                 if path_value:
                     declared.append(str(path_value))
     return declared
+
+
+def handoff_packet_for_enqueue(body, run_id, task_id, parent_task_id, visioner_task_id, iteration, spawn_required):
+    handoff_id = body.get("handoff_id") or f"handoff-{uuid.uuid4()}"
+    safe_task = safe_name(task_id)
+    packet_rel = f".agent-runtime/current/handoffs/pending/{safe_task}.json"
+    selected_folder = normalize_selected_folder(body.get("selected_folder"))
+    packet_path = Path(selected_folder).resolve() / packet_rel
+    terminal_artifact = body.get("terminal_artifact") or (body.get("metadata") or {}).get("terminal_artifact")
+    if not terminal_artifact:
+        artifacts_created = body.get("artifacts_created") or (body.get("metadata") or {}).get("artifacts_created") or []
+        if isinstance(artifacts_created, list) and artifacts_created:
+            terminal_artifact = artifacts_created[0]
+    packet = {
+        "type": "handoff_packet",
+        "handoff_id": handoff_id,
+        "run_id": run_id,
+        "parent_task_id": parent_task_id,
+        "visioner_task_id": visioner_task_id,
+        "iteration": iteration,
+        "task_id": task_id,
+        "from_agent": body.get("from_agent"),
+        "to_agent": body.get("to_agent"),
+        "workflow_stage": body.get("workflow_stage") or "unknown",
+        "next_workflow_stage": body.get("next_workflow_stage") or "unknown",
+        "spawn_required": spawn_required,
+        "terminal_artifact": terminal_artifact,
+        "artifacts": declared_artifact_paths(body),
+        "artifacts_created": body.get("artifacts_created") or (body.get("metadata") or {}).get("artifacts_created") or [],
+        "inputs_read": body.get("inputs_read") or (body.get("metadata") or {}).get("inputs_read") or [],
+        "source_citations": body.get("source_citations") or (body.get("metadata") or {}).get("source_citations") or [],
+        "acceptance_criteria": body.get("acceptance_criteria") or [],
+        "read_scope": body.get("read_scope") or [],
+        "edit_scope": body.get("edit_scope") or [],
+        "execute_scope": body.get("execute_scope") or [],
+        "required_action": body.get("required_action") or "Continue valid CodeFactory handoff.",
+        "pickup_instructions": "Read this handoff packet first, then read terminal_artifact before doing role work.",
+    }
+    write_json(packet_path, packet)
+    return handoff_id, packet_rel, packet
 
 
 def path_under(path, folder):
@@ -891,10 +937,21 @@ def enqueue_task(body):
             parent_task_id = visioner_task_id
             conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, required_action, acceptance_criteria, metadata) values (%s,%s,null,%s,%s,'visioner',%s,'done','intake','delegated_to_primary_planner','Intake captured and delegated to primary-planner','[]'::jsonb,%s::jsonb) on conflict (task_id) do update set status='done', updated_at=now()", [parent_task_id, run_id, visioner_task_id, iteration, selected_folder, json.dumps({"source_of_truth": "postgres", "intake_parent": True})])
         spawn_required = spawn_required_from(body)
+        handoff_id = body.get("handoff_id") or f"handoff-{uuid.uuid4()}"
+        packet_rel = None
+        packet = None
+        if body.get("from_agent") and body.get("to_agent"):
+            handoff_id, packet_rel, packet = handoff_packet_for_enqueue(body, run_id, task_id, parent_task_id, visioner_task_id, iteration, spawn_required)
+            metadata["handoff_id"] = handoff_id
+            metadata["handoff_packet_path"] = packet_rel
+            if packet.get("terminal_artifact"):
+                metadata["terminal_artifact"] = packet["terminal_artifact"]
+            metadata["artifacts_created"] = packet.get("artifacts_created") or []
+            metadata["inputs_read"] = packet.get("inputs_read") or []
+            metadata["source_citations"] = packet.get("source_citations") or []
         task = conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,%s) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, visioner_task_id=excluded.visioner_task_id, iteration=excluded.iteration, role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, spawn_required=excluded.spawn_required, updated_at=now() returning *", [task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, body.get("workflow_stage"), body.get("next_workflow_stage"), json.dumps(body.get("read_scope", [])), json.dumps(body.get("edit_scope", [])), json.dumps(body.get("execute_scope", [])), body.get("required_action", ""), json.dumps(body.get("acceptance_criteria", [])), int(body.get("max_retries", 10)), json.dumps(metadata), spawn_required]).fetchone()
         task = decorate_runtime_row(dict(task))
         if body.get("from_agent") and body.get("to_agent"):
-            handoff_id = body.get("handoff_id") or f"handoff-{uuid.uuid4()}"
             conn.execute("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s::jsonb,%s) on conflict (handoff_id) do update set payload=excluded.payload, lifecycle_status='pending', visioner_task_id=excluded.visioner_task_id, iteration=excluded.iteration, spawn_required=excluded.spawn_required", [handoff_id, run_id, task_id, visioner_task_id, iteration, body["from_agent"], body["to_agent"], body.get("workflow_stage") or "unknown", body.get("next_workflow_stage") or "unknown", json.dumps({**body, "visioner_task_id": visioner_task_id, "iteration": iteration, "spawn_required": spawn_required}), spawn_required])
             mirror_path = write_handoff_mirror(handoff_id, {**body, "run_id": run_id})
             conn.execute("insert into task_artifacts(artifact_id, run_id, task_id, artifact_type, path, summary) values (%s,%s,%s,'handoff_mirror',%s,%s) on conflict (artifact_id) do nothing", [f"artifact-{handoff_id}", run_id, task_id, mirror_path, "PostgreSQL handoff mirror for human inspection"])
@@ -951,8 +1008,18 @@ def complete_task(body):
 
 def reap_stale(body):
     with connect() as conn:
-        query = "select * from tasks where status in ('claimed','running')"
-        params = []
+        query = """
+            select *
+            from tasks
+            where status in ('claimed','running')
+               or (
+                 status='blocked'
+                 and task_id=%s
+                 and attempt < max_retries
+                 and coalesce(metadata->'blocked_context'->>'failure_class', metadata->'retry_context'->>'failure_class') in ('missing_handoff','stuck_subagent')
+               )
+        """
+        params = [body.get("task_id")]
         if body.get("task_id"):
             query += " and task_id=%s"
             params.append(body["task_id"])
@@ -963,6 +1030,7 @@ def reap_stale(body):
             conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,%s,%s,'[]'::jsonb)", [failure_id, task["run_id"], task["task_id"], task["attempt"], failure["failure_class"], failure["summary"], task.get("heartbeat_at"), failure["recommended_strategy"]])
             if int(task.get("attempt") or 0) < int(task.get("max_retries") or os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or 10):
                 conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(failure), task["task_id"]])
+                conn.execute("update handoffs set lifecycle_status='pending', claimed_at=null, completed_at=null where task_id=%s and lifecycle_status in ('claimed','failed')", [task["task_id"]])
                 requeued.append(task["task_id"])
                 notify_scheduler(conn, "task_requeued", task["task_id"], task.get("role"))
             else:
@@ -1338,7 +1406,8 @@ class Handler(BaseHTTPRequestHandler):
             metadata = to_json(worker.get("metadata")) or {}
             display_log = log
             display_tail = display_log[-default_log_tail_limit():]
-            body = {"ok": True, "worker_id": worker_id, "stream": stream, "path": selected_relative(path, selected_folder), "empty": not bool(display_log), "empty_reason": reason, "display_log": display_tail, "payload_log": payload, "log": display_tail, "line_count": len(display_log.splitlines()), "truncated": len(display_log) > default_log_tail_limit(), "running_seconds": worker.get("running_seconds"), "age_seconds": worker.get("age_seconds"), "heartbeat_age_seconds": worker.get("heartbeat_age_seconds"), "context_window_tokens": context_window_tokens(metadata)}
+            selected = worker.get("selected_folder") or metadata.get("resolved_selected_folder")
+            body = {"ok": True, "worker_id": worker_id, "stream": stream, "path": selected_relative(path, selected), "empty": not bool(display_log), "empty_reason": reason, "display_log": display_tail, "payload_log": payload, "log": display_tail, "line_count": len(display_log.splitlines()), "truncated": len(display_log) > default_log_tail_limit(), "running_seconds": worker.get("running_seconds"), "age_seconds": worker.get("age_seconds"), "heartbeat_age_seconds": worker.get("heartbeat_age_seconds"), "context_window_tokens": context_window_tokens(metadata)}
             if raw:
                 body.update({"log": log, "payload_log": payload})
             self._send(200, body)

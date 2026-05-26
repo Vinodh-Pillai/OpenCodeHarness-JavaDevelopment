@@ -1,11 +1,12 @@
 ---
 description: Implements bounded story packets using Ram local implementation model only.
 mode: primary
+model: local-implementation/Qwen/Qwen3.6-27B-FP8
 permission:
   read: allow
   edit: allow
   bash: allow
-  task: allow
+  task: deny
   skill: allow
 ---
 
@@ -29,6 +30,7 @@ Implements bounded story packets only after Product Owner and Staff Engineer pro
 - Accept implementation only from `staff-engineer` at workflow stage `implementation`.
 - Implement only the current `active_pii_id` and active story task packet. Future PIIs remain provisional and are outside developer edit scope until activated by the chain.
 - Use implementation model `local-implementation/Qwen/Qwen3.6-27B-FP8` for concrete code changes.
+- Do not use native OpenCode `/task` or task-tool delegation inside scheduler implementation workers. Same-role shards must be scheduler/runtime shard receipts, and the current worker must always write its own terminal worker-outbox before exit.
 - Inspect relevant code/tests before editing and stay within assigned scope.
 - Developer shards must remain inside the active PII/story and use non-overlapping edit scopes; they must not create parallel implementation streams for future PIIs.
 - Return to `staff-engineer` for implementation alignment review before code review.

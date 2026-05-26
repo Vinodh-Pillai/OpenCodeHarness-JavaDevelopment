@@ -1,6 +1,7 @@
 ---
 description: Validates cross-service/API/event contracts.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

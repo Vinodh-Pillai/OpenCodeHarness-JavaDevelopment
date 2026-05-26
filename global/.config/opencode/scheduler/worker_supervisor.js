@@ -495,12 +495,12 @@ async function writeFallbackBlockerOutbox(claimInfo, message, logs = null) {
   return { file, payload }
 }
 
-function shouldUseDeterministicRoute(claimInfo) {
-  if (process.env.CODEFACTORY_DETERMINISTIC_ROUTE_OUTBOX === "0") return false
-  if (args.role !== "primary-planner") return false
-  const metadata = claimInfo.metadata || {}
-  if (args.role === "primary-planner" && metadata.route_only === true && claimInfo.workflow_stage === "intake" && claimInfo.next_workflow_stage === "delegated_to_primary_planner") return true
+function shouldWriteDeterministicRoute(claimInfo) {
   return false
+}
+
+function shouldUseDeterministicRoute(claimInfo) {
+  return shouldWriteDeterministicRoute(claimInfo)
 }
 
 async function writeDeterministicRouteOutbox(claimInfo, logs) {

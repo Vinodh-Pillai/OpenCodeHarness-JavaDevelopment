@@ -1,6 +1,7 @@
 ---
 description: Team product owner for story enrichment, artifact validation, reopen, and closure.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

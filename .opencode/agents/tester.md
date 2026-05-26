@@ -1,6 +1,7 @@
 ---
 description: Validates backend/service behavior and creates defect or approval evidence.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

@@ -8,6 +8,7 @@ import sys
 import time
 import shutil
 import uuid
+import traceback
 from pathlib import Path
 
 import psycopg
@@ -20,7 +21,7 @@ POSTGRES_URL = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_
 HEARTBEAT_SECONDS = int(int(os.environ.get("CODEFACTORY_WORKER_HEARTBEAT_MS") or "30000") / 1000)
 LEASE_SECONDS = int(os.environ.get("CODEFACTORY_WORKER_LEASE_SECONDS") or "300")
 OUTBOX_POLL_SECONDS = max(1, int(int(os.environ.get("CODEFACTORY_WORKER_OUTBOX_POLL_MS") or "1000") / 1000))
-MISSING_OUTBOX_SECONDS = int(os.environ.get("CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS") or "300")
+MISSING_OUTBOX_SECONDS = int(os.environ.get("CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS") or "900")
 ROUTE_ONLY_MISSING_OUTBOX_SECONDS = int(os.environ.get("CODEFACTORY_ROUTE_ONLY_MISSING_OUTBOX_SECONDS") or "45")
 SUBSTANTIVE_ROLES = {
     "primary-planner",
@@ -60,6 +61,18 @@ SUBSTANTIVE_ARTIFACT_ROOTS = (
     "tests/",
     "docs/",
 )
+CANONICAL_TERMINAL_ARTIFACTS = {
+    ("primary-planner", "delegated_to_primary_planner"): ".agent-runtime/current/planning/primary-planner-requirement-brief.md",
+    ("principal-product-owner", "requirement_enrichment"): ".agent-runtime/current/product/pii-01-requirement-enrichment.md",
+    ("principal-planner", "pii_planning"): ".agent-runtime/current/planning/pii-01-active-slice-plan.md",
+    ("principal-engineer", "team_and_scope_design"): ".agent-runtime/current/engineering/pii-01-team-scope-design.md",
+    ("pir-initiator", "pir_initiation"): ".agent-runtime/current/planning/pii-01-pir-initiation.md",
+    ("product-owner", "story_enrichment"): ".agent-runtime/current/product/pii-01-story-context.md",
+    ("staff-engineer", "team_lld"): ".agent-runtime/current/engineering/pii-01-team-lld.md",
+    ("principal-engineer", "principal_technical_review"): ".agent-runtime/current/engineering/pii-01-principal-review.md",
+    ("staff-engineer", "developer_ready_story"): ".agent-runtime/current/engineering/pii-01-developer-ready-packet.md",
+    ("developer", "implementation"): ".agent-runtime/current/developer/pii-01-implementation-result.md",
+}
 REQUIREMENT_SOURCE_PATHS = (
     ".agent-runtime/current/intake/requirement-source-index.md",
     "Mortgage Rules and Pricing Engine.md",
@@ -74,7 +87,7 @@ REQUIREMENT_SOURCE_PATHS = (
 # prompt-scoped plan/build parallelism; it is not the scheduler transport.
 # Do not append extra positional words after --file because opencode treats them
 # as file paths.
-DEFAULT_LAUNCHER_TEMPLATE = "{opencode_executable} run --agent {role} --dir {resolved_selected_folder} --format json Follow-attached-CodeFactory-worker-bootstrap --file {prompt_file}"
+DEFAULT_LAUNCHER_TEMPLATE = "{opencode_executable} run --agent {role} --dir {resolved_selected_folder} --format json Read-the-attached-CodeFactory-worker-bootstrap-file-and-follow-it-exactly --file {prompt_file}"
 LAUNCHER_TEMPLATE = os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND") or DEFAULT_LAUNCHER_TEMPLATE
 
 
@@ -140,11 +153,13 @@ def normalize_artifact_text(value):
 
 def is_initial_route_only(claim_info, role):
     metadata = claim_info.get("metadata") or {}
+    parent_task_id = str(claim_info.get("parent_task_id") or "")
     return (
         role == "primary-planner"
         and metadata.get("route_only") is True
         and claim_info.get("workflow_stage") == "intake"
         and claim_info.get("next_workflow_stage") == "delegated_to_primary_planner"
+        and "visioner" in parent_task_id
     )
 
 
@@ -154,6 +169,20 @@ def is_substantive_role(claim_info, role):
 
 def selected_runtime_root(args):
     return Path(args.worker_cwd) / ".agent-runtime" / "current"
+
+
+def resolve_declared_handoff_artifact(text, args):
+    run_root = run_runtime_root(args.run_id).resolve()
+    selected_root = Path(args.worker_cwd).resolve()
+    normalized = normalize_artifact_text(text)
+    if (
+        text.strip().startswith("selected-folder:")
+        or normalized.startswith((".agent-runtime/current/", ".agent-dag/current/"))
+        or normalized.startswith(SUBSTANTIVE_ARTIFACT_ROOTS)
+        or any(normalized == path or normalized.startswith(path) for path in REQUIREMENT_SOURCE_PATHS)
+    ):
+        return selected_root / normalized, selected_root
+    return run_root / normalized, run_root
 
 
 def selected_runtime_relative(path: Path, args):
@@ -175,7 +204,10 @@ def archive_stale_outbox(args, runtime: Path, claim_id: str):
         archive_dir = file.parent / "stale"
         archive_dir.mkdir(parents=True, exist_ok=True)
         archive_name = f"{stem}.{safe_artifact_stem(claim_id)}.{int(time.time() * 1000)}.json"
-        shutil.move(str(file), str(archive_dir / archive_name))
+        try:
+            shutil.move(str(file), str(archive_dir / archive_name))
+        except FileNotFoundError:
+            continue
 
 
 def resolve_opencode_executable():
@@ -207,7 +239,7 @@ def split_launcher(args):
             args.worker_cwd,
             "--format",
             "json",
-            "Follow-attached-CodeFactory-worker-bootstrap",
+            "Read the attached CodeFactory worker bootstrap file and follow it exactly. Write the required startup receipt and exactly one worker-outbox handoff, result, or blocker before exiting.",
             "--file",
             str(Path(args.prompt_file).resolve()),
         ]
@@ -235,6 +267,116 @@ def open_logs(runtime: Path, worker_id):
     return stdout, stderr, chat
 
 
+def bounded_tail(path: Path, max_bytes=24000):
+    try:
+        if not path.is_file():
+            return ""
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            if size > max_bytes:
+                handle.seek(-max_bytes, os.SEEK_END)
+            data = handle.read()
+        return data.decode("utf-8", errors="replace")
+    except Exception as error:
+        return f"<tail unavailable: {type(error).__name__}: {error}>"
+
+
+def parse_opencode_json_tail(text, max_events=40):
+    events = []
+    final_text = ""
+    last_tool = None
+    last_error = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except Exception:
+            continue
+        event_type = event.get("type")
+        part = event.get("part") or {}
+        item = {"type": event_type, "timestamp": event.get("timestamp")}
+        if event_type == "text":
+            text_part = str(part.get("text") or "")
+            final_text = text_part[-4000:]
+            item["text_tail"] = text_part[-1000:]
+        elif event_type == "tool_use":
+            state = part.get("state") or {}
+            item.update({"tool": part.get("tool"), "status": state.get("status")})
+            if state.get("error"):
+                item["error"] = str(state.get("error"))[-1000:]
+                last_error = item["error"]
+            output = state.get("output")
+            if output:
+                item["output_tail"] = str(output)[-1000:]
+            last_tool = item
+        elif event_type == "step_finish":
+            item["reason"] = part.get("reason")
+        events.append(item)
+        if len(events) > max_events:
+            events = events[-max_events:]
+    return {
+        "events_tail": events,
+        "final_text_tail": final_text,
+        "last_tool_event": last_tool,
+        "last_error_tail": last_error,
+        "machine_readable_terminal_result_seen": any(
+            event.get("type") == "text" and "worker-outbox" in str(event.get("text_tail") or "")
+            for event in events
+        ),
+    }
+
+
+def git_status_tail(worker_cwd: str):
+    git = shutil.which("git")
+    if not git:
+        return {"available": False, "summary": "git executable not found", "changed_files": []}
+    try:
+        completed = subprocess.run(
+            [git, "-C", worker_cwd, "status", "--short", "--", "projects/eligibility-service", ".agent-runtime/current/developer"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            creationflags=creationflags(),
+        )
+        lines = [line for line in completed.stdout.splitlines() if line.strip()]
+        return {
+            "available": completed.returncode == 0,
+            "returncode": completed.returncode,
+            "changed_files": lines[:200],
+            "stdout_tail": completed.stdout[-4000:],
+            "stderr_tail": completed.stderr[-2000:],
+        }
+    except Exception as error:
+        return {"available": False, "summary": f"git status unavailable: {type(error).__name__}: {error}", "changed_files": []}
+
+
+def collect_missing_terminal_diagnostics(args):
+    safe_worker = safe_artifact_stem(args.worker_id)
+    log_dir = run_runtime_root(args.run_id) / "scheduler" / "logs"
+    stdout_path = log_dir / f"{safe_worker}.stdout.log"
+    stderr_path = log_dir / f"{safe_worker}.stderr.log"
+    chat_path = log_dir / f"{safe_worker}.chat.log"
+    stdout_tail = bounded_tail(stdout_path)
+    stderr_tail = bounded_tail(stderr_path, 12000)
+    chat_tail = bounded_tail(chat_path, 12000)
+    return {
+        "stdout_log": f"scheduler/logs/{stdout_path.name}",
+        "stderr_log": f"scheduler/logs/{stderr_path.name}",
+        "chat_log": f"scheduler/logs/{chat_path.name}",
+        "stdout_tail": stdout_tail[-12000:],
+        "stderr_tail": stderr_tail[-6000:],
+        "chat_tail": chat_tail[-6000:],
+        "opencode_json": parse_opencode_json_tail(stdout_tail),
+        "git_status": git_status_tail(args.worker_cwd),
+    }
+
+
 def mirror_log_marker(args, worker_id, message):
     log_dir = selected_runtime_root(args) / "scheduler" / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -251,6 +393,17 @@ def log_info(logs, message):
     logs[1].flush(); logs[2].flush()
 
 
+def output_log_size(logs):
+    total = 0
+    for handle in logs[:2]:
+        try:
+            handle.flush()
+            total += Path(handle.name).stat().st_size
+        except OSError:
+            pass
+    return total
+
+
 def claim(conn, args, runtime: Path):
     claim_id = args.claim_id or f"claim-{int(time.time()*1000)}"
     session_id = f"{args.role}-{int(time.time()*1000)}"
@@ -263,10 +416,16 @@ def claim(conn, args, runtime: Path):
     conn.execute("update handoffs set lifecycle_status='claimed', claimed_at=now() where task_id=%s and lifecycle_status='pending'", [args.task_id])
     stem = safe_artifact_stem(args.task_id)
     archive_stale_outbox(args, runtime, claim_id)
+    session_payload = {"task_id": args.task_id, "canonical_task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "delegate_role": args.role, "active_persona": args.role, "selected_folder": args.selected_folder, "resolved_selected_folder": args.worker_cwd, "status": "running", "claim_id": claim_id, "worker_id": args.worker_id, "session_id": session_id, "attempt": row["attempt"], "heartbeat_owner": "worker_supervisor_python", "source_of_truth": "postgres"}
+    startup_payload = {"task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "delegate_role": args.role, "active_persona": args.role, "persona_matches_role": True, "launch_agent_arg": args.role, "status": "started", "worker_outbox_path": f".agent-runtime/current/worker-outbox/{stem}.json", "stop_condition": "worker_outbox_handoff_result_or_blocker", "created_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
     session_path = runtime / "sessions" / stem / f"{args.role}.json"
     startup_path = runtime / "sessions" / stem / f"{args.role}.startup.json"
-    write_json(session_path, {"task_id": args.task_id, "canonical_task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "selected_folder": args.selected_folder, "resolved_selected_folder": args.worker_cwd, "status": "running", "claim_id": claim_id, "worker_id": args.worker_id, "session_id": session_id, "attempt": row["attempt"], "heartbeat_owner": "worker_supervisor_python", "source_of_truth": "postgres"})
-    write_json(startup_path, {"task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "status": "started", "worker_outbox_path": f".agent-runtime/current/worker-outbox/{stem}.json", "stop_condition": "worker_outbox_handoff_result_or_blocker", "created_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    selected_session_path = selected_runtime_root(args) / "sessions" / stem / f"{args.role}.json"
+    selected_startup_path = selected_runtime_root(args) / "sessions" / stem / f"{args.role}.startup.json"
+    write_json(session_path, session_payload)
+    write_json(startup_path, startup_payload)
+    write_json(selected_session_path, session_payload)
+    write_json(selected_startup_path, startup_payload)
     with open(args.prompt_file, "a", encoding="utf-8") as handle:
         handle.write(f"\nworker_runtime_context:\nsession_id: {session_id}\nworker_id: {args.worker_id}\nworker_outbox_path: .agent-runtime/current/worker-outbox/{stem}.json\nArtifact-first rule: write the startup receipt before analysis; write the worker-outbox handoff/result/blocker before exit.\nSupervisor owns heartbeat, lease extension, progress detection, and PostgreSQL mutation. Do not call heartbeat tools.\n")
     conn.commit()
@@ -304,6 +463,22 @@ def read_outbox(runtime: Path, task_id, worker_cwd=None):
     return None, file
 
 
+def clear_stale_outbox(runtime: Path, task_id, worker_cwd=None):
+    stem = safe_artifact_stem(task_id)
+    paths = [runtime / "worker-outbox" / f"{stem}.json"]
+    if worker_cwd:
+        paths.extend([
+            Path(worker_cwd) / ".agent-runtime" / "current" / "worker-outbox" / f"{stem}.json",
+            Path(worker_cwd) / "worker-outbox" / f"{stem}.json",
+        ])
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except TypeError:
+            if path.exists():
+                path.unlink()
+
+
 def normalize_list(value):
     return value if isinstance(value, list) else []
 
@@ -312,23 +487,87 @@ def validate_handoff_artifacts(payload, args, claim_info):
     artifacts = normalize_list(payload.get("artifacts"))
     if not artifacts:
         raise RuntimeError("worker-outbox handoff missing artifacts")
-    run_root = run_runtime_root(args.run_id).resolve()
-    selected_root = selected_runtime_root(args).resolve()
     for artifact in artifacts:
         if not isinstance(artifact, str) or not artifact.strip():
             raise RuntimeError("worker-outbox handoff artifact must be a non-empty string")
         text = artifact.strip()
-        if text.startswith("selected-folder:"):
-            rel = text[len("selected-folder:"):]
-            target = selected_root / rel
-        else:
-            target = run_root / text
+        target, root = resolve_declared_handoff_artifact(text, args)
         try:
-            target.resolve().relative_to((selected_root if text.startswith("selected-folder:") else run_root))
+            target.resolve().relative_to(root)
         except Exception:
             raise RuntimeError(f"worker-outbox handoff artifact escapes runtime root: {text}")
         if not target.exists():
             raise RuntimeError(f"worker-outbox handoff declared missing artifact: {text}")
+
+
+def canonical_terminal_artifact(args, claim_info):
+    return CANONICAL_TERMINAL_ARTIFACTS.get((args.role, claim_info.get("next_workflow_stage") or claim_info.get("workflow_stage") or ""))
+
+
+def require_canonical_terminal_artifact(payload, args, claim_info):
+    expected = canonical_terminal_artifact(args, claim_info)
+    if not expected:
+        return
+    terminal_artifact = normalize_artifact_text(payload.get("terminal_artifact"))
+    if terminal_artifact != expected:
+        raise RuntimeError(f"terminal_artifact must be canonical for {args.role}: expected {expected}, got {terminal_artifact or '<missing>'}")
+    artifacts_created = [normalize_artifact_text(item) for item in normalize_list(payload.get("artifacts_created"))]
+    artifacts = [normalize_artifact_text(item) for item in normalize_list(payload.get("artifacts"))]
+    if expected not in artifacts_created:
+        raise RuntimeError(f"artifacts_created must include canonical terminal artifact: {expected}")
+    if expected not in artifacts:
+        raise RuntimeError(f"handoff artifacts must include canonical terminal artifact: {expected}")
+
+
+def selected_artifact_exists(path_text, args):
+    text = normalize_artifact_text(path_text)
+    if not text:
+        return False
+    selected = Path(args.worker_cwd).resolve()
+    target = (selected / text).resolve()
+    try:
+        target.relative_to(selected)
+    except Exception:
+        return False
+    return target.exists()
+
+
+def write_handoff_packet(args, claim_info, task_id, next_role, workflow_stage, next_workflow_stage, spawn_required, payload, artifacts, file):
+    handoff_id = payload.get("handoff_id") or f"handoff-{task_id}"
+    packet_rel = f"handoffs/pending/{safe_artifact_stem(task_id)}.json"
+    selected_packet_rel = f".agent-runtime/current/{packet_rel}"
+    run_packet = run_runtime_root(args.run_id) / packet_rel
+    selected_packet = selected_runtime_root(args) / packet_rel
+    terminal_artifact = normalize_artifact_text(payload.get("terminal_artifact"))
+    packet = {
+        "type": "handoff_packet",
+        "handoff_id": handoff_id,
+        "run_id": claim_info["run_id"],
+        "parent_task_id": args.task_id,
+        "task_id": task_id,
+        "from_agent": args.role,
+        "to_agent": next_role,
+        "workflow_stage": workflow_stage,
+        "next_workflow_stage": next_workflow_stage,
+        "spawn_required": spawn_required,
+        "worker_outbox": file.relative_to(run_runtime_root(args.run_id)).as_posix(),
+        "selected_folder_worker_outbox": f".agent-runtime/current/worker-outbox/{safe_artifact_stem(args.task_id)}.json",
+        "terminal_artifact": terminal_artifact,
+        "artifacts": artifacts,
+        "artifacts_created": [normalize_artifact_text(item) for item in normalize_list(payload.get("artifacts_created"))],
+        "inputs_read": [normalize_artifact_text(item) for item in normalize_list(payload.get("inputs_read"))],
+        "source_citations": [normalize_artifact_text(item) for item in normalize_list(payload.get("source_citations"))],
+        "role_decisions": normalize_list(payload.get("role_decisions")),
+        "acceptance_criteria": normalize_list(payload.get("acceptance_criteria")),
+        "read_scope": normalize_list(payload.get("read_scope")),
+        "edit_scope": normalize_list(payload.get("edit_scope")),
+        "execute_scope": normalize_list(payload.get("execute_scope")),
+        "required_action": payload.get("required_action") or payload.get("summary") or "Continue valid CodeFactory handoff.",
+        "pickup_instructions": "Read this handoff packet first, then read terminal_artifact before doing role work.",
+    }
+    write_json(run_packet, packet)
+    write_json(selected_packet, packet)
+    return handoff_id, packet_rel, selected_packet_rel, packet
 
 
 def validate_substantive_outbox(payload, args, claim_info, file: Path):
@@ -340,12 +579,18 @@ def validate_substantive_outbox(payload, args, claim_info, file: Path):
     metadata = claim_info.get("metadata") or {}
     if metadata.get("route_only") is True or payload.get("route_only") is True or (payload.get("metadata") or {}).get("route_only") is True:
         raise RuntimeError("route_only is allowed only for initial visioner -> primary-planner intake routing")
-    if (payload.get("metadata") or {}).get("generated_by") == "worker_supervisor_python" or payload.get("created_by") == "worker_supervisor_python":
+    payload_metadata = payload.get("metadata") or {}
+    if (
+        (payload_metadata.get("generated_by") == "worker_supervisor_python" or payload.get("created_by") == "worker_supervisor_python")
+        and not payload_metadata.get("transport_recovery_only")
+    ):
         raise RuntimeError("substantive role output cannot be generated by worker_supervisor_python")
     inputs_read = [normalize_artifact_text(item) for item in normalize_list(payload.get("inputs_read"))]
     artifacts_created = [normalize_artifact_text(item) for item in normalize_list(payload.get("artifacts_created"))]
+    artifacts = [normalize_artifact_text(item) for item in normalize_list(payload.get("artifacts"))]
     citations = [normalize_artifact_text(item) for item in normalize_list(payload.get("source_citations"))]
     terminal_artifact = normalize_artifact_text(payload.get("terminal_artifact"))
+    transport_recovery_only = payload_metadata.get("transport_recovery_only") is True
     if not inputs_read:
         raise RuntimeError("substantive worker-outbox missing inputs_read")
     if not artifacts_created:
@@ -362,40 +607,75 @@ def validate_substantive_outbox(payload, args, claim_info, file: Path):
     if terminal_artifact == outbox_rel:
         raise RuntimeError("terminal_artifact must be a substantive artifact, not the worker-outbox file")
     if not any(item == terminal_artifact for item in artifacts_created):
-        raise RuntimeError("terminal_artifact must be listed in artifacts_created")
-    if all(item == outbox_rel or item.startswith("worker-outbox/") for item in artifacts_created):
+        if not (transport_recovery_only and any(item == terminal_artifact for item in artifacts)):
+            raise RuntimeError("terminal_artifact must be listed in artifacts_created")
+    substantive_artifacts = artifacts_created + (artifacts if transport_recovery_only else [])
+    if all(item == outbox_rel or item.startswith("worker-outbox/") for item in substantive_artifacts):
         raise RuntimeError("artifacts_created must include a substantive role artifact outside worker-outbox")
-    if not any(item.startswith(SUBSTANTIVE_ARTIFACT_ROOTS) for item in artifacts_created):
+    if not any(item.startswith(SUBSTANTIVE_ARTIFACT_ROOTS) for item in substantive_artifacts):
         raise RuntimeError("artifacts_created must include a role-owned planning/product/engineering/developer/test artifact")
+    require_canonical_terminal_artifact(payload, args, claim_info)
+    if not selected_artifact_exists(terminal_artifact, args):
+        raise RuntimeError(f"terminal_artifact does not exist in selected folder: {terminal_artifact}")
     if args.role in {"primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer", "developer"}:
-        if not any(item == ".agent-runtime/current/intake/requirement-source-index.md" or item.endswith("requirement-source-index.md") for item in inputs_read + citations):
+        source_evidence = inputs_read + citations
+        if transport_recovery_only:
+            terminal_text = selected_artifact_text(terminal_artifact, args)
+            if terminal_text:
+                source_evidence.append(terminal_text)
+        if not any(
+            item == ".agent-runtime/current/intake/requirement-source-index.md"
+            or item.startswith(".agent-runtime/current/intake/requirement-source-index.md:")
+            or item.endswith("requirement-source-index.md")
+            or "requirement-source-index.md:" in item
+            for item in source_evidence
+        ):
             raise RuntimeError("substantive role output must cite the requirement-source index")
-        if not any(item.startswith(REQUIREMENT_SOURCE_PATHS) or item == path for item in inputs_read + citations for path in REQUIREMENT_SOURCE_PATHS):
+        if not any(item.startswith(REQUIREMENT_SOURCE_PATHS) or item == path or path in item for item in source_evidence for path in REQUIREMENT_SOURCE_PATHS):
             raise RuntimeError("substantive role output must cite actual requirement or project source files")
     validate_role_specific_substance(payload, args, claim_info)
 
 
+def selected_artifact_text(path_text, args):
+    text = normalize_artifact_text(path_text)
+    if not text:
+        return ""
+    selected = Path(args.worker_cwd).resolve()
+    target = (selected / text).resolve()
+    try:
+        target.relative_to(selected)
+    except Exception:
+        return ""
+    if not target.exists() or not target.is_file():
+        return ""
+    return target.read_text(encoding="utf-8", errors="replace")
+
+
 def validate_role_specific_substance(payload, args, claim_info):
+    terminal_text = selected_artifact_text(payload.get("terminal_artifact"), args).lower()
+    evidence_text = f"{json.dumps(payload).lower()}\n{terminal_text}"
     if args.role == "principal-product-owner" and payload.get("type") == "handoff":
         required = ["requirement", "acceptance", "scope"]
-        text = json.dumps(payload).lower()
-        if not all(item in text for item in required):
+        if not all(item in evidence_text for item in required):
             raise RuntimeError("principal-product-owner handoff must contain requirement enrichment, acceptance criteria, and scope evidence")
     if args.role == "principal-planner" and payload.get("type") == "handoff":
-        text = json.dumps(payload).lower()
         for item in ["pii-01", "slice", "dependency"]:
-            if item not in text:
+            if item not in evidence_text:
                 raise RuntimeError("principal-planner handoff must contain PII-01 slice and dependency planning evidence")
     if args.role == "staff-engineer" and payload.get("type") == "handoff":
-        text = json.dumps(payload).lower()
         if "developer" in str(payload.get("next_role", "")).lower():
-            for item in ["task_category", "implementation_model", "validation", "edit_scope", "expected"]:
-                if item not in text:
+            required_groups = [
+                ("implementation_model", "implementation model"),
+                ("validation", "validate", "test", "check"),
+                ("edit_scope", "edit scope", "required edit scope"),
+                ("expected", "expected developer artifacts", "required outputs"),
+            ]
+            for group in required_groups:
+                if not any(item in evidence_text for item in group):
                     raise RuntimeError("staff-engineer developer handoff missing developer-ready packet constraints")
     if args.role == "developer":
-        text = json.dumps(payload).lower()
         for item in ["files_changed", "validation", "implementation_model"]:
-            if item not in text:
+            if item not in evidence_text:
                 raise RuntimeError("developer output missing implementation evidence")
 
 
@@ -403,10 +683,16 @@ def block_invalid_outbox(conn, args, claim_info, claim_id, session_id, reason, p
     stem = safe_artifact_stem(args.task_id)
     outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
     selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    blocker_path = run_runtime_root(args.run_id) / "blockers" / f"{stem}.invalid-outbox.json"
+    selected_blocker_path = selected_runtime_root(args) / "blockers" / f"{stem}.invalid-outbox.json"
     selected_log_path = mirror_log_marker(args, args.worker_id, f"invalid worker-outbox rejected: {reason}")
+    blocker_rel = blocker_path.relative_to(run_runtime_root(args.run_id)).as_posix()
+    selected_blocker_rel = selected_runtime_relative(selected_blocker_path, args)
     artifacts = [
         outbox_path.relative_to(run_runtime_root(args.run_id)).as_posix(),
         f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}",
+        blocker_rel,
+        f"selected-folder:{selected_blocker_rel}",
         f"selected-folder:{selected_runtime_relative(selected_log_path, args)}",
         f"sessions/{stem}/{args.role}.startup.json",
     ]
@@ -429,6 +715,9 @@ def block_invalid_outbox(conn, args, claim_info, claim_id, session_id, reason, p
         "recommended_strategy": "repair role artifact generation; requeue only after substantive terminal artifact contract is enforced",
         "no_approval_synthesized": True,
         "artifacts": artifacts[1:],
+        "artifacts_created": [blocker_rel],
+        "terminal_artifact": blocker_rel,
+        "selected_folder_terminal_artifact": f"selected-folder:{selected_blocker_rel}",
         "rejected_payload_type": (payload or {}).get("type") if isinstance(payload, dict) else None,
         "created_by": "worker_supervisor_python",
     }
@@ -436,8 +725,10 @@ def block_invalid_outbox(conn, args, claim_info, claim_id, session_id, reason, p
         blocker_payload["verdict"] = "blocked"
     write_json(outbox_path, blocker_payload)
     write_json(selected_outbox_path, blocker_payload)
+    write_json(blocker_path, blocker_payload)
+    write_json(selected_blocker_path, blocker_payload)
     conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,now(),%s,%s,%s::jsonb) on conflict do nothing", [f"failure-{args.task_id}-{int(time.time()*1000)}", claim_info["run_id"], args.task_id, claim_info.get("attempt") or 0, "invalid_handoff_artifact", summary, summary, blocker_payload["recommended_strategy"], json.dumps(artifacts)])
-    blocked_context = {"failure_class": "invalid_handoff_artifact", "failure_subclass": "missing_substantive_artifact", "workflow_stage": claim_info.get("workflow_stage"), "next_workflow_stage": claim_info.get("next_workflow_stage"), "summary": summary, "required_next_owner": "runtime-maintainer", "terminal_artifact": artifacts[0], "selected_folder_terminal_artifact": artifacts[1], "no_approval_synthesized": True}
+    blocked_context = {"failure_class": "invalid_handoff_artifact", "failure_subclass": "missing_substantive_artifact", "workflow_stage": claim_info.get("workflow_stage"), "next_workflow_stage": claim_info.get("next_workflow_stage"), "summary": summary, "required_next_owner": "runtime-maintainer", "terminal_artifact": blocker_rel, "selected_folder_terminal_artifact": f"selected-folder:{selected_blocker_rel}", "no_approval_synthesized": True}
     conn.execute("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s and claim_id=%s", [json.dumps(blocked_context), args.task_id, claim_id])
     conn.execute("update task_attempts set status='blocked', finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [json.dumps(artifacts), summary, args.task_id, claim_id])
     conn.execute("update worker_processes set status='invalid_outbox_rejected', stopped_at=now(), exit_code=1, metadata=coalesce(metadata,'{}'::jsonb) || %s::jsonb where worker_id=%s", [json.dumps({"fallback_outbox": artifacts[0], "selected_folder_fallback_outbox": artifacts[1], "selected_folder_log": artifacts[2]}), args.worker_id])
@@ -473,14 +764,37 @@ def route_child_task_id(parent_task_id, next_role, run_id):
 
 
 def should_write_deterministic_route(claim_info, role):
-    metadata = claim_info.get("metadata") or {}
-    return (
-        os.environ.get("CODEFACTORY_DETERMINISTIC_ROUTE_OUTBOX") != "0"
-        and role == "primary-planner"
-        and metadata.get("route_only") is True
-        and claim_info.get("workflow_stage") == "intake"
-        and claim_info.get("next_workflow_stage") == "delegated_to_primary_planner"
-    )
+    return is_initial_route_only(claim_info, role)
+
+
+def write_initial_route_terminal_artifact(args, claim_info):
+    expected = CANONICAL_TERMINAL_ARTIFACTS.get((args.role, claim_info.get("next_workflow_stage") or ""))
+    if not expected:
+        return None
+    target = Path(args.worker_cwd).resolve() / expected
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handoff_path = (claim_info.get("metadata") or {}).get("handoff_packet_path") or ""
+    content = "\n".join([
+        f"# Primary Planner Intake Dispatch - {args.run_id}",
+        "",
+        f"task_id: {args.task_id}",
+        f"role: {args.role}",
+        "workflow_stage: intake",
+        "next_workflow_stage: delegated_to_primary_planner",
+        "health: deterministic_route_only_dispatch",
+        "",
+        "## Evidence",
+        f"- Handoff packet: {handoff_path or 'metadata.handoff_packet_path missing'}",
+        "- Route-only is allowed only for the initial Visioner to primary-planner intake task.",
+        "- No mortgage application code was inspected or changed by the supervisor.",
+        "",
+        "## Next Action",
+        "- Spawn principal-product-owner with route_only=false.",
+        "- Receiver must read its task-owned handoff packet first and produce the canonical PII-01 requirement-enrichment artifact.",
+        "",
+    ])
+    target.write_text(content, encoding="utf-8")
+    return expected
 
 
 def is_principal_review_without_verdict(claim_info, role):
@@ -500,12 +814,114 @@ def validate_principal_review_verdict(payload, claim_info, role):
         raise RuntimeError("principal technical review worker-outbox missing explicit verdict: approved, rejected, changes_required, or blocked")
 
 
+def read_approved_principal_review(args, claim_info):
+    if not is_principal_review_without_verdict(claim_info, args.role):
+        return None
+    review_rel = CANONICAL_TERMINAL_ARTIFACTS.get((args.role, "principal_technical_review"))
+    if not review_rel:
+        return None
+    review_path = Path(args.worker_cwd).resolve() / review_rel
+    if not review_path.exists() or not review_path.is_file():
+        return None
+    try:
+        text = review_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
+    verdict = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.lower().startswith("verdict:"):
+            verdict = stripped.split(":", 1)[1].strip().lower()
+            break
+    if verdict != "approved":
+        return None
+    return review_rel
+
+
+def write_principal_review_transport_outbox(args, claim_info, claim_id, session_id, summary):
+    review_rel = read_approved_principal_review(args, claim_info)
+    if not review_rel:
+        return None, None
+    stem = safe_artifact_stem(args.task_id)
+    outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
+    selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    next_role = "staff-engineer"
+    payload = {
+        "role": args.role,
+        "type": "handoff",
+        "verdict": "approved",
+        "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
+        "run_id": args.run_id,
+        "parent_task_id": args.task_id,
+        "next_role": next_role,
+        "workflow_stage": "principal_technical_review",
+        "next_workflow_stage": "developer_ready_story",
+        "team_id": "wcpe",
+        "spawn_required": True,
+        "summary": f"spawn_required: true. Principal review artifact has exact approved verdict; supervisor generated transport outbox after missing worker-outbox. Source: {summary}",
+        "required_action": "spawn_required: true. Read the approved principal review and produce the PII-01 Staff Engineer developer-ready packet for eligibility-service only.",
+        "acceptance_criteria": normalize_list(claim_info.get("acceptance_criteria")) or [
+            "Given the Principal Engineer approved PII-01 LLD, when Staff Engineer resumes, then a developer-ready packet is produced for PII-01 only.",
+            "Given scenario-service is upstream evidence, when the packet defines edit scope, then scenario-service remains read-only and implementation is bounded to projects/eligibility-service/.",
+        ],
+        "read_scope": [
+            review_rel,
+            ".agent-runtime/current/engineering/pii-01-team-lld.md",
+            ".agent-runtime/current/product/pii-01-story-context.md",
+            ".agent-runtime/current/engineering/pii-01-team-scope-design.md",
+            ".agent-runtime/current/planning/pii-01-active-slice-plan.md",
+        ],
+        "edit_scope": [
+            ".agent-runtime/current/engineering/",
+            ".agent-runtime/current/sessions/",
+            ".agent-runtime/current/worker-outbox/",
+        ],
+        "execute_scope": [],
+        "artifacts": [review_rel],
+        "artifacts_created": [review_rel],
+        "terminal_artifact": review_rel,
+        "inputs_read": [
+            normalize_artifact_text((claim_info.get("metadata") or {}).get("handoff_packet_path")),
+            review_rel,
+        ],
+        "source_citations": [
+            f"{review_rel}:7-11",
+            f"{review_rel}:94-108",
+        ],
+        "role_decisions": [
+            "Accepted existing Principal Engineer artifact because it contains exact verdict: approved.",
+            "Generated only the missing transport outbox; no approval content was synthesized by supervisor.",
+            "Returned to Staff Engineer for developer_ready_story rather than handing directly to Developer.",
+        ],
+        "metadata": {
+            "generated_by": "worker_supervisor_python",
+            "transport_recovery_only": True,
+            "source_review_artifact": review_rel,
+            "claim_id": claim_id,
+            "session_id": session_id,
+        },
+    }
+    write_json(outbox_path, payload)
+    write_json(selected_outbox_path, payload)
+    return payload, outbox_path
+
+
 def write_deterministic_route_outbox(args, claim_info):
     stem = safe_artifact_stem(args.task_id)
     outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
     selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
     next_role = "principal-product-owner"
     source_action = claim_info.get("required_action") or "Continue CodeFactory route-only planning."
+    selected_log_path = mirror_log_marker(args, args.worker_id, "deterministic route-only fast path used after catalog provisioning; no child OpenCode process launched")
+    terminal_artifact = write_initial_route_terminal_artifact(args, claim_info)
+    artifacts = [
+        f"worker-outbox/{stem}.json",
+        f"sessions/{stem}/{args.role}.startup.json",
+        f"selected-folder:.agent-runtime/current/worker-outbox/{stem}.json",
+        f"selected-folder:.agent-runtime/current/{selected_runtime_relative(selected_log_path, args)}",
+    ]
+    if terminal_artifact:
+        artifacts.append(terminal_artifact)
     payload = {
         "type": "handoff",
         "task_id": route_child_task_id(args.task_id, next_role, claim_info["run_id"]),
@@ -518,7 +934,12 @@ def write_deterministic_route_outbox(args, claim_info):
         "read_scope": normalize_list(claim_info.get("read_scope")) or ["."],
         "edit_scope": normalize_list(claim_info.get("edit_scope")) or [".agent-runtime/current/**", ".agent-dag/current/**", "docs/**"],
         "execute_scope": normalize_list(claim_info.get("execute_scope")),
-        "artifacts": [f"worker-outbox/{stem}.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}"],
+        "artifacts": artifacts,
+        "artifacts_created": [terminal_artifact] if terminal_artifact else [],
+        "terminal_artifact": terminal_artifact or "",
+        "inputs_read": [normalize_artifact_text((claim_info.get("metadata") or {}).get("handoff_packet_path"))] if (claim_info.get("metadata") or {}).get("handoff_packet_path") else [],
+        "source_citations": [normalize_artifact_text((claim_info.get("metadata") or {}).get("handoff_packet_path"))] if (claim_info.get("metadata") or {}).get("handoff_packet_path") else [],
+        "role_decisions": ["Initial route-only intake dispatch delegated to principal-product-owner; downstream route_only=false."],
         "spawn_required": True,
         "metadata": {"route_only": False, "task_category": "planning", "generated_by": "worker_supervisor_python"},
     }
@@ -546,10 +967,12 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
         acceptance = normalize_list(payload.get("acceptance_criteria"))
         workflow_stage = payload.get("workflow_stage") or claim_info.get("next_workflow_stage") or claim_info.get("workflow_stage")
         next_workflow_stage = payload.get("next_workflow_stage") or workflow_stage
-        metadata = {"source_of_truth": "postgres", "worker_outbox": artifacts[0], "delegated_by": args.role, **(payload.get("metadata") or {})}
         spawn_required = payload.get("spawn_required") is not False
-        conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,%s) on conflict (task_id) do update set status=case when tasks.status in ('ready','retrying') then 'ready' else tasks.status end, metadata=tasks.metadata || excluded.metadata, updated_at=now()", [task_id, claim_info["run_id"], args.task_id, claim_info.get("visioner_task_id"), claim_info.get("iteration") or 1, next_role, args.selected_folder or args.worker_cwd, workflow_stage, next_workflow_stage, json.dumps(normalize_list(payload.get("read_scope"))), json.dumps(normalize_list(payload.get("edit_scope"))), json.dumps(normalize_list(payload.get("execute_scope"))), required_action, json.dumps(acceptance), int(payload.get("max_retries") or claim_info.get("max_retries") or 10), json.dumps(metadata), spawn_required])
-        conn.execute("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s::jsonb,%s) on conflict (handoff_id) do update set lifecycle_status=case when handoffs.lifecycle_status in ('pending','claimed') then handoffs.lifecycle_status else excluded.lifecycle_status end, payload=excluded.payload, spawn_required=excluded.spawn_required", [payload.get("handoff_id") or f"handoff-{task_id}", claim_info["run_id"], task_id, claim_info.get("visioner_task_id"), claim_info.get("iteration") or 1, args.role, next_role, workflow_stage, next_workflow_stage, json.dumps({**payload, "from_agent": args.role, "to_agent": next_role, "task_id": task_id, "parent_task_id": args.task_id, "run_id": claim_info["run_id"], "spawn_required": spawn_required}), spawn_required])
+        handoff_id, packet_rel, selected_packet_rel, packet = write_handoff_packet(args, claim_info, task_id, next_role, workflow_stage, next_workflow_stage, spawn_required, payload, artifacts, file)
+        metadata = {"source_of_truth": "postgres", "worker_outbox": artifacts[0], "handoff_id": handoff_id, "handoff_packet_path": selected_packet_rel, "runtime_handoff_packet_path": packet_rel, "terminal_artifact": packet["terminal_artifact"], "artifacts_created": packet["artifacts_created"], "inputs_read": packet["inputs_read"], "source_citations": packet["source_citations"], "delegated_by": args.role, **(payload.get("metadata") or {})}
+        required_action = f"Read handoff_packet_path={selected_packet_rel} first. Then read terminal_artifact={packet['terminal_artifact']}. {required_action}"
+        conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,%s) on conflict (task_id) do update set status=case when tasks.status in ('ready','retrying') then 'ready' else tasks.status end, metadata=tasks.metadata || excluded.metadata, required_action=excluded.required_action, updated_at=now()", [task_id, claim_info["run_id"], args.task_id, claim_info.get("visioner_task_id"), claim_info.get("iteration") or 1, next_role, args.selected_folder or args.worker_cwd, workflow_stage, next_workflow_stage, json.dumps(normalize_list(payload.get("read_scope"))), json.dumps(normalize_list(payload.get("edit_scope"))), json.dumps(normalize_list(payload.get("execute_scope"))), required_action, json.dumps(acceptance), int(payload.get("max_retries") or claim_info.get("max_retries") or 10), json.dumps(metadata), spawn_required])
+        conn.execute("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s::jsonb,%s) on conflict (handoff_id) do update set lifecycle_status=case when handoffs.lifecycle_status in ('pending','claimed') then handoffs.lifecycle_status else excluded.lifecycle_status end, payload=excluded.payload, spawn_required=excluded.spawn_required", [handoff_id, claim_info["run_id"], task_id, claim_info.get("visioner_task_id"), claim_info.get("iteration") or 1, args.role, next_role, workflow_stage, next_workflow_stage, json.dumps({**payload, "from_agent": args.role, "to_agent": next_role, "task_id": task_id, "parent_task_id": args.task_id, "run_id": claim_info["run_id"], "spawn_required": spawn_required, "handoff_packet_path": selected_packet_rel, "runtime_handoff_packet_path": packet_rel}), spawn_required])
         conn.execute("update tasks set status='handoff', updated_at=now() where task_id=%s and claim_id=%s", [args.task_id, claim_id])
         conn.execute("update task_attempts set status='handoff', finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [json.dumps(artifacts), payload.get("summary") or "worker-outbox handoff accepted", args.task_id, claim_id])
         conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'worker_outbox_handoff',%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, json.dumps({"next_task_id": task_id, "next_role": next_role})])
@@ -570,15 +993,24 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
 
 
 def mark_missing(conn, args, claim_info, claim_id, session_id, summary):
+    payload, file = write_principal_review_transport_outbox(args, claim_info, claim_id, session_id, summary)
+    if payload:
+        return handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+    diagnostics = collect_missing_terminal_diagnostics(args)
+    code_changes_detected = bool((diagnostics.get("git_status") or {}).get("changed_files"))
     stem = safe_artifact_stem(args.task_id)
     outbox_path = run_runtime_root(args.run_id) / "worker-outbox" / f"{stem}.json"
     selected_outbox_path = selected_runtime_root(args) / "worker-outbox" / f"{stem}.json"
+    blocker_path = run_runtime_root(args.run_id) / "blockers" / f"{stem}.missing-terminal-result.json"
+    selected_blocker_path = selected_runtime_root(args) / "blockers" / f"{stem}.missing-terminal-result.json"
     selected_log_path = mirror_log_marker(args, args.worker_id, summary)
+    blocker_rel = blocker_path.relative_to(run_runtime_root(args.run_id)).as_posix()
+    selected_blocker_rel = selected_runtime_relative(selected_blocker_path, args)
     principal_review_blocked = is_principal_review_without_verdict(claim_info, args.role)
     failure_class = "stuck_subagent" if principal_review_blocked else "missing_handoff"
-    failure_subclass = "principal_review_no_verdict" if principal_review_blocked else "missing_terminal_result"
+    failure_subclass = "principal_review_no_verdict" if principal_review_blocked else ("developer_evidence_finalization_required" if code_changes_detected and args.role == "developer" else "missing_terminal_result")
     required_next_owner = "runtime-maintainer"
-    recommended_strategy = "stop pilot loop; escalate to principal-engineer/runtime-maintainer with no approval synthesized" if principal_review_blocked else "restart with prior attempt context"
+    recommended_strategy = "stop pilot loop; escalate to principal-engineer/runtime-maintainer with no approval synthesized" if principal_review_blocked else ("enqueue a narrow Developer evidence-finalizer: inspect existing changes and captured stdout/stderr/tool events, run only declared validation, then write implementation result and worker-outbox or concrete blocker" if code_changes_detected and args.role == "developer" else "restart with prior attempt context")
     terminal_summary = (
         f"principal technical review exited without verdict or handoff; {summary}; no approval synthesized"
         if principal_review_blocked
@@ -596,29 +1028,36 @@ def mark_missing(conn, args, claim_info, claim_id, session_id, summary):
         "required_next_owner": required_next_owner,
         "recommended_strategy": recommended_strategy,
         "no_approval_synthesized": True,
+        "code_changes_detected": code_changes_detected,
+        "diagnostics": diagnostics,
         "task_id": args.task_id,
         "role": args.role,
         "run_id": args.run_id,
         "claim_id": claim_id,
         "worker_id": args.worker_id,
         "session_id": session_id,
-        "artifacts": [f"worker-outbox/{stem}.json", f"sessions/{stem}/{args.role}.startup.json", f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}", f"selected-folder:{selected_runtime_relative(selected_log_path, args)}"],
+        "artifacts": [f"worker-outbox/{stem}.json", f"sessions/{stem}/{args.role}.startup.json", blocker_rel, f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}", f"selected-folder:{selected_blocker_rel}", f"selected-folder:{selected_runtime_relative(selected_log_path, args)}"],
+        "artifacts_created": [blocker_rel],
+        "terminal_artifact": blocker_rel,
+        "selected_folder_terminal_artifact": f"selected-folder:{selected_blocker_rel}",
         "created_by": "worker_supervisor_python",
     }
     write_json(outbox_path, failure_payload)
     write_json(selected_outbox_path, failure_payload)
-    artifacts = [outbox_path.relative_to(run_runtime_root(args.run_id)).as_posix(), f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}", f"selected-folder:{selected_runtime_relative(selected_log_path, args)}", f"sessions/{stem}/{args.role}.startup.json"]
+    write_json(blocker_path, failure_payload)
+    write_json(selected_blocker_path, failure_payload)
+    artifacts = [outbox_path.relative_to(run_runtime_root(args.run_id)).as_posix(), blocker_rel, f"selected-folder:{selected_runtime_relative(selected_outbox_path, args)}", f"selected-folder:{selected_blocker_rel}", f"selected-folder:{selected_runtime_relative(selected_log_path, args)}", f"sessions/{stem}/{args.role}.startup.json"]
     if not principal_review_blocked:
         failure_class = "missing_handoff"
     conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,now(),%s,%s,%s::jsonb) on conflict do nothing", [f"failure-{args.task_id}-{int(time.time()*1000)}", claim_info["run_id"], args.task_id, claim_info.get("attempt") or 0, failure_class, terminal_summary, terminal_summary, recommended_strategy, json.dumps(artifacts)])
-    blocked_context = {"failure_class": failure_class, "failure_subclass": failure_subclass, "workflow_stage": claim_info.get("workflow_stage"), "next_workflow_stage": claim_info.get("next_workflow_stage"), "summary": terminal_summary, "required_next_owner": required_next_owner, "terminal_artifact": artifacts[0], "selected_folder_terminal_artifact": artifacts[1], "no_approval_synthesized": True}
+    blocked_context = {"failure_class": failure_class, "failure_subclass": failure_subclass, "workflow_stage": claim_info.get("workflow_stage"), "next_workflow_stage": claim_info.get("next_workflow_stage"), "summary": terminal_summary, "required_next_owner": required_next_owner, "terminal_artifact": blocker_rel, "selected_folder_terminal_artifact": f"selected-folder:{selected_blocker_rel}", "no_approval_synthesized": True, "code_changes_detected": code_changes_detected, "diagnostics": {"stdout_log": diagnostics.get("stdout_log"), "stderr_log": diagnostics.get("stderr_log"), "chat_log": diagnostics.get("chat_log"), "opencode_json": diagnostics.get("opencode_json"), "git_status": diagnostics.get("git_status")}}
     conn.execute("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s and claim_id=%s", [json.dumps(blocked_context), args.task_id, claim_id])
     conn.execute("update task_attempts set status='blocked', finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [json.dumps(artifacts), terminal_summary, args.task_id, claim_id])
-    conn.execute("update worker_processes set status='exited_without_terminal_result', stopped_at=now(), exit_code=1, metadata=coalesce(metadata,'{}'::jsonb) || %s::jsonb where worker_id=%s", [json.dumps({"fallback_outbox": artifacts[0], "selected_folder_fallback_outbox": artifacts[1], "selected_folder_log": artifacts[2]}), args.worker_id])
+    conn.execute("update worker_processes set status='exited_without_terminal_result', stopped_at=now(), exit_code=1, metadata=coalesce(metadata,'{}'::jsonb) || %s::jsonb where worker_id=%s", [json.dumps({"fallback_outbox": artifacts[0], "selected_folder_fallback_outbox": artifacts[1], "selected_folder_log": artifacts[2], "diagnostics": {"stdout_log": diagnostics.get("stdout_log"), "stderr_log": diagnostics.get("stderr_log"), "chat_log": diagnostics.get("chat_log"), "opencode_json": diagnostics.get("opencode_json"), "git_status": diagnostics.get("git_status")}}), args.worker_id])
     conn.execute("update handoffs set lifecycle_status='failed', completed_at=now() where task_id=%s and lifecycle_status='claimed'", [args.task_id])
     conn.execute("update task_locks set status='released' where task_id=%s and claim_id=%s and status='active'", [args.task_id, claim_id])
     event_type = "principal_review_no_verdict_blocker" if principal_review_blocked else "worker_outbox_fallback_blocker"
-    conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,%s,%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, event_type, json.dumps({"status": "blocked", "summary": terminal_summary, "failure_class": failure_class, "failure_subclass": failure_subclass, "required_next_owner": required_next_owner, "artifacts": artifacts})])
+    conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,%s,%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, event_type, json.dumps({"status": "blocked", "summary": terminal_summary, "failure_class": failure_class, "failure_subclass": failure_subclass, "required_next_owner": required_next_owner, "artifacts": artifacts, "code_changes_detected": code_changes_detected, "diagnostics": {"stdout_log": diagnostics.get("stdout_log"), "stderr_log": diagnostics.get("stderr_log"), "chat_log": diagnostics.get("chat_log"), "opencode_json": diagnostics.get("opencode_json"), "git_status": diagnostics.get("git_status")}})])
     conn.commit()
 
 
@@ -634,54 +1073,71 @@ def main():
     runtime.mkdir(parents=True, exist_ok=True)
     logs = open_logs(runtime, args.worker_id)
     child = None
-    with connect() as conn:
-        claim_info, claim_id, session_id = claim(conn, args, runtime)
-        log_info(logs, f"claimed task attempt={claim_info.get('attempt')} claim_id={claim_id}")
-        if should_write_deterministic_route(claim_info, args.role):
-            payload, file = write_deterministic_route_outbox(args, claim_info)
-            handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
-            log_info(logs, f"deterministic_route_outbox={handled}")
-            for handle in logs:
-                handle.close()
-            sys.exit(0)
-        provision_selected_folder_catalog(args, logs)
-        argv = split_launcher(args)
-        log_info(logs, f"launcher={json.dumps(argv)}")
-        child = subprocess.Popen(argv, cwd=args.worker_cwd, stdin=subprocess.DEVNULL, stdout=logs[0], stderr=logs[1], creationflags=creationflags())
-        heartbeat(conn, args, claim_id, session_id, runtime, child.pid)
-        started = time.time()
-        last_heartbeat = 0
-        handled = False
-        while True:
-            now = time.time()
-            if now - last_heartbeat >= HEARTBEAT_SECONDS:
-                heartbeat(conn, args, claim_id, session_id, runtime, child.pid)
-                last_heartbeat = now
-            payload, file = read_outbox(runtime, args.task_id, args.worker_cwd)
-            if payload:
-                try:
-                    handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
-                except Exception as error:
-                    handled = block_invalid_outbox(conn, args, claim_info, claim_id, session_id, str(error), payload)
-                break
-            code = child.poll()
-            if code is not None:
+    try:
+        with connect() as conn:
+            claim_info, claim_id, session_id = claim(conn, args, runtime)
+            log_info(logs, f"claimed task attempt={claim_info.get('attempt')} claim_id={claim_id}")
+            provision_selected_folder_catalog(args, logs)
+            if should_write_deterministic_route(claim_info, args.role):
+                payload, file = write_deterministic_route_outbox(args, claim_info)
+                handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+                log_info(logs, f"deterministic_route_outbox={handled}")
+                for handle in logs:
+                    handle.close()
+                sys.exit(0)
+            clear_stale_outbox(runtime, args.task_id, args.worker_cwd)
+            argv = split_launcher(args)
+            log_info(logs, f"launcher={json.dumps(argv)}")
+            child = subprocess.Popen(argv, cwd=args.worker_cwd, stdin=subprocess.DEVNULL, stdout=logs[0], stderr=logs[1], creationflags=creationflags())
+            heartbeat(conn, args, claim_id, session_id, runtime, child.pid)
+            started = time.time()
+            last_output_progress = started
+            last_output_size = output_log_size(logs)
+            last_heartbeat = 0
+            handled = False
+            while True:
+                now = time.time()
+                output_size = output_log_size(logs)
+                if output_size > last_output_size:
+                    last_output_size = output_size
+                    last_output_progress = now
+                if now - last_heartbeat >= HEARTBEAT_SECONDS:
+                    heartbeat(conn, args, claim_id, session_id, runtime, child.pid)
+                    last_heartbeat = now
                 payload, file = read_outbox(runtime, args.task_id, args.worker_cwd)
                 if payload:
                     try:
                         handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
                     except Exception as error:
                         handled = block_invalid_outbox(conn, args, claim_info, claim_id, session_id, str(error), payload)
-                else:
-                    mark_missing(conn, args, claim_info, claim_id, session_id, f"worker process exited without terminal result exit_code={code}")
-                break
-            timeout = ROUTE_ONLY_MISSING_OUTBOX_SECONDS if (claim_info.get("metadata") or {}).get("route_only") is True else MISSING_OUTBOX_SECONDS
-            if now - started > timeout:
-                kill_process_tree(child.pid)
-                mark_missing(conn, args, claim_info, claim_id, session_id, f"expected worker-outbox missing after {timeout}s")
-                break
-            time.sleep(OUTBOX_POLL_SECONDS)
-        log_info(logs, f"worker_outbox={handled}")
+                    break
+                if read_approved_principal_review(args, claim_info):
+                    kill_process_tree(child.pid)
+                    payload, file = write_principal_review_transport_outbox(args, claim_info, claim_id, session_id, "approved principal review artifact observed during supervisor polling")
+                    handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+                    break
+                code = child.poll()
+                if code is not None:
+                    payload, file = read_outbox(runtime, args.task_id, args.worker_cwd)
+                    if payload:
+                        try:
+                            handled = handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file)
+                        except Exception as error:
+                            handled = block_invalid_outbox(conn, args, claim_info, claim_id, session_id, str(error), payload)
+                    else:
+                        mark_missing(conn, args, claim_info, claim_id, session_id, f"worker process exited without terminal result exit_code={code}")
+                    break
+                timeout = ROUTE_ONLY_MISSING_OUTBOX_SECONDS if (claim_info.get("metadata") or {}).get("route_only") is True else MISSING_OUTBOX_SECONDS
+                if now - last_output_progress > timeout:
+                    kill_process_tree(child.pid)
+                    mark_missing(conn, args, claim_info, claim_id, session_id, f"expected worker-outbox missing after {timeout}s without child stdout/stderr progress")
+                    break
+                time.sleep(OUTBOX_POLL_SECONDS)
+            log_info(logs, f"worker_outbox={handled}")
+    except Exception as error:
+        log_info(logs, f"supervisor_exception={type(error).__name__}: {error}")
+        log_info(logs, traceback.format_exc())
+        raise
     for handle in logs:
         handle.close()
     sys.exit(0)

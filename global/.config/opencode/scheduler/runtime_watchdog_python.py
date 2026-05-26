@@ -72,7 +72,7 @@ def principal_review_blocker_fields(task):
         "no_approval_synthesized": True,
         "route_only": False,
         "inputs_read": inputs_read,
-        "artifacts_created": [f"worker-outbox/{safe_artifact_stem(task['task_id'])}.json"],
+        "artifacts_created": [f"blockers/{safe_artifact_stem(task['task_id'])}.watchdog-blocker.json"],
         "source_citations": [
             ".agent-runtime/current/intake/requirement-source-index.md",
             "Mortgage Rules and Pricing Engine.md",
@@ -80,7 +80,7 @@ def principal_review_blocker_fields(task):
             "world-class-pricing-engine/05-implementation-roadmap.md",
             "projects/scenario-service/",
         ],
-        "terminal_artifact": f"worker-outbox/{safe_artifact_stem(task['task_id'])}.json",
+        "terminal_artifact": f"blockers/{safe_artifact_stem(task['task_id'])}.watchdog-blocker.json",
         "next_role": "runtime-maintainer",
         "spawn_required": False,
         "acceptance_criteria": task.get("acceptance_criteria") or [],
@@ -92,17 +92,21 @@ def write_fallback_outbox(task, summary, worker=None):
     stem = safe_artifact_stem(task["task_id"])
     run_root = run_runtime_root(task["run_id"])
     outbox_path = run_root / "worker-outbox" / f"{stem}.json"
-    artifacts = [f"worker-outbox/{stem}.json", f"sessions/{stem}/{task.get('role') or (worker or {}).get('role') or 'worker'}.startup.json"]
+    blocker_path = run_root / "blockers" / f"{stem}.watchdog-blocker.json"
+    blocker_rel = f"blockers/{stem}.watchdog-blocker.json"
+    artifacts = [f"worker-outbox/{stem}.json", blocker_rel, f"sessions/{stem}/{task.get('role') or (worker or {}).get('role') or 'worker'}.startup.json"]
     selected_root = selected_runtime_root(task, worker)
     selected_outbox_path = None
     if selected_root:
         selected_outbox_path = selected_root / "worker-outbox" / f"{stem}.json"
+        selected_blocker_path = selected_root / "blockers" / f"{stem}.watchdog-blocker.json"
         selected_log_path = selected_root / "scheduler" / "logs" / f"{safe_artifact_stem((worker or {}).get('worker_id') or task['task_id'])}.watchdog.log"
         selected_log_path.parent.mkdir(parents=True, exist_ok=True)
         with selected_log_path.open("a", encoding="utf-8") as handle:
             handle.write(f"[runtime_watchdog_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} {summary}\n")
         artifacts.extend([
             f"selected-folder:{selected_runtime_relative(selected_outbox_path, selected_root)}",
+            f"selected-folder:{selected_runtime_relative(selected_blocker_path, selected_root)}",
             f"selected-folder:{selected_runtime_relative(selected_log_path, selected_root)}",
         ])
     principal_review_blocked = is_principal_review_task(task, worker)
@@ -121,13 +125,17 @@ def write_fallback_outbox(task, summary, worker=None):
         "run_id": task["run_id"],
         "worker_id": (worker or {}).get("worker_id"),
         "artifacts": artifacts[1:],
+        "artifacts_created": [blocker_rel],
+        "terminal_artifact": blocker_rel,
         "created_by": "runtime_watchdog_python",
     }
     if principal_review_blocked:
         payload.update(principal_review_blocker_fields(task))
     write_json(outbox_path, payload)
+    write_json(blocker_path, payload)
     if selected_outbox_path:
         write_json(selected_outbox_path, payload)
+        write_json(selected_blocker_path, payload)
     return artifacts
 
 
@@ -179,10 +187,46 @@ def run_once():
         append("restart requested", request)
     with connect() as conn:
         conn.execute("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, metadata, updated_at) values ('runtime-watchdog','running',now(),now(),%s::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), metadata=excluded.metadata, updated_at=now()", [json.dumps({"interval_seconds": INTERVAL_SECONDS, "implementation": "python"})])
-        expired = conn.execute("select * from tasks where status in ('claimed','running') and lease_expires_at is not null and lease_expires_at < now() order by updated_at limit 100").fetchall()
+        expired = conn.execute(
+            """
+            select *
+            from tasks t
+            where t.status in ('claimed','running')
+              and t.lease_expires_at is not null
+              and t.lease_expires_at < now()
+              and not exists (
+                select 1
+                from worker_processes w
+                where w.task_id=t.task_id
+                  and w.status in ('supervisor_spawned','running')
+                  and w.heartbeat_at >= now() - (%s::text || ' seconds')::interval
+              )
+            order by t.updated_at
+            limit 100
+            """,
+            [str(INTERVAL_SECONDS * 2)],
+        ).fetchall()
         for task in expired:
             requeue_or_block(conn, dict(task), "stuck_subagent", "task heartbeat older than lease", "restart with prior attempt context")
-        no_progress = conn.execute("select t.*, a.last_progress_at from tasks t left join task_attempts a on a.task_id=t.task_id and a.claim_id=t.claim_id where t.status='running' and coalesce(a.last_progress_at, t.heartbeat_at, t.started_at) < now() - (%s::text || ' seconds')::interval order by t.updated_at limit 100", [str(NO_PROGRESS_SECONDS)]).fetchall()
+        no_progress = conn.execute(
+            """
+            select t.*, a.last_progress_at
+            from tasks t
+            left join task_attempts a on a.task_id=t.task_id and a.claim_id=t.claim_id
+            where t.status='running'
+              and coalesce(a.last_progress_at, t.heartbeat_at, t.started_at) < now() - (%s::text || ' seconds')::interval
+              and not exists (
+                select 1
+                from worker_processes w
+                where w.task_id=t.task_id
+                  and w.status in ('supervisor_spawned','running')
+                  and w.heartbeat_at >= now() - (%s::text || ' seconds')::interval
+              )
+            order by t.updated_at
+            limit 100
+            """,
+            [str(NO_PROGRESS_SECONDS), str(INTERVAL_SECONDS * 2)],
+        ).fetchall()
         for task in no_progress:
             requeue_or_block(conn, dict(task), "stuck_subagent", "running task has no progress heartbeat", "restart with prior attempt context")
         workers = conn.execute("select w.*, t.status as task_status, t.run_id as task_run_id, t.attempt, t.max_retries, t.heartbeat_at from worker_processes w left join tasks t on t.task_id=w.task_id where w.status in ('supervisor_spawned','running') order by w.started_at limit 200").fetchall()

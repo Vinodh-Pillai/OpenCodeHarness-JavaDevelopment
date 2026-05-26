@@ -47,7 +47,7 @@ def runtime_relative(file, run_id=None) -> str:
 
 
 def ensure_runtime_dirs(root: Path) -> Path:
-    for rel in ["scheduler/logs", "scheduler/prompts", "worker-outbox", "sessions", "handoffs"]:
+    for rel in ["scheduler/logs", "scheduler/prompts", "worker-outbox", "sessions", "handoffs", "handoffs/pending", "handoffs/processed", "handoffs/failed", "blockers"]:
         (root / rel).mkdir(parents=True, exist_ok=True)
     return root
 

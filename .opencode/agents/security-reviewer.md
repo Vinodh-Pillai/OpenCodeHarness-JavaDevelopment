@@ -1,6 +1,7 @@
 ---
 description: Reviews secrets, auth, permissions, dependencies, Docker/K8s security.
 mode: primary
+model: openai/gpt-5.5
 permission:
   read: allow
   edit: allow

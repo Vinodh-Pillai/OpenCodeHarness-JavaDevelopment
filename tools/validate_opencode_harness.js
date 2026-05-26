@@ -342,7 +342,7 @@ function validateBackendEnforcement() {
     assert(supervisor.includes(required), `worker_supervisor.js: missing duplicate/terminal guard ${required}`)
   }
   assert(supervisor.includes("tasks.status in ('ready','retrying')"), "worker_supervisor.js: outbox conflict must not resurrect active/done tasks")
-  assert(supervisorPython.includes("def should_write_deterministic_route") && supervisorPython.includes("metadata.get(\"route_only\") is True") && supervisorPython.includes("claim_info.get(\"workflow_stage\") == \"intake\"") && supervisorPython.includes("claim_info.get(\"next_workflow_stage\") == \"delegated_to_primary_planner\""), "worker_supervisor_python.py: deterministic route-only fast path must be limited to initial visioner intake route")
+  assert(supervisorPython.includes("def should_write_deterministic_route") && supervisorPython.includes("return False"), "worker_supervisor_python.py: deterministic route-only fast path must be disabled")
   for (const required of ["CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "worker process exited without terminal result", "heartbeat_owner\": \"worker_supervisor_python\"", "{opencode_executable} run --agent {role}", "native OpenCode sub-agent delegation", "worker_runtime_context", "worker_outbox_handoff", "supervisor_pid", "child_pid", "verdict\": \"blocked"]) {
     assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing Python supervisor behavior ${required}`)
   }
@@ -371,9 +371,8 @@ function validateRuntimeContractExpectations() {
   assert(!schema.includes("selected_folder text not null default '.'"), "schema.sql: selected_folder must not persist '.' by default")
   assert(app.includes('int(body.get("max_retries", 10))'), "app.py: enqueue_task must default max_retries to 10")
   assert(supervisor.includes("downstreamMaxRetries(claimInfo, payload)"), "worker_supervisor.js: worker-outbox handoff enqueue must inherit bounded max_retries unless payload overrides")
-  assert(supervisor.includes("if (args.role !== \"primary-planner\") return false"), "worker_supervisor.js: deterministic route-only fast path must be limited to primary-planner")
-  assert(supervisor.includes("metadata.route_only === true") && supervisor.includes("claimInfo.workflow_stage === \"intake\"") && supervisor.includes("claimInfo.next_workflow_stage === \"delegated_to_primary_planner\""), "worker_supervisor.js: deterministic route-only fast path must be limited to initial visioner intake route")
-  assert(app.includes("route_only is allowed only for initial visioner -> primary-planner intake routing"), "app.py: enqueue must reject route_only outside initial visioner intake route")
+  assert(supervisor.includes("function shouldWriteDeterministicRoute") && supervisor.includes("return false"), "worker_supervisor.js: deterministic route-only fast path must be disabled")
+  assert(app.includes("route_only is disabled for receiver tasks"), "app.py: enqueue must reject route_only receiver tasks")
   assert(supervisor.includes("attempt < max_retries"), "worker_supervisor.js: claim must not start attempts after retry budget is exhausted")
   for (const [file, text] of [["scheduler_daemon.js", scheduler], ["runtime_watchdog.js", watchdog]]) {
     assert(!text.includes("max_retries || 2"), `${file}: retry fallback must use configured/default max_retries 10, not 2`)
@@ -390,10 +389,10 @@ function validateRuntimeContractExpectations() {
 
   assert(app.includes("def is_initial_visioner_route"), "app.py: route_only default exception must be isolated to initial Visioner route")
   assert(app.includes("def route_only_from"), "app.py: missing route_only default helper")
-  assert(app.includes("return is_initial_visioner_route(body)"), "app.py: route_only may default true only for initial Visioner route")
+  assert(app.includes("return False"), "app.py: route_only must default false")
   assert(app.includes('metadata["route_only"] = route_only_from(body, metadata_input)'), "app.py: enqueue must persist explicit route_only true/false")
   assert(!app.includes('metadata.setdefault("route_only", True)'), "app.py: route_only must not default true globally")
-  assert(supervisor.includes("metadata.route_only === true"), "worker_supervisor.js: route-only fast path must require explicit true")
+  assert(!supervisor.includes("metadata.route_only === true"), "worker_supervisor.js: route-only fast path must not use route_only metadata")
 
   assert(app.includes("def declared_artifact_paths"), "app.py: missing declared artifact path extraction for enqueue gate")
   assert(app.includes("def missing_declared_artifacts"), "app.py: missing artifact existence gate for enqueue")
@@ -748,17 +747,23 @@ function validateSchedulerRuntime() {
   }
   assert(daemons.includes("runtime_daemons.ps1"), "runtime_daemons.js: Windows restart must use PowerShell launcher file")
   assert(!daemons.includes("proc.on(\"exit\""), "runtime_daemons.js: daemon manager must not keep child exit listeners alive")
-  for (const required of ["scheduler_python.py", "runtime_watchdog_python.py", "worker_supervisor_python.py", "CREATE_NO_WINDOW", "DETACHED_PROCESS", "restart-async", "request-restart", "wait_for_readiness", "Windows Task Scheduler integration is disabled", "daemon_entrypoint\": \"python\""]) {
+  for (const required of ["scheduler_python.py", "runtime_watchdog_python.py", "worker_supervisor_python.py", "CREATE_NO_WINDOW", "DETACHED_PROCESS", "restart-async", "request-restart", "wait_for_readiness", "Windows Task Scheduler integration is disabled", "daemon_entrypoint\": \"python\"", "CODEFACTORY_DAEMON_POWERSHELL_CHILD", "require_windows_wrapper"]) {
     assert(daemonsPython.includes(required), `runtime_daemons.py: missing Python daemon behavior ${required}`)
   }
   const daemonRule = readText(".opencode/rules/background-daemon-operations.md")
-  for (const required of ["Start-Process -FilePath \"python\"", "runtime_daemons.py", "\"start\"", "\"restart\"", "-WindowStyle Hidden", "status", "stop"]) {
-    assert(daemonRule.includes(required), `background-daemon-operations.md: missing Python Start-Process guidance ${required}`)
+  for (const required of ["Start-Process -FilePath \"conhost.exe\"", "--headless", "powershell.exe", "runtime_daemons.ps1", "runtime_daemons.py", "\"start\"", "\"restart\"", "-WindowStyle Hidden", "status", "stop", "rejects direct start/restart"]) {
+    assert(daemonRule.includes(required), `background-daemon-operations.md: missing PowerShell wrapper guidance ${required}`)
   }
+  assert(!daemonRule.includes("Start-Process -FilePath \"python\""), "background-daemon-operations.md: must not allow direct Python Start-Process for daemon start/restart")
   const daemonPs1 = readText("codefactory-platform/backend/runtime_daemons.ps1")
   for (const required of ["Stop-CodeFactoryDaemons", "py -u \"codefactory-platform/backend/runtime_daemons.py\" start", "codefactory-platform/backend/restart_supervisor.js", "CODEFACTORY_DAEMON_POWERSHELL_CHILD", "daemons.json", "OpFile", "CODEFACTORY_RUNTIME_HOME", "Windows Task Scheduler integration is disabled", "scheduler_python.py", "runtime_watchdog_python.py"] ) {
     assert(daemonPs1.includes(required), `runtime_daemons.ps1: missing Windows launcher behavior ${required}`)
   }
+  const startDaemonPs1 = readText("codefactory-platform/backend/start_runtime_daemons.ps1")
+  assert(startDaemonPs1.includes("Start-Process -FilePath \"conhost.exe\""), "start_runtime_daemons.ps1: must launch the PowerShell wrapper through conhost headless")
+  assert(startDaemonPs1.includes("--headless"), "start_runtime_daemons.ps1: must use conhost headless mode")
+  assert(startDaemonPs1.includes("powershell.exe"), "start_runtime_daemons.ps1: must launch the PowerShell wrapper")
+  assert(!startDaemonPs1.includes("python codefactory-platform/backend/runtime_daemons.py start"), "start_runtime_daemons.ps1: must not invoke runtime_daemons.py start directly")
   const backendReadme = readText("codefactory-platform/backend/README.md")
   for (const required of ["Backend Runtime", "CODEFACTORY_RUNTIME_HOME", "common inbox", "runs/<run_id>", "Task Scheduler is not used", "bootstrap"] ) {
     assert(backendReadme.includes(required), `backend README missing scheduled-task guidance ${required}`)
