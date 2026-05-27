@@ -76,6 +76,10 @@
     "mirrors": ["project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]
   },
   {
+    "source": ".opencode/rules/multi-llm-support.md",
+    "mirrors": ["project/.opencode/rules/multi-llm-support.md", "global/.config/opencode/rules/multi-llm-support.md"]
+  },
+  {
     "source": ".opencode/rules/functional-delivery-quality.md",
     "mirrors": ["project/.opencode/rules/functional-delivery-quality.md", "global/.config/opencode/rules/functional-delivery-quality.md"]
   },

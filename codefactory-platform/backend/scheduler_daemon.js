@@ -209,6 +209,7 @@ function createRedisWakeupListener() {
 
 async function buildPrompt(task, resolvedSelectedFolder) {
   const retryContext = task.metadata?.retry_context || null
+  const retryModelOverride = retryModelOverrideFor(task)
   const safeTaskId = safeArtifactStem(task.task_id)
   const outboxPath = workerOutboxPath(task.task_id)
   const startupReceiptPath = path.posix.join("sessions", safeTaskId, `${task.role}.startup.json`)
@@ -221,6 +222,8 @@ async function buildPrompt(task, resolvedSelectedFolder) {
     read_scope: task.read_scope || [],
     edit_scope: task.edit_scope || [],
     execute_scope: task.execute_scope || [],
+    retry_model_override: retryModelOverride,
+    model_routing_policy: retryModelOverride ? "codefactory_retry_gpt_5_5" : "codefactory_first_attempt_role_local_model",
   }
   if (["route_only", "planning_route"].includes(taskCategory)) {
     return [
@@ -247,6 +250,7 @@ async function buildPrompt(task, resolvedSelectedFolder) {
     `task_category: ${taskCategory}`,
     `task_id: ${task.task_id}`,
     `role: ${task.role}`,
+    `retry_model_override: ${retryModelOverride || "<none>"}`,
     "worker_runner_agent: build",
     `delegate_role: ${task.role}`,
     `selected_folder: ${selectedFolderDisplay}`,
@@ -279,6 +283,16 @@ async function buildPrompt(task, resolvedSelectedFolder) {
     "Finish only after worker_outbox_path exists and contains valid JSON. The supervisor will mutate PostgreSQL and enqueue the next task deterministically.",
     retryContext ? `retry_context: ${JSON.stringify(retryContext)}` : "retry_context: none",
   ].join("\n")
+}
+
+function retryModelOverrideFor(task) {
+  const retryContext = task.metadata?.retry_context || null
+  const explicit = task.metadata?.retry_model_override || retryContext?.model_override
+  if (explicit) return String(explicit)
+  if (Number(task.attempt || task.retry_count || 0) > 0) return "openai/gpt-5.5"
+  const text = [task.task_id || "", task.required_action || "", JSON.stringify(task.metadata || {})].join("\n")
+  if (text.includes("retry_model_override") || text.includes("model_override") || String(task.task_id || "").includes("-retry-") || retryContext) return "openai/gpt-5.5"
+  return ""
 }
 
 function inferTaskCategory(role) {
@@ -325,6 +339,7 @@ async function spawnWorker(client, task) {
   const reserved = await client.query("update tasks set status='claimed', claim_id=$4, worker_id=$2, spawned_at=coalesce(spawned_at, now()), updated_at=now() where task_id=$1 and role=$3 and status in ('ready','retrying') and claim_id is null returning *", [task.task_id, workerId, task.role, claimId])
   if (!reserved.rows[0]) return null
   task = reserved.rows[0]
+  const retryModelOverride = retryModelOverrideFor(task)
   const workerCwd = await resolveSelectedFolder(task.selected_folder)
   const taskRuntime = runtimeForRun(task.run_id)
   const taskPromptDir = path.join(taskRuntime, "scheduler/prompts")
@@ -340,8 +355,10 @@ async function spawnWorker(client, task) {
   const promptRelative = runRelative(promptPath, task.run_id)
   const supervisorScript = process.env.CODEFACTORY_WORKER_SUPERVISOR || path.join(__dirname, "worker_supervisor.js")
   const supervisorArgv = [process.execPath, supervisorScript, "--task_id", task.task_id, "--role", task.role, "--worker_id", workerId, "--claim_id", claimId, "--selected_folder", task.selected_folder, "--prompt_file", promptPath, "--worker_cwd", workerCwd, "--run_id", task.run_id]
+  if (retryModelOverride) supervisorArgv.push("--model", retryModelOverride)
     await client.query("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, command, status, metadata) values ($1,$2,$3,$4,$5,$6::jsonb,'supervisor_spawned',$7::jsonb) on conflict (worker_id) do update set status='supervisor_spawned', metadata=excluded.metadata", [workerId, task.run_id, task.task_id, task.role, task.selected_folder, JSON.stringify(supervisorArgv), JSON.stringify({ heartbeat_owner: "worker_supervisor", supervisor_pid: null, prompt_path: promptRelative, prompt_file: promptPath, resolved_selected_folder: workerCwd, runtime_root: taskRuntime, visioner_task_id: task.visioner_task_id || null, iteration: task.iteration || 1, context_window_tokens: contextWindowTokens })])
   const supervisorEnv = { ...process.env, CODEFACTORY_SELECTED_FOLDER: workerCwd, CODEFACTORY_RUN_ID: task.run_id }
+  if (retryModelOverride) supervisorEnv.CODEFACTORY_WORKER_MODEL_OVERRIDE = retryModelOverride
   const proc = spawn(supervisorArgv[0], supervisorArgv.slice(1), { cwd: root, stdio: "ignore", detached: true, windowsHide: true, env: supervisorEnv })
   await client.query("update worker_processes set pid=$2, heartbeat_at=now() where worker_id=$1", [workerId, proc.pid])
   proc.unref()

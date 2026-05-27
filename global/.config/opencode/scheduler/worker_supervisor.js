@@ -220,8 +220,32 @@ function parseArgs(argv) {
   return values
 }
 
+function modelForRole(role) {
+  if (role === "developer") return "local-implementation/Qwen/Qwen3.6-27B-FP8"
+  if ([
+    "primary-planner",
+    "principal-product-owner",
+    "principal-planner",
+    "principal-engineer",
+    "pir-initiator",
+    "product-owner",
+    "staff-engineer",
+    "code-reviewer",
+    "tester",
+    "ui-tester",
+    "test-lead",
+    "security-reviewer",
+    "database-reviewer",
+    "integration-agent",
+    "release-agent",
+    "runtime-maintainer",
+  ].includes(role)) return "local-llm/Qwen/Qwen3.6-27B-FP8"
+  return ""
+}
+
 function splitTemplate(template) {
   if (!template) return null
+  const modelOverride = args.model || process.env.CODEFACTORY_WORKER_MODEL_OVERRIDE || modelForRole(args.role)
   const promptFile = resolvePromptFile(args.prompt_file)
   const parts = template.split(/\s+/).filter(Boolean).map((part) => part
     .replaceAll("{task_id}", args.task_id)
@@ -230,6 +254,10 @@ function splitTemplate(template) {
     .replaceAll("{resolved_selected_folder}", workerCwd)
     .replaceAll("{prompt_file}", promptFile))
   if (parts[0]) parts[0] = resolveExecutable(parts[0])
+  if (modelOverride && !parts.includes("--model")) {
+    const insertAt = parts[1] === "run" ? 2 : 1
+    parts.splice(insertAt, 0, "--model", modelOverride)
+  }
   return parts
 }
 
@@ -853,6 +881,11 @@ async function handleWorkerOutbox(client, claimInfo, outbox, logs = null) {
     const requiredAction = payload.required_action || payload.summary || "Continue delegated CodeFactory work."
     const acceptance = Array.isArray(payload.acceptance_criteria) ? payload.acceptance_criteria : []
     const metadata = { source_of_truth: "postgres", worker_outbox: runtimePathRelative(outbox.file), delegated_by: args.role, ...(payload.metadata || {}) }
+    const retryText = [taskId, requiredAction, JSON.stringify(metadata)].join("\n")
+    if (retryText.includes("retry_model_override") || retryText.includes("model_override") || String(taskId).includes("-retry-")) {
+      metadata.retry_model_override = String(metadata.retry_model_override || "openai/gpt-5.5")
+      metadata.retry_context ||= { summary: "retry override inferred from worker handoff", model_override: metadata.retry_model_override }
+    }
     const spawnRequired = payload.spawn_required !== false
     await client.query("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values ($1,$2,$3,$4,$5,$6,$7,'ready',$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14::jsonb,$15,$16::jsonb,$17) on conflict (task_id) do update set status=case when tasks.status in ('ready','retrying') then 'ready' else tasks.status end, parent_task_id=case when tasks.status in ('ready','retrying') then excluded.parent_task_id else tasks.parent_task_id end, role=case when tasks.status in ('ready','retrying') then excluded.role else tasks.role end, selected_folder=case when tasks.status in ('ready','retrying') then excluded.selected_folder else tasks.selected_folder end, required_action=case when tasks.status in ('ready','retrying') then excluded.required_action else tasks.required_action end, acceptance_criteria=case when tasks.status in ('ready','retrying') then excluded.acceptance_criteria else tasks.acceptance_criteria end, max_retries=case when tasks.status in ('ready','retrying') then excluded.max_retries else tasks.max_retries end, metadata=tasks.metadata || excluded.metadata, spawn_required=case when tasks.status in ('ready','retrying') then excluded.spawn_required else tasks.spawn_required end, updated_at=now()", [taskId, claimInfo.run_id, args.task_id, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, payload.next_role, persistentSelectedFolder(), workflowStage, nextWorkflowStage, JSON.stringify(payload.read_scope || []), JSON.stringify(payload.edit_scope || []), JSON.stringify(payload.execute_scope || []), requiredAction, JSON.stringify(acceptance), downstreamMaxRetries(claimInfo, payload), JSON.stringify(metadata), spawnRequired])
     await client.query("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10::jsonb,$11) on conflict (handoff_id) do update set lifecycle_status=case when handoffs.lifecycle_status in ('pending','claimed') then handoffs.lifecycle_status else excluded.lifecycle_status end, payload=case when handoffs.lifecycle_status in ('pending','claimed') then excluded.payload else handoffs.payload end, spawn_required=case when handoffs.lifecycle_status in ('pending','claimed') then excluded.spawn_required else handoffs.spawn_required end", [payload.handoff_id || `handoff-${taskId}`, claimInfo.run_id, taskId, claimInfo.visioner_task_id || null, claimInfo.iteration || 1, args.role, payload.next_role, workflowStage, nextWorkflowStage, JSON.stringify({ ...payload, from_agent: args.role, to_agent: payload.next_role, task_id: taskId, parent_task_id: args.task_id, run_id: claimInfo.run_id, spawn_required: spawnRequired }), spawnRequired])

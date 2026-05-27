@@ -896,6 +896,54 @@ def load_task_queue(conn):
     return [decorate_runtime_row(task) for task in tasks]
 
 
+def pilot_terminal_status(conn, run_id):
+    run = conn.execute("select * from runs where run_id=%s limit 1", [run_id]).fetchone()
+    if not run:
+        return {"ok": False, "terminal": False, "can_stop": False, "error": "run_not_found", "run_id": run_id, "required_next_action": "spawn_exactly_one_bounded_pilot_subagent"}
+    run = dict(run)
+    run_metadata = to_json(run.get("metadata")) or {}
+    tasks = rows(conn.execute("select task_id, role, status, workflow_stage, next_workflow_stage, metadata, updated_at from tasks where run_id=%s order by updated_at desc", [run_id]))
+    active_statuses = {"planned", "ready", "claimed", "running", "handoff", "review", "retrying", "rejected"}
+    recoverable_blockers = []
+    hard_stop_blockers = []
+    for task in tasks:
+        metadata = to_json(task.get("metadata")) or {}
+        blocker = metadata.get("blocked_context") if isinstance(metadata, dict) else None
+        if task.get("status") == "blocked" and isinstance(blocker, dict) and blocker.get("hard_stop") is True:
+            hard_stop_blockers.append(task)
+        elif task.get("status") == "blocked":
+            recoverable_blockers.append(task)
+    active_tasks = [task for task in tasks if task.get("status") in active_statuses]
+    closed_pii = sorted({str(task.get("workflow_stage") or task.get("next_workflow_stage") or "") for task in tasks if task.get("status") == "done" and str(task.get("next_workflow_stage") or task.get("workflow_stage") or "") in {"closed", "product_owner_closure"}})
+    mission_complete = run.get("status") == "completed" and run.get("outcome") == "success" and bool(run_metadata.get("mission_terminal") or run_metadata.get("all_piis_closed"))
+    terminal = bool(mission_complete or hard_stop_blockers or run_metadata.get("user_stop_requested"))
+    if terminal:
+        next_action = "none"
+    elif active_tasks:
+        next_action = "spawn_exactly_one_bounded_pilot_monitor_subagent"
+    elif recoverable_blockers:
+        next_action = "spawn_exactly_one_bounded_pilot_recovery_subagent"
+    else:
+        next_action = "spawn_exactly_one_bounded_pilot_continuation_subagent"
+    return {
+        "ok": True,
+        "run_id": run_id,
+        "terminal": terminal,
+        "can_stop": terminal,
+        "final_response_forbidden": not terminal,
+        "required_next_action": next_action,
+        "terminal_reasons": {
+            "mission_complete": mission_complete,
+            "hard_stop_blockers": [task.get("task_id") for task in hard_stop_blockers],
+            "user_stop_requested": bool(run_metadata.get("user_stop_requested")),
+        },
+        "active_tasks": [{"task_id": task.get("task_id"), "role": task.get("role"), "status": task.get("status")} for task in active_tasks[:25]],
+        "recoverable_blockers": [{"task_id": task.get("task_id"), "role": task.get("role"), "status": task.get("status")} for task in recoverable_blockers[:25]],
+        "closed_stage_markers": closed_pii,
+        "rule": "pilot_mode requires exactly one bounded subagent after every non-terminal receipt",
+    }
+
+
 def append_outbox(event):
     event_id = event.get("event_id") or f"evt-{uuid.uuid4()}"
     body = {**event, "event_id": event_id}
@@ -928,6 +976,12 @@ def enqueue_task(body):
         if not isinstance(metadata_input, dict):
             metadata_input = {}
         metadata = {**metadata_input, "source_of_truth": "postgres", "redis_acceleration": {"enabled": redis_enabled(), "url_configured": bool(redis_url()), "authoritative": False}, "action_bias": {"execute_now": True, "enqueue_independent_tasks_immediately": True, "do_not_wait_for_full_plan": True}}
+        required_action = str(body.get("required_action") or "")
+        retry_context = metadata.get("retry_context") if isinstance(metadata.get("retry_context"), dict) else None
+        body_retry_count = int(body.get("retry_count") or body.get("attempt") or 0)
+        if body_retry_count > 0 or metadata.get("retry_model_override") or "retry_model_override" in required_action or "model_override" in required_action or "-retry-" in task_id or retry_context:
+            metadata["retry_model_override"] = str(metadata.get("retry_model_override") or (retry_context or {}).get("model_override") or "openai/gpt-5.5")
+            metadata.setdefault("retry_context", {"summary": "retry override inferred during scheduler enqueue", "model_override": metadata["retry_model_override"]})
         metadata["route_only"] = route_only_from(body, metadata_input)
         metadata["task_category"] = task_category_for(body, metadata_input, metadata["route_only"])
         metadata.setdefault("work_label", positive_work_label(run_id))
@@ -1016,7 +1070,7 @@ def reap_stale(body):
                  status='blocked'
                  and task_id=%s
                  and attempt < max_retries
-                 and coalesce(metadata->'blocked_context'->>'failure_class', metadata->'retry_context'->>'failure_class') in ('missing_handoff','stuck_subagent')
+                 and coalesce(metadata->'blocked_context'->>'failure_class', metadata->'retry_context'->>'failure_class') in ('missing_handoff','stuck_subagent','invalid_handoff_artifact')
                )
         """
         params = [body.get("task_id")]
@@ -1027,6 +1081,10 @@ def reap_stale(body):
         for task in rows(conn.execute(query, params)):
             failure_id = f"failure-{uuid.uuid4()}"
             failure = {"failure_class": body.get("failure_class", "stuck_subagent"), "summary": body.get("reason") or "lease_expired_or_worker_stale", "recommended_strategy": body.get("recommended_strategy", "restart with prior attempt context")}
+            if coalesce_failure_class := ((task.get("metadata") or {}).get("blocked_context") or {}).get("failure_class"):
+                if coalesce_failure_class == "invalid_handoff_artifact":
+                    failure["original_failure_class"] = coalesce_failure_class
+                    failure["model_override"] = "openai/gpt-5.5"
             conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,%s,%s,'[]'::jsonb)", [failure_id, task["run_id"], task["task_id"], task["attempt"], failure["failure_class"], failure["summary"], task.get("heartbeat_at"), failure["recommended_strategy"]])
             if int(task.get("attempt") or 0) < int(task.get("max_retries") or os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or 10):
                 conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(failure), task["task_id"]])
@@ -1384,6 +1442,16 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/dashboard/summary":
             self._send(200, dashboard_summary())
             return
+        if parsed.path == "/api/pilot/terminal-status":
+            query = parse_qs(parsed.query)
+            run_id = query.get("run_id", [""])[0]
+            if not run_id:
+                self._send(400, {"ok": False, "error": "run_id is required", "final_response_forbidden": True, "required_next_action": "spawn_exactly_one_bounded_pilot_subagent"})
+                return
+            with connect() as conn:
+                status = pilot_terminal_status(conn, run_id)
+            self._send(200 if status.get("ok") else 404, status)
+            return
         if parsed.path == "/api/sessions":
             with connect() as conn:
                 self._send(200, {"ok": True, "tasks": load_task_queue(conn), "handoffs": rows(conn.execute("select * from handoffs order by created_at desc limit 500")), "sessions": load_sessions(conn), "workers": scheduler_view().get("workers", [])})
@@ -1468,6 +1536,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/scheduler/reap-stale":
             self._send(200, {"ok": True, "recovery": reap_stale(body)})
+            return
+        if parsed.path == "/pilot/assert-terminal":
+            run_id = body.get("run_id")
+            if not run_id:
+                self._send(400, {"ok": False, "error": "run_id is required", "final_response_forbidden": True, "required_next_action": "spawn_exactly_one_bounded_pilot_subagent"})
+                return
+            with connect() as conn:
+                status = pilot_terminal_status(conn, run_id)
+            if status.get("can_stop"):
+                self._send(200, status)
+            else:
+                self._send(409, status)
             return
         if parsed.path == "/tasks/restart-blocked":
             try:

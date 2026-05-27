@@ -65,8 +65,8 @@ function validateConfig(relativePath) {
   assert(config.permission?.read?.["*.env.*"] === "allow", `${relativePath}: sandbox autonomy requires env reads to remain allowed; harness policy enforces safe use`)
   assert(config.permission?.bash?.["kubectl delete*"] === "allow", `${relativePath}: sandbox autonomy requires kubectl delete leverage; release role gates enforce scope`)
   assert(config.permission?.bash?.["rm -rf*"] === "allow", `${relativePath}: sandbox autonomy requires cleanup leverage; harness path policy gates scope`)
-  assert(config.model === "local-llm/Qwen/Qwen3.6-27B-FP8", `${relativePath}: default model must route to reachable local LLM`)
-  assert(config.small_model === "local-llm/Qwen/Qwen3.6-27B-FP8", `${relativePath}: small_model must route to reachable local LLM`)
+  assert(config.model === "openai/gpt-5.5", `${relativePath}: default model must route interactive build/plan sessions to GPT-5.5`)
+  assert(config.small_model === "openai/gpt-5.5", `${relativePath}: small_model must route interactive build/plan sessions to GPT-5.5`)
   assert(config.provider?.["local-llm"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local-llm endpoint mismatch`)
   assert(config.provider?.["local-llm"]?.options?.timeout === 900000, `${relativePath}: local-llm timeout missing`)
   assert(config.provider?.["local-llm"]?.options?.chunkTimeout === 600000, `${relativePath}: local-llm chunkTimeout missing`)
@@ -76,6 +76,9 @@ function validateConfig(relativePath) {
   assert(localLlmModel.reasoning === true, `${relativePath}: local-llm model must advertise reasoning support`)
   assert(config.provider?.["local-llm"]?.models?.["Qwen/Qwen3.6-27B-FP8"], `${relativePath}: Qwen3.6 text model must be registered under local-llm`)
   assert(config.agent?.build?.permission?.task === "allow", `${relativePath}: build agent must allow OpenCode delegated-agent diagnostics`)
+  for (const agentName of ["build", "plan", "general", "explore"]) {
+    assert(config.agent?.[agentName]?.model === "openai/gpt-5.5", `${relativePath}: ${agentName} agent must use GPT-5.5 for interactive OpenCode sessions`)
+  }
   for (const [agentName, agentConfig] of Object.entries(config.agent || {})) {
     if (agentConfig?.model === "local-llm/Qwen/Qwen3.6-27B-FP8") {
       assert(agentConfig.reasoningEffort === "low", `${relativePath}: ${agentName} must use low reasoning effort to keep route-only orchestration fast`)
@@ -184,6 +187,22 @@ function validatePolicyTool(relativePath) {
     "policy_event_required",
   ]) {
     assert(text.includes(required), `${relativePath}: missing policy behavior ${required}`)
+  }
+}
+
+function validatePilotStopGate(relativePath) {
+  const text = readText(relativePath)
+  for (const required of [
+    "def pilot_terminal_status",
+    "/api/pilot/terminal-status",
+    "/pilot/assert-terminal",
+    "final_response_forbidden",
+    "spawn_exactly_one_bounded_pilot_subagent",
+    "spawn_exactly_one_bounded_pilot_monitor_subagent",
+    "spawn_exactly_one_bounded_pilot_recovery_subagent",
+    "pilot_mode requires exactly one bounded subagent after every non-terminal receipt",
+  ]) {
+    assert(text.includes(required), `${relativePath}: missing Pilot stop-gate behavior ${required}`)
   }
 }
 
@@ -343,7 +362,7 @@ function validateBackendEnforcement() {
   }
   assert(supervisor.includes("tasks.status in ('ready','retrying')"), "worker_supervisor.js: outbox conflict must not resurrect active/done tasks")
   assert(supervisorPython.includes("def should_write_deterministic_route") && supervisorPython.includes("return False"), "worker_supervisor_python.py: deterministic route-only fast path must be disabled")
-  for (const required of ["CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "worker process exited without terminal result", "heartbeat_owner\": \"worker_supervisor_python\"", "{opencode_executable} run --agent {role}", "native OpenCode sub-agent delegation", "worker_runtime_context", "worker_outbox_handoff", "supervisor_pid", "child_pid", "verdict\": \"blocked"]) {
+  for (const required of ["CODEFACTORY_WORKER_HEARTBEAT_MS", "CODEFACTORY_WORKER_LEASE_SECONDS", "CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS", "worker process exited without terminal result", "heartbeat_owner\": \"worker_supervisor_python\"", "{opencode_executable} run --agent build", "role-local", "worker_runtime_context", "worker_outbox_handoff", "supervisor_pid", "child_pid", "verdict\": \"blocked"]) {
     assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing Python supervisor behavior ${required}`)
   }
   for (const required of ["validate_substantive_outbox", "provision_selected_folder_catalog", "CodeFactory catalog missing required role agent", "worker-outbox role mismatch", "substantive worker-outbox missing role_decisions", "developer worker-outbox missing implementation_target", "substantive role output cannot be generated by worker_supervisor_python", "terminal_artifact must be a substantive artifact, not the worker-outbox file", "artifacts_created must include a substantive role artifact outside worker-outbox", "route_only is allowed only for initial visioner -> primary-planner intake routing", "worker_outbox_rejected", "invalid_handoff_artifact"]) {
@@ -352,7 +371,7 @@ function validateBackendEnforcement() {
   for (const forbidden of ["CODEFACTORY_DETERMINISTIC_PRINCIPAL_PLANNER_OUTBOX\") != \"0\"", "CODEFACTORY_DETERMINISTIC_PRINCIPAL_ENGINEER_OUTBOX\") != \"0\"", "CODEFACTORY_DETERMINISTIC_PIR_INITIATOR_OUTBOX\") != \"0\"", "CODEFACTORY_DETERMINISTIC_PRODUCT_OWNER_OUTBOX\") != \"0\"", "CODEFACTORY_DETERMINISTIC_STAFF_ENGINEER_OUTBOX\") != \"0\""]) {
     assert(!supervisorPython.includes(forbidden), `worker_supervisor_python.py: forbidden deterministic non-Visioner route gate ${forbidden}`)
   }
-  for (const required of ["Substantive role artifact gate", "terminal_artifact must point to the separate substantive artifact", "Do not delegate until you have added role-specific value"]) {
+  for (const required of ["Substantive role artifact gate", "terminal_artifact must point to the separate substantive artifact", "Do not delegate until you have added role-specific value", "canonical_artifact_guidance(task)", "{pii_id}-code-review.md", "{pii_id}-functional-test.md"]) {
     assert(schedulerPython.includes(required), `scheduler_python.py: missing substantive worker prompt contract ${required}`)
   }
 }
@@ -790,8 +809,10 @@ function validateSchedulerRuntime() {
   assert(!supervisorPython.includes("Use this exact claim_id for cf_runtime_heartbeat_task"), "worker_supervisor_python.py: spawned LLM workers must not be told to heartbeat")
   assert(!supervisor.includes("opencode run --agent {role}"), "worker_supervisor.js: must not launch subagent roles as primary CLI agents")
   assert(!scheduler.includes("opencode run --agent {role}"), "scheduler_daemon.js: must not launch subagent roles as primary CLI agents")
-  assert(supervisorPython.includes("run --agent {role}"), "worker_supervisor_python.py: must launch the assigned role persona as the primary CLI agent")
-  assert(!supervisorPython.includes("--agent build --dir"), "worker_supervisor_python.py: must not replace the assigned role with generic build agent")
+  assert(supervisorPython.includes("run --agent build"), "worker_supervisor_python.py: must launch through primary build wrapper for subagent role files")
+  assert(supervisorPython.includes("Act as CodeFactory role {args.role}"), "worker_supervisor_python.py: build wrapper prompt must carry assigned role")
+  assert(supervisorPython.includes("local-llm/Qwen/Qwen3.6-27B-FP8"), "worker_supervisor_python.py: first-attempt non-developer roles must use local role model")
+  assert(supervisorPython.includes("local-implementation/Qwen/Qwen3.6-27B-FP8"), "worker_supervisor_python.py: developer first attempts must use local implementation model")
   assert(!supervisor.includes("run-scheduler-worker"), "worker_supervisor.js: launcher must not append run-scheduler-worker")
   assert(!supervisor.includes("-f {prompt_file}"), "worker_supervisor.js: launcher must provide a message; -f alone fails in this OpenCode CLI")
   assert(!scheduler.includes("-f {prompt_file}"), "scheduler_daemon.js: launcher must provide a message; -f alone fails in this OpenCode CLI")
@@ -807,10 +828,9 @@ function validateSchedulerRuntime() {
   for (const required of ["kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml", "postgresql://codefactory@192.168.4.102:30432/codefactory", "python codefactory-platform/backend/runtime_bootstrap.py", "python codefactory-platform/backend/scheduler_python.py", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor_python.py", "heartbeats task, attempt, worker, and edit-lock leases on a timer", "PostgreSQL", "File artifacts are not authoritative"]) {
     assert(docs.includes(required), `docs/scheduler-runtime.md: missing operator note ${required}`)
   }
-  for (const required of ["--agent {role}", "selected folder with the CodeFactory OpenCode catalog", "assigned role persona"]) {
+  for (const required of ["--agent build", "selected folder with the CodeFactory OpenCode catalog", "CodeFactory role", "local-llm/Qwen/Qwen3.6-27B-FP8"]) {
     assert(docs.includes(required), `docs/scheduler-runtime.md: missing build-runner delegation note ${required}`)
   }
-  assert(!docs.includes("--agent build"), "docs/scheduler-runtime.md: must not document generic build agent as Python scheduler worker persona")
   const k8s = readText("codefactory-platform/kubernetes/postgres-dev.yaml")
   for (const required of ["namespace: codefactory-dev", "name: codefactory-postgres", "postgres:16-alpine", "POSTGRES_HOST_AUTH_METHOD", "nodePort: 30432", "emptyDir", "ephemeral-storage"]) {
     assert(k8s.includes(required), `postgres-dev.yaml: missing Kubernetes Postgres behavior ${required}`)
@@ -1241,6 +1261,7 @@ validateSchedulerRuntime()
 validateNoShellMkdirInTools()
 validatePlatformAgnosticTools()
 validatePolicyTool("project/.opencode/tools/cf_policy.ts")
+validatePilotStopGate("codefactory-platform/backend/app.py")
 validateOrchestratorTool("project/.opencode/tools/cf_orchestrator.ts")
 validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")
 validateMessageTool("project/.opencode/tools/cf_message.ts")
@@ -1366,7 +1387,8 @@ assert(runtimeRule.includes("immediate parent agent"), "runtime rule missing imm
 
 for (const rulePath of ["project/.opencode/rules/multi-llm-support.md", "global/.config/opencode/rules/multi-llm-support.md"]) {
   const rule = readText(rulePath)
-  assert(rule.includes("GPT-5.5 owns"), `${rulePath}: missing GPT-5.5 intelligence ownership rule`)
+  assert(rule.includes("Default interactive/native OpenCode Pilot sessions and all non-CodeFactory-role work use `openai/gpt-5.5`"), `${rulePath}: missing GPT-5.5 native/non-role ownership rule`)
+  assert(rule.includes("Every CodeFactory role retry uses `openai/gpt-5.5`"), `${rulePath}: missing GPT-5.5 retry ownership rule`)
   assert(rule.includes("Qwen/Qwen3.6-27B-FP8"), `${rulePath}: missing local implementation model rule`)
   assert(rule.includes("post-implementation verification"), `${rulePath}: missing GPT-5.5 verification return rule`)
 }

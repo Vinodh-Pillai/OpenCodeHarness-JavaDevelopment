@@ -167,7 +167,7 @@ def process_alive(pid):
 def requeue_or_block(conn, task, failure_class, summary, strategy, artifacts=None):
     artifacts = artifacts or []
     conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) on conflict do nothing", [f"failure-{task['task_id']}-{int(time.time()*1000)}", task["run_id"], task["task_id"], task.get("attempt") or 0, failure_class, summary, task.get("heartbeat_at"), strategy, json.dumps(artifacts)])
-    context = {"failure_class": failure_class, "summary": summary, "recommended_strategy": strategy, "watchdog": True, "terminal_artifact": artifacts[0] if artifacts else None}
+    context = {"failure_class": failure_class, "summary": summary, "recommended_strategy": strategy, "watchdog": True, "terminal_artifact": artifacts[0] if artifacts else None, "model_override": "openai/gpt-5.5"}
     if int(task.get("attempt") or 0) < int(task.get("max_retries") or DEFAULT_MAX_RETRIES):
         conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(context), task["task_id"]])
         conn.execute("update handoffs set lifecycle_status='pending', claimed_at=null where task_id=%s and lifecycle_status='claimed'", [task["task_id"]])

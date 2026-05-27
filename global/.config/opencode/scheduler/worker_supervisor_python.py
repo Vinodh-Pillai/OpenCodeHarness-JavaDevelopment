@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -47,6 +48,7 @@ SUBSTANTIVE_ARTIFACT_ROOTS = (
     ".agent-runtime/current/engineering/",
     ".agent-runtime/current/developer/",
     ".agent-runtime/current/review/",
+    ".agent-runtime/current/tests/",
     ".agent-runtime/current/testing/",
     ".agent-runtime/current/security/",
     ".agent-runtime/current/integration/",
@@ -63,15 +65,15 @@ SUBSTANTIVE_ARTIFACT_ROOTS = (
 )
 CANONICAL_TERMINAL_ARTIFACTS = {
     ("primary-planner", "delegated_to_primary_planner"): ".agent-runtime/current/planning/primary-planner-requirement-brief.md",
-    ("principal-product-owner", "requirement_enrichment"): ".agent-runtime/current/product/pii-01-requirement-enrichment.md",
-    ("principal-planner", "pii_planning"): ".agent-runtime/current/planning/pii-01-active-slice-plan.md",
-    ("principal-engineer", "team_and_scope_design"): ".agent-runtime/current/engineering/pii-01-team-scope-design.md",
-    ("pir-initiator", "pir_initiation"): ".agent-runtime/current/planning/pii-01-pir-initiation.md",
-    ("product-owner", "story_enrichment"): ".agent-runtime/current/product/pii-01-story-context.md",
-    ("staff-engineer", "team_lld"): ".agent-runtime/current/engineering/pii-01-team-lld.md",
-    ("principal-engineer", "principal_technical_review"): ".agent-runtime/current/engineering/pii-01-principal-review.md",
-    ("staff-engineer", "developer_ready_story"): ".agent-runtime/current/engineering/pii-01-developer-ready-packet.md",
-    ("developer", "implementation"): ".agent-runtime/current/developer/pii-01-implementation-result.md",
+    ("principal-product-owner", "requirement_enrichment"): ".agent-runtime/current/product/{pii_id}-requirement-enrichment.md",
+    ("principal-planner", "pii_planning"): ".agent-runtime/current/planning/{pii_id}-active-slice-plan.md",
+    ("principal-engineer", "team_and_scope_design"): ".agent-runtime/current/engineering/{pii_id}-team-scope-design.md",
+    ("pir-initiator", "pir_initiation"): ".agent-runtime/current/planning/{pii_id}-pir-initiation.md",
+    ("product-owner", "story_enrichment"): ".agent-runtime/current/product/{pii_id}-story-context.md",
+    ("staff-engineer", "team_lld"): ".agent-runtime/current/engineering/{pii_id}-team-lld.md",
+    ("principal-engineer", "principal_technical_review"): ".agent-runtime/current/engineering/{pii_id}-principal-review.md",
+    ("staff-engineer", "developer_ready_story"): ".agent-runtime/current/engineering/{pii_id}-developer-ready-packet.md",
+    ("developer", "implementation"): ".agent-runtime/current/developer/{pii_id}-implementation-result.md",
 }
 REQUIREMENT_SOURCE_PATHS = (
     ".agent-runtime/current/intake/requirement-source-index.md",
@@ -80,14 +82,13 @@ REQUIREMENT_SOURCE_PATHS = (
     "world-class-pricing-engine/",
     "projects/",
 )
-# Workers start as their assigned CodeFactory role. The selected folder is
-# provisioned with the CodeFactory OpenCode catalog before launch so --agent
-# {role} resolves to the real role persona inside the project being worked on.
-# native OpenCode sub-agent delegation remains available inside that role for
-# prompt-scoped plan/build parallelism; it is not the scheduler transport.
+# Workers start through the primary build wrapper because CodeFactory role
+# catalog entries are native subagents. The bootstrap prompt carries the exact
+# role contract, and explicit model routing keeps first attempts on role-local
+# models while retry overrides stay on GPT-5.5.
 # Do not append extra positional words after --file because opencode treats them
 # as file paths.
-DEFAULT_LAUNCHER_TEMPLATE = "{opencode_executable} run --agent {role} --dir {resolved_selected_folder} --format json Read-the-attached-CodeFactory-worker-bootstrap-file-and-follow-it-exactly --file {prompt_file}"
+DEFAULT_LAUNCHER_TEMPLATE = "{opencode_executable} run --agent build --dir {resolved_selected_folder} --format json Read-the-attached-CodeFactory-worker-bootstrap-file-and-follow-it-exactly --file {prompt_file}"
 LAUNCHER_TEMPLATE = os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND") or DEFAULT_LAUNCHER_TEMPLATE
 
 
@@ -99,6 +100,7 @@ def parse_args():
     parser = argparse.ArgumentParser()
     for item in ["task_id", "role", "worker_id", "claim_id", "selected_folder", "prompt_file", "worker_cwd", "run_id"]:
         parser.add_argument(f"--{item}", required=item not in {"claim_id"})
+    parser.add_argument("--model", required=False)
     return parser.parse_args()
 
 
@@ -149,6 +151,39 @@ def normalize_artifact_text(value):
     if text.startswith("selected-folder:"):
         text = text[len("selected-folder:"):]
     return text.lstrip("/")
+
+
+def extract_active_pii_id(claim_info, payload=None):
+    payload = payload or {}
+    metadata = claim_info.get("metadata") or {}
+    payload_metadata = payload.get("metadata") or {}
+    values = [
+        metadata.get("active_pii_id"),
+        metadata.get("pii_id"),
+        payload_metadata.get("active_pii_id"),
+        payload_metadata.get("pii_id"),
+        payload.get("terminal_artifact"),
+        metadata.get("terminal_artifact"),
+        claim_info.get("required_action"),
+    ]
+    for key in ("artifact_paths", "expected_artifacts", "artifacts", "artifacts_created", "read_scope", "acceptance_criteria"):
+        value = claim_info.get(key)
+        if isinstance(value, list):
+            values.extend(value)
+        else:
+            values.append(value)
+        payload_value = payload.get(key)
+        if isinstance(payload_value, list):
+            values.extend(payload_value)
+        else:
+            values.append(payload_value)
+    for value in values:
+        if value is None:
+            continue
+        match = re.search(r"\bpii[-_ ]?(\d{1,3})\b", str(value), flags=re.IGNORECASE)
+        if match:
+            return f"pii-{int(match.group(1)):02d}"
+    return None
 
 
 def is_initial_route_only(claim_info, role):
@@ -228,27 +263,59 @@ def resolve_opencode_executable():
     return "opencode"
 
 
+def model_for_role(role):
+    if role == "developer":
+        return "local-implementation/Qwen/Qwen3.6-27B-FP8"
+    if role in {
+        "primary-planner",
+        "principal-product-owner",
+        "principal-planner",
+        "principal-engineer",
+        "pir-initiator",
+        "product-owner",
+        "staff-engineer",
+        "code-reviewer",
+        "tester",
+        "ui-tester",
+        "test-lead",
+        "security-reviewer",
+        "database-reviewer",
+        "integration-agent",
+        "release-agent",
+        "runtime-maintainer",
+    }:
+        return "local-llm/Qwen/Qwen3.6-27B-FP8"
+    return None
+
+
 def split_launcher(args):
+    model_override = args.model or os.environ.get("CODEFACTORY_WORKER_MODEL_OVERRIDE") or model_for_role(args.role)
     if not os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND"):
-        return [
+        argv = [
             resolve_opencode_executable(),
             "run",
             "--agent",
-            args.role,
+            "build",
             "--dir",
             args.worker_cwd,
             "--format",
             "json",
-            "Read the attached CodeFactory worker bootstrap file and follow it exactly. Write the required startup receipt and exactly one worker-outbox handoff, result, or blocker before exiting.",
+            f"Act as CodeFactory role {args.role}. Read the attached CodeFactory worker bootstrap file and follow it exactly. Write the required startup receipt and exactly one worker-outbox handoff, result, or blocker before exiting.",
             "--file",
             str(Path(args.prompt_file).resolve()),
         ]
+        if model_override:
+            argv[2:2] = ["--model", model_override]
+        return argv
     template = LAUNCHER_TEMPLATE.replace("{opencode_executable}", resolve_opencode_executable()).replace("{task_id}", args.task_id).replace("{role}", args.role).replace("{selected_folder}", args.selected_folder or args.worker_cwd).replace("{resolved_selected_folder}", args.worker_cwd).replace("{prompt_file}", str(Path(args.prompt_file).resolve()))
     parts = shlex.split(template, posix=os.name != "nt")
     if "--agent" in parts:
         index = parts.index("--agent")
         if index + 1 < len(parts):
-            parts[index + 1] = args.role
+            parts[index + 1] = "build"
+    if model_override and "--model" not in parts:
+        insert_at = 2 if len(parts) >= 2 and parts[1] == "run" else 1
+        parts[insert_at:insert_at] = ["--model", model_override]
     return parts
 
 
@@ -442,6 +509,13 @@ def heartbeat(conn, args, claim_id, session_id, runtime: Path, child_pid=None):
     conn.commit()
 
 
+def record_output_progress(conn, args, claim_id, output_size):
+    progress = json.dumps({"last_output_size": output_size})
+    conn.execute("update task_attempts set last_progress_at=now(), bounded_logs=%s where task_id=%s and claim_id=%s", [progress, args.task_id, claim_id])
+    conn.execute("update tasks set updated_at=now(), metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{last_progress_at}', to_jsonb(now()::text), true) where task_id=%s and claim_id=%s", [args.task_id, claim_id])
+    conn.commit()
+
+
 def read_outbox(runtime: Path, task_id, worker_cwd=None):
     file = runtime / "worker-outbox" / f"{safe_artifact_stem(task_id)}.json"
     if file.exists():
@@ -500,12 +574,20 @@ def validate_handoff_artifacts(payload, args, claim_info):
             raise RuntimeError(f"worker-outbox handoff declared missing artifact: {text}")
 
 
-def canonical_terminal_artifact(args, claim_info):
-    return CANONICAL_TERMINAL_ARTIFACTS.get((args.role, claim_info.get("next_workflow_stage") or claim_info.get("workflow_stage") or ""))
+def canonical_terminal_artifact(args, claim_info, payload=None):
+    template = CANONICAL_TERMINAL_ARTIFACTS.get((args.role, claim_info.get("next_workflow_stage") or claim_info.get("workflow_stage") or ""))
+    if not template:
+        return None
+    if "{pii_id}" not in template:
+        return template
+    pii_id = extract_active_pii_id(claim_info, payload)
+    if not pii_id:
+        raise RuntimeError(f"cannot determine active PII id for canonical terminal artifact for {args.role}")
+    return template.format(pii_id=pii_id)
 
 
 def require_canonical_terminal_artifact(payload, args, claim_info):
-    expected = canonical_terminal_artifact(args, claim_info)
+    expected = canonical_terminal_artifact(args, claim_info, payload)
     if not expected:
         return
     terminal_artifact = normalize_artifact_text(payload.get("terminal_artifact"))
@@ -674,8 +756,13 @@ def validate_role_specific_substance(payload, args, claim_info):
                 if not any(item in evidence_text for item in group):
                     raise RuntimeError("staff-engineer developer handoff missing developer-ready packet constraints")
     if args.role == "developer":
-        for item in ["files_changed", "validation", "implementation_model"]:
-            if item not in evidence_text:
+        required_groups = [
+            ("files_changed", "files changed", "changed files", "files changed in this retry"),
+            ("validation", "validated", "validation command", "test results"),
+            ("implementation_target", "implementation target", "implementation evidence", "implementation result", "implementation complete"),
+        ]
+        for group in required_groups:
+            if not any(item in evidence_text for item in group):
                 raise RuntimeError("developer output missing implementation evidence")
 
 
@@ -790,7 +877,7 @@ def write_initial_route_terminal_artifact(args, claim_info):
         "",
         "## Next Action",
         "- Spawn principal-product-owner with route_only=false.",
-        "- Receiver must read its task-owned handoff packet first and produce the canonical PII-01 requirement-enrichment artifact.",
+        "- Receiver must read its task-owned handoff packet first and produce the canonical requirement-enrichment artifact for the active PII.",
         "",
     ])
     target.write_text(content, encoding="utf-8")
@@ -817,7 +904,7 @@ def validate_principal_review_verdict(payload, claim_info, role):
 def read_approved_principal_review(args, claim_info):
     if not is_principal_review_without_verdict(claim_info, args.role):
         return None
-    review_rel = CANONICAL_TERMINAL_ARTIFACTS.get((args.role, "principal_technical_review"))
+    review_rel = canonical_terminal_artifact(args, {**claim_info, "next_workflow_stage": "principal_technical_review"})
     if not review_rel:
         return None
     review_path = Path(args.worker_cwd).resolve() / review_rel
@@ -970,6 +1057,10 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
         spawn_required = payload.get("spawn_required") is not False
         handoff_id, packet_rel, selected_packet_rel, packet = write_handoff_packet(args, claim_info, task_id, next_role, workflow_stage, next_workflow_stage, spawn_required, payload, artifacts, file)
         metadata = {"source_of_truth": "postgres", "worker_outbox": artifacts[0], "handoff_id": handoff_id, "handoff_packet_path": selected_packet_rel, "runtime_handoff_packet_path": packet_rel, "terminal_artifact": packet["terminal_artifact"], "artifacts_created": packet["artifacts_created"], "inputs_read": packet["inputs_read"], "source_citations": packet["source_citations"], "delegated_by": args.role, **(payload.get("metadata") or {})}
+        retry_text = "\n".join([str(task_id), str(required_action), json.dumps(metadata)])
+        if "retry_model_override" in retry_text or "model_override" in retry_text or "-retry-" in str(task_id):
+            metadata["retry_model_override"] = str(metadata.get("retry_model_override") or "openai/gpt-5.5")
+            metadata.setdefault("retry_context", {"summary": "retry override inferred from worker handoff", "model_override": metadata["retry_model_override"]})
         required_action = f"Read handoff_packet_path={selected_packet_rel} first. Then read terminal_artifact={packet['terminal_artifact']}. {required_action}"
         conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,%s) on conflict (task_id) do update set status=case when tasks.status in ('ready','retrying') then 'ready' else tasks.status end, metadata=tasks.metadata || excluded.metadata, required_action=excluded.required_action, updated_at=now()", [task_id, claim_info["run_id"], args.task_id, claim_info.get("visioner_task_id"), claim_info.get("iteration") or 1, next_role, args.selected_folder or args.worker_cwd, workflow_stage, next_workflow_stage, json.dumps(normalize_list(payload.get("read_scope"))), json.dumps(normalize_list(payload.get("edit_scope"))), json.dumps(normalize_list(payload.get("execute_scope"))), required_action, json.dumps(acceptance), int(payload.get("max_retries") or claim_info.get("max_retries") or 10), json.dumps(metadata), spawn_required])
         conn.execute("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s::jsonb,%s) on conflict (handoff_id) do update set lifecycle_status=case when handoffs.lifecycle_status in ('pending','claimed') then handoffs.lifecycle_status else excluded.lifecycle_status end, payload=excluded.payload, spawn_required=excluded.spawn_required", [handoff_id, claim_info["run_id"], task_id, claim_info.get("visioner_task_id"), claim_info.get("iteration") or 1, args.role, next_role, workflow_stage, next_workflow_stage, json.dumps({**payload, "from_agent": args.role, "to_agent": next_role, "task_id": task_id, "parent_task_id": args.task_id, "run_id": claim_info["run_id"], "spawn_required": spawn_required, "handoff_packet_path": selected_packet_rel, "runtime_handoff_packet_path": packet_rel}), spawn_required])
@@ -1101,6 +1192,7 @@ def main():
                 if output_size > last_output_size:
                     last_output_size = output_size
                     last_output_progress = now
+                    record_output_progress(conn, args, claim_id, output_size)
                 if now - last_heartbeat >= HEARTBEAT_SECONDS:
                     heartbeat(conn, args, claim_id, session_id, runtime, child.pid)
                     last_heartbeat = now

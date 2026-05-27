@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -158,6 +159,56 @@ def next_role_hint(task):
     return ROUTE_HINT_BY_ROLE_AND_STAGE.get(role, {}).get(stage) or ROUTE_HINT_BY_ROLE_AND_STAGE.get(role, {}).get(next_stage) or NEXT_ROLE_BY_ROLE.get(role) or "the next role allowed by chain-of-command.json"
 
 
+CANONICAL_TERMINAL_ARTIFACTS = {
+    ("primary-planner", "delegated_to_primary_planner"): ".agent-runtime/current/planning/primary-planner-requirement-brief.md",
+    ("principal-product-owner", "requirement_enrichment"): ".agent-runtime/current/product/{pii_id}-requirement-enrichment.md",
+    ("principal-planner", "pii_planning"): ".agent-runtime/current/planning/{pii_id}-active-slice-plan.md",
+    ("principal-engineer", "team_and_scope_design"): ".agent-runtime/current/engineering/{pii_id}-team-scope-design.md",
+    ("pir-initiator", "pir_initiation"): ".agent-runtime/current/planning/{pii_id}-pir-initiation.md",
+    ("product-owner", "story_enrichment"): ".agent-runtime/current/product/{pii_id}-story-context.md",
+    ("staff-engineer", "team_lld"): ".agent-runtime/current/engineering/{pii_id}-team-lld.md",
+    ("principal-engineer", "principal_technical_review"): ".agent-runtime/current/engineering/{pii_id}-principal-review.md",
+    ("staff-engineer", "developer_ready_story"): ".agent-runtime/current/engineering/{pii_id}-developer-ready-packet.md",
+    ("developer", "implementation"): ".agent-runtime/current/developer/{pii_id}-implementation-result.md",
+    ("code-reviewer", "code_review"): ".agent-runtime/current/engineering/{pii_id}-code-review.md",
+    ("tester", "functional_test"): ".agent-runtime/current/tests/{pii_id}-functional-test.md",
+    ("ui-tester", "ui_ux_test"): ".agent-runtime/current/tests/{pii_id}-ui-ux-test.md",
+}
+
+
+def extract_active_pii_id(task):
+    metadata = task.get("metadata") or {}
+    values = [
+        metadata.get("active_pii_id"),
+        metadata.get("pii_id"),
+        metadata.get("terminal_artifact"),
+        task.get("required_action"),
+    ]
+    for key in ("artifact_paths", "expected_artifacts", "artifacts", "read_scope", "acceptance_criteria"):
+        value = task.get(key)
+        values.extend(value if isinstance(value, list) else [value])
+    for value in values:
+        if value is None:
+            continue
+        match = re.search(r"\bpii[-_ ]?(\d{1,3})\b", str(value), flags=re.IGNORECASE)
+        if match:
+            return f"pii-{int(match.group(1)):02d}"
+    return None
+
+
+def canonical_artifact_guidance(task):
+    stage = task.get("next_workflow_stage") or task.get("workflow_stage") or ""
+    template = CANONICAL_TERMINAL_ARTIFACTS.get((task.get("role"), stage))
+    if not template:
+        return "The substantive artifact must live under the task-owned canonical role path for this role/stage and match terminal_artifact exactly."
+    if "{pii_id}" in template:
+        pii_id = extract_active_pii_id(task) or "<active-pii-id>"
+        expected = template.format(pii_id=pii_id)
+    else:
+        expected = template
+    return f"The substantive artifact must live under the task-owned canonical role path for this active PII/stage. For this task use exactly: {expected}."
+
+
 def principal_review_verdict_instructions(task):
     if task.get("role") != "principal-engineer":
         return []
@@ -183,6 +234,20 @@ def is_principal_review_task(task):
     )
 
 
+def retry_model_override_for(task):
+    metadata = task.get("metadata") or {}
+    retry_context = metadata.get("retry_context") if isinstance(metadata.get("retry_context"), dict) else {}
+    explicit = metadata.get("retry_model_override") or retry_context.get("model_override")
+    if explicit:
+        return str(explicit)
+    if int(task.get("attempt") or task.get("retry_count") or 0) > 0:
+        return "openai/gpt-5.5"
+    text = "\n".join([str(task.get("task_id") or ""), str(task.get("required_action") or ""), json.dumps(metadata)])
+    if "retry_model_override" in text or "model_override" in text or "-retry-" in str(task.get("task_id") or "") or retry_context:
+        return "openai/gpt-5.5"
+    return ""
+
+
 def build_prompt(task, resolved_selected_folder):
     category = task_category(task)
     safe_task_id = safe_artifact_stem(task["task_id"])
@@ -190,6 +255,7 @@ def build_prompt(task, resolved_selected_folder):
     startup_receipt_path = f".agent-runtime/current/sessions/{safe_task_id}/{task['role']}.startup.json"
     metadata = task.get("metadata") or {}
     retry_context = metadata.get("retry_context") if isinstance(metadata.get("retry_context"), dict) else {}
+    retry_model_override = retry_model_override_for(task)
     retry_summary = str(retry_context.get("summary") or "")
     retry_strategy = str(retry_context.get("recommended_strategy") or "")
     developer_terminal_retry = (
@@ -207,6 +273,8 @@ def build_prompt(task, resolved_selected_folder):
         "terminal_artifact": metadata.get("terminal_artifact"),
         "parent_worker_outbox": metadata.get("worker_outbox"),
         "retry_context": retry_context,
+        "retry_model_override": retry_model_override,
+        "model_routing_policy": "codefactory_retry_gpt_5_5" if retry_model_override else "codefactory_first_attempt_role_local_model",
     }
     if category in {"route_only", "planning_route"}:
         return "\n".join([
@@ -237,7 +305,7 @@ def build_prompt(task, resolved_selected_folder):
             "Developer retry narrowed validation rule: use only the task execute_scope validation commands from the declared workdir. Do not generate Gradle wrappers, do not call global Gradle through cmd or powershell, and do not invent alternate validation entrypoints. If the declared validation entrypoint is missing, update the implementation receipt and write a type=blocker worker-outbox immediately with that concrete cause.",
             "Developer retry stall guard: after the startup receipt and live implementation receipt exist, every further step must either change an in-scope project file, run an allowed validation command, or update the worker-outbox. Do not end a model turn with only an intent to run a command; if the next command cannot be issued safely, write the blocker outbox now.",
             f"Developer retry changed strategy: before exit, write {outbox_path} with type=handoff to staff-engineer if implementation evidence exists, or type=blocker with concrete root cause if blocked. The outbox must name .agent-runtime/current/developer/pii-01-implementation-result.md as terminal_artifact when implementation evidence exists.",
-            "Developer retry changed strategy: preserve implementation_model local-implementation/Qwen/Qwen3.6-27B-FP8; do not switch model, do not ask GPT-5.5 to implement, and do not route directly to Product Owner or code-reviewer.",
+            "Developer retry changed strategy: retry_model_override is openai/gpt-5.5 for this replacement attempt. Preserve the same task scope, artifacts, and handoff route; do not route directly to Product Owner or code-reviewer.",
         ]
     return "\n".join([
         "CodeFactory scheduler worker bootstrap.",
@@ -247,6 +315,7 @@ def build_prompt(task, resolved_selected_folder):
         f"role: {task['role']}",
         f"worker_runner_agent: {task['role']}",
         f"delegate_role: {task['role']}",
+        f"retry_model_override: {retry_model_override or '<none>'}",
         "launch_contract: OpenCode is launched with --agent equal to role. The selected folder is provisioned with the CodeFactory OpenCode catalog before launch; do not act as a generic/default agent.",
         f"selected_folder: {task.get('selected_folder')}",
         f"resolved_selected_folder: {resolved_selected_folder}",
@@ -272,7 +341,7 @@ def build_prompt(task, resolved_selected_folder):
         "The worker-outbox JSON must include role, type=handoff to continue to the next role, type=result only for true terminal product/mission closure evidence, or type=blocker for a safe stop.",
         "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true unless this is a parent-return handoff.",
         "Substantive role artifact gate: because this is not the initial Visioner route-only task, your worker-outbox will be rejected unless route_only=false and you create a separate substantive artifact outside worker-outbox.",
-        "The substantive artifact must live under a task-owned canonical role path. For PII-01 use exactly: primary-planner .agent-runtime/current/planning/primary-planner-requirement-brief.md; principal-product-owner .agent-runtime/current/product/pii-01-requirement-enrichment.md; principal-planner .agent-runtime/current/planning/pii-01-active-slice-plan.md; principal-engineer team/scope .agent-runtime/current/engineering/pii-01-team-scope-design.md; pir-initiator .agent-runtime/current/planning/pii-01-pir-initiation.md; product-owner .agent-runtime/current/product/pii-01-story-context.md; staff-engineer LLD .agent-runtime/current/engineering/pii-01-team-lld.md; principal review .agent-runtime/current/engineering/pii-01-principal-review.md; staff developer-ready .agent-runtime/current/engineering/pii-01-developer-ready-packet.md; developer .agent-runtime/current/developer/pii-01-implementation-result.md.",
+        canonical_artifact_guidance(task),
         "Your worker-outbox must include inputs_read, artifacts_created, source_citations, role_decisions, implementation_target when implementation or developer work is involved, and terminal_artifact. terminal_artifact must point to the separate substantive artifact, not to the worker-outbox JSON itself.",
         "Planning/product/engineering/developer roles must cite .agent-runtime/current/intake/requirement-source-index.md and actual requirement or project sources such as Mortgage Rules and Pricing Engine.md, Mortgage Dynamic Pricing PII Plans.md, world-class-pricing-engine/, or projects/.",
         "Do not delegate until you have added role-specific value in the substantive artifact: requirement enrichment, PII slice plan, team/scope design, story context, LLD/developer-ready packet, implementation evidence tied to exact files and validation, review evidence, or test evidence as appropriate for your role.",
@@ -303,6 +372,9 @@ def spawn_worker(conn, task):
     if not reserved:
         return None
     task = dict(reserved)
+    metadata = task.get("metadata") or {}
+    retry_context = metadata.get("retry_context") if isinstance(metadata.get("retry_context"), dict) else {}
+    retry_model_override = retry_model_override_for(task)
     worker_cwd = resolve_selected_folder(task["selected_folder"])
     task_runtime = run_runtime_root(task["run_id"])
     prompt_dir = task_runtime / "scheduler" / "prompts"
@@ -322,9 +394,13 @@ def spawn_worker(conn, task):
     if os.environ.get("CODEFACTORY_ALLOW_EXTERNAL_WORKER_SUPERVISOR") == "1" and os.environ.get("CODEFACTORY_WORKER_SUPERVISOR"):
         supervisor = Path(os.environ["CODEFACTORY_WORKER_SUPERVISOR"])
     argv = [sys.executable, str(supervisor), "--task_id", task["task_id"], "--role", task["role"], "--worker_id", worker_id, "--claim_id", claim_id, "--selected_folder", task["selected_folder"], "--prompt_file", str(prompt_path), "--worker_cwd", str(worker_cwd), "--run_id", task["run_id"]]
+    if retry_model_override:
+        argv.extend(["--model", retry_model_override])
     prompt_relative = prompt_path.relative_to(task_runtime).as_posix()
     conn.execute("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, command, status, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,'supervisor_spawned',%s::jsonb) on conflict (worker_id) do update set status='supervisor_spawned', metadata=excluded.metadata", [worker_id, task["run_id"], task["task_id"], task["role"], task["selected_folder"], json.dumps(argv), json.dumps({"heartbeat_owner": "worker_supervisor_python", "supervisor_pid": None, "prompt_path": prompt_relative, "prompt_file": str(prompt_path), "resolved_selected_folder": str(worker_cwd), "runtime_root": str(task_runtime), "visioner_task_id": task.get("visioner_task_id"), "iteration": task.get("iteration") or 1})])
     env = {**os.environ, "CODEFACTORY_SELECTED_FOLDER": str(worker_cwd), "CODEFACTORY_RUN_ID": task["run_id"]}
+    if retry_model_override:
+        env["CODEFACTORY_WORKER_MODEL_OVERRIDE"] = retry_model_override
     proc = subprocess.Popen(argv, cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, creationflags=windows_creationflags(), close_fds=True)
     conn.execute("update worker_processes set pid=%s, heartbeat_at=now() where worker_id=%s", [proc.pid, worker_id])
     return {"worker_id": worker_id, "task_id": task["task_id"], "role": task["role"], "pid": proc.pid}
