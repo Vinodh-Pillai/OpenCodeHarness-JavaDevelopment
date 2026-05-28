@@ -35,6 +35,7 @@ HANDOFF_DIR = RUNTIME / "handoffs"
 PROJECT_REGISTRY = RUNTIME / "project-registry.json"
 SCHEMA = ROOT / "codefactory-platform" / "backend" / "schema.sql"
 CLAIMABLE_STATUSES = {"ready", "retrying"}
+DB_STARTUP_STATUS = {"ok": False, "error": "schema not initialized", "checked_at": None}
 
 
 ALLOWED_HANDOFFS = {
@@ -44,7 +45,7 @@ ALLOWED_HANDOFFS = {
     "principal-planner": ["principal-engineer"],
     "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
     "pir-initiator": ["product-owner", "runtime-maintainer"],
-    "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer", "visioner"],
+    "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer", "pir-initiator"],
     "staff-engineer": ["product-owner", "principal-engineer", "developer", "code-reviewer"],
     "developer": ["staff-engineer", "code-reviewer", "tester", "ui-tester"],
     "code-reviewer": ["developer", "staff-engineer"],
@@ -88,7 +89,7 @@ def pg_url():
 
 
 def connect():
-    return psycopg.connect(pg_url(), row_factory=dict_row)
+    return psycopg.connect(pg_url(), row_factory=dict_row, connect_timeout=int(os.environ.get("CODEFACTORY_PG_CONNECT_TIMEOUT_SECONDS") or "3"))
 
 
 def scheduler_wakeup_channel():
@@ -170,15 +171,22 @@ def notify_scheduler(conn, event_type, task_id=None, role=None):
 
 
 def setup_schema():
+    global DB_STARTUP_STATUS
     sql = SCHEMA.read_text(encoding="utf-8")
     for attempt in range(3):
         try:
             with connect() as conn:
                 conn.execute(sql)
+            DB_STARTUP_STATUS = {"ok": True, "error": None, "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
             return
         except psycopg.errors.DeadlockDetected:
             if attempt == 2:
                 raise
+            time.sleep(0.5 * (attempt + 1))
+        except Exception as error:
+            DB_STARTUP_STATUS = {"ok": False, "error": str(error), "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            if attempt == 2:
+                return
             time.sleep(0.5 * (attempt + 1))
 
 
@@ -714,6 +722,7 @@ def mirror_dashboard(conn):
         task["team_id"] = metadata.get("team_id") or task.get("owner_role") or task.get("role") or "unknown"
         task["risk_level"] = metadata.get("risk_level", "medium")
         task["sync_status"] = "synced"
+        decorate_pii_fields(task)
         task["current_loop_step"] = metadata.get("current_loop_step") or loop_step_for(task.get("owner_role"), task.get("workflow_stage"), task.get("status"))
         task["allowed_next_roles"] = ALLOWED_HANDOFFS.get(task.get("owner_role"), [])
         task["immediate_parent_role"] = metadata.get("immediate_parent_role") or "unknown"
@@ -725,6 +734,7 @@ def mirror_dashboard(conn):
         task["retry_context"] = metadata.get("retry_context")
         decorate_runtime_row(task)
     team_map = {}
+    pii_lanes, parallel_pii_summary = build_parallel_pii_state(tasks)
     for task in tasks:
         team = team_map.setdefault(task.get("team_id") or "unknown", {"team_id": task.get("team_id") or "unknown", "active_task_count": 0, "blocked_task_count": 0, "roles": [], "current_stage": task.get("workflow_stage") or "unknown"})
         if task.get("status") in {"ready", "retrying", "running", "claimed", "handoff"}:
@@ -749,6 +759,8 @@ def mirror_dashboard(conn):
         "tasks": tasks,
         "compat_version": "dashboard-v2-additive",
         "teams": list(team_map.values()),
+        "pii_lanes": pii_lanes,
+        "parallel_pii_summary": parallel_pii_summary,
         "active_subagents": [worker for worker in workers if worker.get("status") in {"supervisor_spawned", "running"}],
         "daemons": daemons_from_scheduler_state(scheduler_rows),
         "retry_summary": {"by_failure_class": {item["failure_class"]: item["count"] for item in failures}, "total_retries": sum(item["count"] for item in failures)},
@@ -783,6 +795,53 @@ def mark_dashboard_sync_pending(conn):
         },
     })
     write_json(target, current)
+
+
+def decorate_pii_fields(task):
+    metadata = to_json(task.get("metadata")) or {}
+    task["metadata"] = metadata
+    policy = metadata.get("parallel_pii_policy") if isinstance(metadata.get("parallel_pii_policy"), dict) else {}
+    task["active_pii_id"] = metadata.get("active_pii_id") or metadata.get("pii_id")
+    task["active_pii_ids"] = metadata.get("active_pii_ids") or []
+    task["cohort_id"] = metadata.get("cohort_id") or policy.get("cohort_id")
+    task["delivery_mode"] = metadata.get("delivery_mode")
+    task["parallel_pii_policy"] = policy or metadata.get("parallel_pii_policy") or {}
+    task["max_active_piis"] = metadata.get("max_active_piis") or 1
+    return task
+
+
+def build_parallel_pii_state(tasks):
+    pii_map = {}
+    for task in tasks:
+        metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        pii_id = task.get("active_pii_id") or metadata.get("active_pii_id") or metadata.get("pii_id") or "unassigned"
+        policy = metadata.get("parallel_pii_policy") if isinstance(metadata.get("parallel_pii_policy"), dict) else {}
+        cohort_id = task.get("cohort_id") or metadata.get("cohort_id") or policy.get("cohort_id") or "single"
+        run_id = task.get("run_id") or "unknown"
+        lane_key = f"{run_id}::{cohort_id}::{pii_id}"
+        lane = pii_map.setdefault(lane_key, {"run_id": run_id, "cohort_id": cohort_id, "pii_id": pii_id, "active_pii_id": pii_id, "delivery_mode": task.get("delivery_mode") or metadata.get("delivery_mode") or "incremental_pii", "active_task_count": 0, "blocked_task_count": 0, "done_task_count": 0, "roles": [], "tasks": []})
+        if task.get("status") in {"ready", "retrying", "claimed", "running", "handoff", "review"}:
+            lane["active_task_count"] += 1
+        if task.get("status") == "blocked":
+            lane["blocked_task_count"] += 1
+        if task.get("status") == "done":
+            lane["done_task_count"] += 1
+        role = task.get("owner_role") or task.get("role")
+        if role and role not in lane["roles"]:
+            lane["roles"].append(role)
+        lane["tasks"].append(task.get("task_id"))
+    lanes = sorted(pii_map.values(), key=lambda item: (str(item.get("run_id") or ""), str(item.get("cohort_id") or ""), str(item.get("active_pii_id") or "")))
+    summary = {
+        "active_lanes": len([lane for lane in lanes if lane["active_task_count"]]),
+        "blocked_lanes": len([lane for lane in lanes if lane["blocked_task_count"]]),
+        "done_lanes": len([lane for lane in lanes if lane["done_task_count"] and not lane["active_task_count"] and not lane["blocked_task_count"]]),
+        "active_task_count": sum(lane["active_task_count"] for lane in lanes),
+        "blocked_task_count": sum(lane["blocked_task_count"] for lane in lanes),
+        "done_task_count": sum(lane["done_task_count"] for lane in lanes),
+        "cohorts": sorted({lane["cohort_id"] for lane in lanes if lane.get("cohort_id")}),
+        "run_scoped": True,
+    }
+    return lanes, summary
 
 
 def loop_step_for(role, workflow_stage, status):
@@ -892,8 +951,8 @@ def load_sessions(conn):
 
 
 def load_task_queue(conn):
-    tasks = rows(conn.execute("select task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, claim_id, worker_id, session_id, attempt, max_retries, created_at, started_at, heartbeat_at, lease_expires_at, updated_at from tasks order by updated_at desc limit 500"))
-    return [decorate_runtime_row(task) for task in tasks]
+    tasks = rows(conn.execute("select task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, claim_id, worker_id, session_id, attempt, max_retries, metadata, created_at, started_at, heartbeat_at, lease_expires_at, updated_at from tasks order by updated_at desc limit 500"))
+    return [decorate_pii_fields(decorate_runtime_row(task)) for task in tasks]
 
 
 def pilot_terminal_status(conn, run_id):
@@ -1065,15 +1124,16 @@ def reap_stale(body):
         query = """
             select *
             from tasks
-            where status in ('claimed','running')
-               or (
-                 status='blocked'
-                 and task_id=%s
-                 and attempt < max_retries
-                 and coalesce(metadata->'blocked_context'->>'failure_class', metadata->'retry_context'->>'failure_class') in ('missing_handoff','stuck_subagent','invalid_handoff_artifact')
-               )
+            where (
+              status in ('claimed','running')
+              or (
+                status='blocked'
+                and attempt < max_retries
+                and coalesce(metadata->'blocked_context'->>'failure_class', metadata->'retry_context'->>'failure_class') in ('missing_handoff','stuck_subagent','invalid_handoff_artifact')
+              )
+            )
         """
-        params = [body.get("task_id")]
+        params = []
         if body.get("task_id"):
             query += " and task_id=%s"
             params.append(body["task_id"])
@@ -1100,7 +1160,11 @@ def reap_stale(body):
 
 
 def scheduler_view():
-    with connect() as conn:
+    try:
+        conn_ctx = connect()
+    except Exception as error:
+        return {"ok": False, "source_of_truth": "postgres", "degraded": True, "database": {"ok": False, "error": str(error), "startup": DB_STARTUP_STATUS}, "scheduler_state": {"status": "database_unavailable"}, "runs": [], "active_runs": [], "completed_runs": {"success": [], "failure": []}, "archives": [], "tasks": [], "handoffs": [], "attempts": [], "workers": [], "sessions": [], "events": []}
+    with conn_ctx as conn:
         workers = rows(conn.execute("select * from worker_processes order by started_at desc limit 500"))
         for worker in workers:
             decorate_runtime_row(worker)
@@ -1117,6 +1181,8 @@ def scheduler_view():
             run["elapsed_seconds"] = run.get("running_seconds") or run.get("age_seconds")
             run["context_window_tokens"] = context_window_tokens(run.get("metadata"))
         archives = rows(conn.execute("select * from run_archives order by created_at desc limit 200"))
+        tasks = load_task_queue(conn)
+        pii_lanes, parallel_pii_summary = build_parallel_pii_state(tasks)
         return {
             "ok": True,
             "source_of_truth": "postgres",
@@ -1129,7 +1195,9 @@ def scheduler_view():
                 "failure": [run for run in run_rows if run.get("status") == "completed" and run.get("outcome") == "failure"],
             },
             "archives": archives,
-            "tasks": load_task_queue(conn),
+            "tasks": tasks,
+            "pii_lanes": pii_lanes,
+            "parallel_pii_summary": parallel_pii_summary,
             "handoffs": rows(conn.execute("select * from handoffs order by created_at desc limit 500")),
             "attempts": rows(conn.execute("select * from task_attempts order by started_at desc limit 500")),
             "workers": workers,
@@ -1139,7 +1207,11 @@ def scheduler_view():
 
 
 def dashboard_summary():
-    with connect() as conn:
+    try:
+        conn_ctx = connect()
+    except Exception as error:
+        return {"ok": False, "degraded": True, "database": {"ok": False, "error": str(error), "startup": DB_STARTUP_STATUS}, "task_counts": {}, "active_workers": [], "blocked_tasks": [], "retry_summary": {}, "scheduler_state": [{"status": "database_unavailable"}]}
+    with conn_ctx as conn:
         task_counts = {row["status"]: row["count"] for row in rows(conn.execute("select status, count(*)::int as count from tasks group by status"))}
         active_workers = rows(conn.execute("select role, count(*)::int as count from worker_processes where status in ('supervisor_spawned','running') group by role"))
         blocked_tasks = rows(conn.execute("select task_id, run_id, role as owner_role, status, metadata, updated_at from tasks where status='blocked' order by updated_at desc limit 25"))

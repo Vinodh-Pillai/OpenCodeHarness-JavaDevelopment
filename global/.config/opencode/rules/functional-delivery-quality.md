@@ -8,8 +8,8 @@ Prefer complete, thin, end-to-end functional slices over broad incomplete layers
 
 - PRD or product brief before slicing.
 - Story map with a walking-skeleton first slice.
-- Huge scopes must use `delivery_mode: incremental_pii`: create a high-level dependency map and provisional PII backlog, then advance exactly one `active_pii_id` at a time.
-- Future PIIs are provisional until activated. Do not elaborate future PIIs into stories, LLDs, developer task packets, test packets, or implementation streams.
+- Huge scopes must use `delivery_mode: incremental_pii` by default, or `delivery_mode: parallel_pii_cohorts` when Principal Planner proves independent PII cohorts with no dependency conflict, no overlapping edit scope, isolated validation evidence, and no shared mutable runtime state.
+- Future PIIs outside the active PII or active dependency-safe parallel cohort are provisional until activated. Do not elaborate provisional PIIs into stories, LLDs, developer task packets, test packets, or implementation streams.
 - After each Product Owner closure, mission loop review must refresh and reprioritize the remaining provisional PII backlog using closure evidence before the next PII starts.
 - Given/When/Then acceptance criteria before implementation.
 - Scope preflight before editing.
@@ -32,7 +32,7 @@ A slice is done only when:
 ## Anti-Patterns
 
 - Infrastructure-only first slice without observable user/system behavior.
-- Multiple active PIIs without an explicit validated dependency-safe parallel PII policy.
+- Multiple active PIIs without an explicit validated dependency-safe parallel PII cohort policy.
 - Fully elaborating future PIIs before Product Owner closure activates them.
 - Generic stories that cannot be tested.
 - Agent claims based on intent instead of evidence.

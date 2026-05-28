@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 import time
+import csv
+import io
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -47,7 +49,13 @@ def is_alive(pid):
     if os.name == "nt":
         result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
         output = result.stdout.strip()
-        return bool(output) and "INFO:" not in output and str(pid) in output
+        if not output or output.startswith("INFO:"):
+            return False
+        try:
+            rows = list(csv.reader(io.StringIO(output)))
+            return any(len(row) > 1 and row[1] == str(pid) for row in rows)
+        except Exception:
+            return False
     try:
         os.kill(int(pid), 0)
         return True
@@ -83,6 +91,16 @@ def pid_file_daemons():
         {"pid": pids.get("runtime_watchdog_pid"), "command": str(WATCHDOG_SCRIPT), "name": "runtime-watchdog"},
     ]
     return [row for row in rows if row.get("pid") and is_alive(row["pid"])]
+
+
+def stale_pid_entries():
+    pids = read_json(PID_FILE, {})
+    rows = [
+        {"pid": pids.get("backend_pid"), "command": str(BACKEND_SCRIPT), "name": "backend"},
+        {"pid": pids.get("agent_orchestrator_pid"), "command": str(SCHEDULER_SCRIPT), "name": "agent-orchestrator"},
+        {"pid": pids.get("runtime_watchdog_pid"), "command": str(WATCHDOG_SCRIPT), "name": "runtime-watchdog"},
+    ]
+    return [row for row in rows if row.get("pid") and not is_alive(row["pid"])]
 
 
 def start_direct():
@@ -124,7 +142,7 @@ def stop():
 
 def status():
     ensure_dirs()
-    return {"ok": True, "pid_file": read_json(PID_FILE, {}), "matching_processes": pid_file_daemons(), "selected_folder": str(SELECTED_FOLDER), "daemon_entrypoint": "python", "scheduler_script": str(SCHEDULER_SCRIPT), "watchdog_script": str(WATCHDOG_SCRIPT), "worker_supervisor_script": str(WORKER_SUPERVISOR_SCRIPT)}
+    return {"ok": True, "pid_file": read_json(PID_FILE, {}), "matching_processes": pid_file_daemons(), "stale_pid_entries": stale_pid_entries(), "selected_folder": str(SELECTED_FOLDER), "daemon_entrypoint": "python", "scheduler_script": str(SCHEDULER_SCRIPT), "watchdog_script": str(WATCHDOG_SCRIPT), "worker_supervisor_script": str(WORKER_SUPERVISOR_SCRIPT)}
 
 
 def request_backend_health():

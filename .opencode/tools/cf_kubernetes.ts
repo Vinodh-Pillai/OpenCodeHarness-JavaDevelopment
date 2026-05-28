@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { platformCommand, runProcess } from "./lib/cf_process"
+import { platformCommand, runProcess, runRequired } from "./lib/cf_process"
 
 function assertDevNamespace(namespace: string) {
   const allowed = (process.env.CODEFACTORY_K8S_ALLOWED_NAMESPACES || "dev,local,codefactory-dev").split(",").map(x => x.trim())
@@ -26,6 +26,18 @@ function getAgentRoleFromContext(context: any): string {
   return context?.session?.agent || context?.role || "unknown"
 }
 
+function assertManifestPath(input: string) {
+  if (!input || input.includes("..") || /^[a-zA-Z]:[\\/]/.test(input) || input.startsWith("/") || input.startsWith("\\\\")) throw new Error("Manifest path must be project-relative")
+  return input.replace(/\\/g, "/")
+}
+
+async function preflightSingletonManifest(manifestPath: string) {
+  const service = manifestPath === "codefactory-platform/kubernetes/postgres-dev.yaml" ? "postgres" : manifestPath === "codefactory-platform/kubernetes/redis-dev.yaml" ? "redis" : ""
+  if (!service) return { apply_allowed: true }
+  const output = await runRequired([platformCommand("node"), "tools/preflight_kubernetes_singleton.js", service], "Kubernetes singleton preflight")
+  return JSON.parse(output || "{}")
+}
+
 export const diff = tool({
   description: "Run kubectl diff in an allowed dev namespace.",
   args: {
@@ -35,7 +47,7 @@ export const diff = tool({
   async execute(args, context) {
     assertDevNamespace(args.namespace)
     assertNonPlanningRole(getAgentRoleFromContext(context))
-    return await runProcess([platformCommand("kubectl"), "diff", "-n", args.namespace, "-f", args.manifest_path])
+    return await runProcess([platformCommand("kubectl"), "diff", "-n", args.namespace, "-f", assertManifestPath(args.manifest_path)])
   },
 })
 
@@ -48,7 +60,10 @@ export const apply_dev = tool({
   async execute(args, context) {
     assertDevNamespace(args.namespace)
     assertNonPlanningRole(getAgentRoleFromContext(context))
-    return await runProcess([platformCommand("kubectl"), "apply", "-n", args.namespace, "-f", args.manifest_path])
+    const manifestPath = assertManifestPath(args.manifest_path)
+    const preflight = await preflightSingletonManifest(manifestPath)
+    if (preflight.apply_allowed === false) return { code: 0, stdout: JSON.stringify(preflight, null, 2), stderr: "" }
+    return await runProcess([platformCommand("kubectl"), "apply", "-n", args.namespace, "-f", manifestPath])
   },
 })
 

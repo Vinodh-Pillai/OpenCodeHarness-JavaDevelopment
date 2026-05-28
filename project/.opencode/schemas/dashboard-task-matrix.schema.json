@@ -29,6 +29,41 @@
         "additionalProperties": true
       }
     },
+    "pii_lanes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["run_id", "pii_id", "active_pii_id", "cohort_id", "delivery_mode", "active_task_count", "blocked_task_count", "done_task_count", "tasks"],
+        "properties": {
+          "run_id": {"type": "string"},
+          "pii_id": {"type": "string"},
+          "active_pii_id": {"type": "string"},
+          "cohort_id": {"type": "string"},
+          "delivery_mode": {"type": "string"},
+          "active_task_count": {"type": "integer", "minimum": 0},
+          "blocked_task_count": {"type": "integer", "minimum": 0},
+          "done_task_count": {"type": "integer", "minimum": 0},
+          "roles": {"type": "array", "items": {"type": "string"}},
+          "tasks": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": true
+      }
+    },
+    "parallel_pii_summary": {
+      "type": "object",
+      "required": ["active_lanes", "blocked_lanes", "done_lanes", "active_task_count", "blocked_task_count", "done_task_count", "cohorts", "run_scoped"],
+      "properties": {
+        "active_lanes": {"type": "integer", "minimum": 0},
+        "blocked_lanes": {"type": "integer", "minimum": 0},
+        "done_lanes": {"type": "integer", "minimum": 0},
+        "active_task_count": {"type": "integer", "minimum": 0},
+        "blocked_task_count": {"type": "integer", "minimum": 0},
+        "done_task_count": {"type": "integer", "minimum": 0},
+        "cohorts": {"type": "array", "items": {"type": "string"}},
+        "run_scoped": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
     "active_subagents": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
     "interventions": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
     "daemons": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": true}},
@@ -70,6 +105,12 @@
           "running_seconds": {"type": "integer", "minimum": 0},
           "heartbeat_age_seconds": {"type": "integer", "minimum": 0},
           "metadata": {"type": "object", "additionalProperties": true},
+          "active_pii_id": {"type": "string"},
+          "active_pii_ids": {"type": "array", "items": {"type": "string"}},
+          "cohort_id": {"type": "string"},
+          "delivery_mode": {"type": "string"},
+          "parallel_pii_policy": {"type": "object", "additionalProperties": true},
+          "max_active_piis": {"type": "integer", "minimum": 1},
           "retry_context": {"type": ["object", "null"], "additionalProperties": true},
           "blocker_context": {"type": ["object", "null"], "additionalProperties": true},
           "selected_folder": {"type": "string", "minLength": 1},

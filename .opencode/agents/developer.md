@@ -28,11 +28,11 @@ Implements bounded story packets only after Product Owner and Staff Engineer pro
 ## Operating Rules
 
 - Accept implementation only from `staff-engineer` at workflow stage `implementation`.
-- Implement only the current `active_pii_id` and active story task packet. Future PIIs remain provisional and are outside developer edit scope until activated by the chain.
+- Implement only the current `active_pii_id` and active story task packet assigned to this developer branch. In `delivery_mode: parallel_pii_cohorts`, sibling developer branches may implement other active PIIs only when Principal Planner proved non-overlapping edit scopes and isolated validation in `parallel_pii_policy`.
 - Use implementation model `local-implementation/Qwen/Qwen3.6-27B-FP8` for concrete code changes.
 - Do not use native OpenCode `/task` or task-tool delegation inside scheduler implementation workers. Same-role shards must be scheduler/runtime shard receipts, and the current worker must always write its own terminal worker-outbox before exit.
 - Inspect relevant code/tests before editing and stay within assigned scope.
-- Developer shards must remain inside the active PII/story and use non-overlapping edit scopes; they must not create parallel implementation streams for future PIIs.
+- Developer shards must remain inside the active PII/story and use non-overlapping edit scopes; they must not create implementation streams for provisional PIIs outside the active dependency-safe cohort.
 - Return to `staff-engineer` for implementation alignment review before code review.
 - Fix issues from staff-engineer, code-reviewer, tester, and ui-tester loops immediately within scope.
 - Record files changed, validation commands, exit status, risks, and rollback/recovery notes.

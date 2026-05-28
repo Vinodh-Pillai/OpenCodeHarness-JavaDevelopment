@@ -19,6 +19,7 @@ from runtime_paths import ROOT, run_runtime_root, safe_name, kill_process_tree
 
 
 POSTGRES_URL = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@192.168.4.102:30432/codefactory"
+POSTGRES_CONNECT_TIMEOUT_SECONDS = int(os.environ.get("CODEFACTORY_PG_CONNECT_TIMEOUT_SECONDS") or "5")
 HEARTBEAT_SECONDS = int(int(os.environ.get("CODEFACTORY_WORKER_HEARTBEAT_MS") or "30000") / 1000)
 LEASE_SECONDS = int(os.environ.get("CODEFACTORY_WORKER_LEASE_SECONDS") or "300")
 OUTBOX_POLL_SECONDS = max(1, int(int(os.environ.get("CODEFACTORY_WORKER_OUTBOX_POLL_MS") or "1000") / 1000))
@@ -93,7 +94,7 @@ LAUNCHER_TEMPLATE = os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND") or DEF
 
 
 def connect():
-    return psycopg.connect(POSTGRES_URL, row_factory=dict_row)
+    return psycopg.connect(POSTGRES_URL, row_factory=dict_row, connect_timeout=POSTGRES_CONNECT_TIMEOUT_SECONDS)
 
 
 def parse_args():
@@ -1057,6 +1058,60 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
         spawn_required = payload.get("spawn_required") is not False
         handoff_id, packet_rel, selected_packet_rel, packet = write_handoff_packet(args, claim_info, task_id, next_role, workflow_stage, next_workflow_stage, spawn_required, payload, artifacts, file)
         metadata = {"source_of_truth": "postgres", "worker_outbox": artifacts[0], "handoff_id": handoff_id, "handoff_packet_path": selected_packet_rel, "runtime_handoff_packet_path": packet_rel, "terminal_artifact": packet["terminal_artifact"], "artifacts_created": packet["artifacts_created"], "inputs_read": packet["inputs_read"], "source_citations": packet["source_citations"], "delegated_by": args.role, **(payload.get("metadata") or {})}
+        # spawn_required:false is a parent-return resume, not a new child task.
+        if not spawn_required:
+            parent_task_id = claim_info.get("parent_task_id") or payload.get("parent_task_id")
+            if not parent_task_id:
+                raise RuntimeError("parent-return handoff requires parent_task_id")
+            parent = conn.execute("select * from tasks where task_id=%s and run_id=%s limit 1", [parent_task_id, claim_info["run_id"]]).fetchone()
+            if not parent:
+                raise RuntimeError(f"parent-return target not found: {parent_task_id}")
+            parent = dict(parent)
+            if next_role != parent.get("role"):
+                raise RuntimeError(f"parent-return to_agent must equal immediate parent role {parent.get('role')}")
+            if parent.get("status") not in {"handoff", "review", "blocked", "retrying", "ready"}:
+                raise RuntimeError(f"parent-return target is not resumable: {parent.get('status')}")
+            lock_id = f"parent-return-{uuid.uuid4()}"
+            lock_row = conn.execute(
+                "insert into parent_return_locks(lock_id, run_id, parent_task_id, child_task_id, role, workflow_stage, artifact_path, owner_worker_id, owner_session_id, lease_expires_at) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,now()+interval '10 minutes') on conflict (parent_task_id, workflow_stage, artifact_path) where status='active' do nothing returning *",
+                [lock_id, claim_info["run_id"], parent_task_id, args.task_id, args.role, workflow_stage, packet["terminal_artifact"], args.worker_id, session_id],
+            ).fetchone()
+            if not lock_row:
+                raise RuntimeError("duplicate active parent-return lock for parent/workflow/artifact")
+            parent_metadata = parent.get("metadata") or {}
+            if isinstance(parent_metadata, str):
+                try:
+                    parent_metadata = json.loads(parent_metadata)
+                except Exception:
+                    parent_metadata = {}
+            return_context = {
+                "lock_id": lock_id,
+                "parent_task_id": parent_task_id,
+                "child_task_id": args.task_id,
+                "child_role": args.role,
+                "returning_worker_id": args.worker_id,
+                "return_artifact": packet["terminal_artifact"],
+                "resume_stage": "parent_return_resume",
+                "terminal_artifact": packet["terminal_artifact"],
+                "worker_outbox": artifacts[0],
+                "handoff_packet_path": selected_packet_rel,
+                "runtime_handoff_packet_path": packet_rel,
+                "summary": payload.get("summary") or "Child returned evidence to parent.",
+                "active_pii_id": metadata.get("active_pii_id") or parent_metadata.get("active_pii_id"),
+                "cohort_id": metadata.get("cohort_id") or parent_metadata.get("cohort_id"),
+            }
+            resumed_action = f"Resume from parent_return_context. Read return_artifact={packet['terminal_artifact']} and handoff_packet_path={selected_packet_rel}. " + (parent.get("required_action") or "Continue parent task.")
+            conn.execute("update tasks set status='done', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, updated_at=now() where task_id=%s and claim_id=%s", [args.task_id, claim_id])
+            conn.execute("update task_attempts set status='done', finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [json.dumps(artifacts), payload.get("summary") or "worker-outbox parent return accepted", args.task_id, claim_id])
+            conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, spawn_required=true, required_action=%s, metadata=metadata || %s::jsonb, updated_at=now() where task_id=%s and run_id=%s", [resumed_action, json.dumps({"parent_return_context": return_context, "resumed_from_child_task_id": args.task_id}), parent_task_id, claim_info["run_id"]])
+            conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'worker_outbox_parent_return',%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, json.dumps(return_context)])
+            conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'parent_task_requeued_from_return',%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], parent_task_id, json.dumps(return_context)])
+            conn.execute("update parent_return_locks set status='completed', updated_at=now() where lock_id=%s", [lock_id])
+            conn.execute("update worker_processes set status='stopped', stopped_at=now(), exit_code=0 where worker_id=%s", [args.worker_id])
+            conn.execute("update handoffs set lifecycle_status='processed', completed_at=now() where task_id=%s and lifecycle_status='claimed'", [args.task_id])
+            conn.execute("update task_locks set status='released' where task_id=%s and claim_id=%s and status='active'", [args.task_id, claim_id])
+            conn.commit()
+            return True
         retry_text = "\n".join([str(task_id), str(required_action), json.dumps(metadata)])
         if "retry_model_override" in retry_text or "model_override" in retry_text or "-retry-" in str(task_id):
             metadata["retry_model_override"] = str(metadata.get("retry_model_override") or "openai/gpt-5.5")

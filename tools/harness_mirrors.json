@@ -72,6 +72,10 @@
     "mirrors": ["project/.opencode/agents/developer.md", "global/.config/opencode/agents/developer.md"]
   },
   {
+    "source": ".opencode/agents/visioner.md",
+    "mirrors": ["project/.opencode/agents/visioner.md", "global/.config/opencode/agents/visioner.md"]
+  },
+  {
     "source": ".opencode/rules/chain-of-command.md",
     "mirrors": ["project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]
   },
@@ -86,5 +90,9 @@
   {
     "source": "project/.opencode/schemas/task-packet.schema.json",
     "mirrors": ["global/.config/opencode/schemas/task-packet.schema.json"]
+  },
+  {
+    "source": "project/.opencode/config/chain-of-command.json",
+    "mirrors": ["global/.config/opencode/config/chain-of-command.json"]
   }
 ]

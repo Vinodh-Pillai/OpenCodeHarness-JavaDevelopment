@@ -11,7 +11,7 @@ const status = {
 
 function redisEnabled() {
   const flag = String(process.env.CODEFACTORY_REDIS_ENABLED || "").trim().toLowerCase()
-  return !REDIS_DISABLED_VALUES.has(flag)
+  return flag === "1" || flag === "true" || flag === "yes" || flag === "on" || flag === "enabled"
 }
 
 function redisUrl() {

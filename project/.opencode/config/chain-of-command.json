@@ -51,7 +51,7 @@
       "staff-engineer",
       "principal-product-owner",
       "principal-engineer",
-      "visioner"
+      "pir-initiator"
     ],
     "staff-engineer": [
       "product-owner",
@@ -143,7 +143,7 @@
     "ui_ux_test",
     "product_owner_closure",
     "scope_change_review",
-    "mission_loop_review",
+    "parent_return_resume",
     "closed",
     "mission_completed"
   ],
@@ -205,14 +205,14 @@
       "closed",
       "team_lld",
       "scope_change_review",
-      "mission_loop_review"
+      "parent_return_resume"
     ],
     "scope_change_review": [
       "requirement_enrichment",
       "pii_planning"
     ],
     "closed": [],
-    "mission_loop_review": [
+    "parent_return_resume": [
       "delegated_to_primary_planner",
       "mission_completed"
     ],

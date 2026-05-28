@@ -63,7 +63,8 @@ function validateConfig(relativePath) {
   assert(!config.tools, `${relativePath}: autonomous sandbox config must not disable built-in tools through top-level tools`)
   assert(config.permission?.read?.["*.env"] === "allow", `${relativePath}: sandbox autonomy requires env reads to remain allowed; harness policy enforces safe use`)
   assert(config.permission?.read?.["*.env.*"] === "allow", `${relativePath}: sandbox autonomy requires env reads to remain allowed; harness policy enforces safe use`)
-  assert(config.permission?.bash?.["kubectl delete*"] === "allow", `${relativePath}: sandbox autonomy requires kubectl delete leverage; release role gates enforce scope`)
+  assert(config.permission?.bash?.["kubectl apply*"] === "deny", `${relativePath}: raw kubectl apply must be denied; use preflighted release-agent tools`)
+  assert(config.permission?.bash?.["kubectl delete*"] === "deny", `${relativePath}: raw kubectl delete must be denied; use scoped recovery tools only`)
   assert(config.permission?.bash?.["rm -rf*"] === "allow", `${relativePath}: sandbox autonomy requires cleanup leverage; harness path policy gates scope`)
   assert(config.model === "openai/gpt-5.5", `${relativePath}: default model must route interactive build/plan sessions to GPT-5.5`)
   assert(config.small_model === "openai/gpt-5.5", `${relativePath}: small_model must route interactive build/plan sessions to GPT-5.5`)
@@ -203,6 +204,84 @@ function validatePilotStopGate(relativePath) {
     "pilot_mode requires exactly one bounded subagent after every non-terminal receipt",
   ]) {
     assert(text.includes(required), `${relativePath}: missing Pilot stop-gate behavior ${required}`)
+  }
+}
+
+function validateParentReturnResume(relativePath) {
+  const text = readText(relativePath)
+  for (const required of [
+    "worker_outbox_parent_return",
+    "parent_task_requeued_from_return",
+    "parent_return_context",
+    "spawn_required:false",
+    "parent_return_locks",
+    "duplicate active parent-return lock",
+  ]) {
+    assert(text.includes(required), `${relativePath}: missing parent-return resume behavior ${required}`)
+  }
+}
+
+function validateParentReturnSmoke(relativePath) {
+  const text = readText(relativePath)
+  for (const required of [
+    "spawn_required:false is a parent-return resume",
+    "parent_return_locks",
+    "parent_return_context",
+    "worker_outbox_parent_return",
+    "parallel_pii_cohorts",
+    "pii_lanes",
+    "allowed_handoffs[\"product-owner\"].includes(\"visioner\")",
+  ]) {
+    assert(text.includes(required), `${relativePath}: missing smoke assertion ${required}`)
+  }
+}
+
+function validateRedisKubernetesPreflight(relativePath) {
+  const text = readText(relativePath)
+  for (const required of [
+    "kubectl",
+    "get",
+    "deployment",
+    "codefactory-redis",
+    "codefactory-postgres",
+    "deployment already exists; do not create another pod",
+    "pods already exist; inspect or repair existing resources instead of applying another manifest",
+    "desired !== 1",
+  ]) {
+    assert(text.includes(required), `${relativePath}: missing Redis Kubernetes preflight behavior ${required}`)
+  }
+}
+
+function validateKubernetesToolSafety(relativePath) {
+  const text = readText(relativePath)
+  for (const required of [
+    "function assertManifestPath",
+    "input.includes(\"..\")",
+    "/^[a-zA-Z]:[\\\\/]/.test(input)",
+    "input.startsWith(\"/\")",
+    "input.startsWith(\"\\\\\\\\\")",
+    "function assertNonPlanningRole",
+    "visioner",
+    "primary-planner",
+    "runtime-maintainer",
+    "function preflightSingletonManifest",
+    "codefactory-platform/kubernetes/postgres-dev.yaml",
+    "codefactory-platform/kubernetes/redis-dev.yaml",
+    "tools/preflight_kubernetes_singleton.js",
+    "Kubernetes singleton preflight",
+  ]) {
+    assert(text.includes(required), `${relativePath}: missing Kubernetes apply_dev safety behavior ${required}`)
+  }
+  const applyDev = text.slice(text.indexOf("export const apply_dev"), text.indexOf("export const rollout_status"))
+  assert(applyDev.includes("assertManifestPath(args.manifest_path)"), `${relativePath}: apply_dev must validate manifest path before apply`)
+  assert(applyDev.includes("assertNonPlanningRole(getAgentRoleFromContext(context))"), `${relativePath}: apply_dev must block planning roles`)
+  assert(applyDev.includes("await preflightSingletonManifest(manifestPath)"), `${relativePath}: apply_dev must run singleton preflight before kubectl apply`)
+}
+
+function validateParallelPiiDashboard(relativePath, requiredItems) {
+  const text = readText(relativePath)
+  for (const required of requiredItems || ["pii_lanes", "parallel_pii_summary", "cohort_id", "active_pii_id", "run_scoped"]) {
+    assert(text.includes(required), `${relativePath}: missing parallel PII dashboard behavior ${required}`)
   }
 }
 
@@ -421,7 +500,7 @@ function validateRuntimeContractExpectations() {
   assert(readText("tools/smoke_scheduler_runtime.js").includes("artifact_paths"), "tools/smoke_scheduler_runtime.js: smoke must cover artifact-gated enqueue")
 
   assert(redis.includes('const DEFAULT_REDIS_URL = "redis://192.168.4.102:30379"'), "redis_accelerator.js: missing default Redis URL")
-  assert(redis.includes("REDIS_DISABLED_VALUES") && redis.includes("!REDIS_DISABLED_VALUES.has(flag)"), "redis_accelerator.js: Redis must be enabled by default unless explicitly disabled")
+  assert(redis.includes('flag === "1"') && redis.includes('flag === "enabled"'), "redis_accelerator.js: Redis must be opt-in to avoid accidental Kubernetes resource pressure")
   assert(scheduler.includes("redis_acceleration") && scheduler.includes("redisStatus()"), "scheduler_daemon.js: scheduler status must expose Redis metadata")
   assert(app.includes('"redis_acceleration": {"enabled": redis_enabled(), "url_configured": bool(redis_url()), "authoritative": False}'), "app.py: task metadata must record Redis enabled/default status")
   for (const [file, text] of [["scheduler_python.py", schedulerPython], ["runtime_watchdog_python.py", watchdogPython]]) {
@@ -460,20 +539,20 @@ function validateChainOfCommand() {
   for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_runtime_enqueue_task", "cf_run_matrix_record_handoff_and_start", "scheduler/router must claim and launch", "deterministic worker bootstrap prompt", "receiver claim/session startup", "durable DB tasks are the continuation mechanism", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
-  for (const required of ["delivery_mode: incremental_pii", "exactly one `active_pii_id`", "max_active_piis: 1", "Future PIIs remain provisional", "mission loop review refreshes and reprioritizes remaining provisional PIIs", "must not activate or fully elaborate multiple future PIIs"]) {
+  for (const required of ["delivery_mode: incremental_pii", "delivery_mode: parallel_pii_cohorts", "active_pii_ids", "max_active_piis", "dependency-safe parallel cohort", "Future PIIs outside the active cohort remain provisional", "mission loop review refreshes and reprioritizes remaining provisional PII backlog"]) {
     assert(rule.includes(required), `chain-of-command.md: missing incremental PII policy ${required}`)
   }
 
   const deliveryRule = readText("project/.opencode/rules/functional-delivery-quality.md")
-  for (const required of ["delivery_mode: incremental_pii", "provisional PII backlog", "exactly one `active_pii_id`", "Future PIIs are provisional", "Product Owner closure", "walking-skeleton first slice", "Multiple active PIIs"]) {
+  for (const required of ["delivery_mode: incremental_pii", "delivery_mode: parallel_pii_cohorts", "provisional PII backlog", "active PII or active dependency-safe parallel cohort", "Product Owner closure", "walking-skeleton first slice", "Multiple active PIIs"]) {
     assert(deliveryRule.includes(required), `functional-delivery-quality.md: missing incremental PII policy ${required}`)
   }
 
   const incrementalAgentRequirements = {
-    "project/.opencode/agents/principal-planner.md": ["high-level dependency map", "prioritized provisional PII backlog", "exactly one `active_pii_id`", "future_pii_policy: provisional_refresh_after_closure", "max_active_piis: 1", "Do not elaborate future PIIs", "refresh and reprioritize"],
-    "project/.opencode/agents/product-owner.md": ["current `active_pii_id`", "Future PIIs remain provisional", "Do not create stories", "closure evidence"],
-    "project/.opencode/agents/staff-engineer.md": ["current `active_pii_id`", "Future PIIs remain provisional", "Do not create LLDs", "Oversized active PIIs"],
-    "project/.opencode/agents/developer.md": ["current `active_pii_id`", "Future PIIs remain provisional", "active PII/story", "non-overlapping edit scopes"],
+    "project/.opencode/agents/principal-planner.md": ["high-level dependency map", "prioritized provisional PII backlog", "active_pii_ids", "parallel_pii_policy", "max_active_piis", "provisional PIIs", "refresh and reprioritize"],
+    "project/.opencode/agents/product-owner.md": ["current `active_pii_id`", "parallel_pii_policy", "provisional PIIs", "Do not create stories", "closure evidence"],
+    "project/.opencode/agents/staff-engineer.md": ["current `active_pii_id`", "provisional PIIs", "Do not create LLDs", "Oversized active PIIs"],
+    "project/.opencode/agents/developer.md": ["current `active_pii_id`", "parallel_pii_policy", "active PII/story", "non-overlapping edit scopes"],
   }
   for (const [agentPath, requiredItems] of Object.entries(incrementalAgentRequirements)) {
     const agent = readText(agentPath)
@@ -507,14 +586,15 @@ function validateChainOfCommand() {
   }
   assert(!config.roles.includes("architect"), "chain-of-command.json: architect must not be in strict role graph")
   assert(config.allowed_handoffs.visioner.includes("primary-planner"), "chain-of-command.json: visioner must hand off to primary-planner")
-  assert(config.allowed_handoffs["product-owner"].includes("visioner"), "chain-of-command.json: product-owner must return product closure to visioner mission loop")
+  assert(!config.allowed_handoffs["product-owner"].includes("visioner"), "chain-of-command.json: product-owner must not route recurring closure to visioner")
+  assert(config.allowed_handoffs["product-owner"].includes("pir-initiator") || config.allowed_handoffs["product-owner"].includes("principal-planner"), "chain-of-command.json: product-owner must be able to return closure to owning parent branch")
   assert(config.allowed_handoffs["primary-planner"].length === 1 && config.allowed_handoffs["primary-planner"][0] === "principal-product-owner", "chain-of-command.json: primary-planner must only hand off to principal-product-owner")
   assert(config.allowed_handoffs["principal-planner"].includes("principal-engineer"), "chain-of-command.json: principal-planner must hand off to principal-engineer")
   assert(config.allowed_handoffs["staff-engineer"].includes("developer"), "chain-of-command.json: staff-engineer must hand off to developer")
   assert(config.stage_transitions.intake.includes("delegated_to_primary_planner"), "chain-of-command.json: intake must delegate to primary planner")
-  assert(config.stage_transitions.product_owner_closure.includes("mission_loop_review"), "chain-of-command.json: product closure must enter mission loop review")
-  assert(config.stage_transitions.mission_loop_review.includes("delegated_to_primary_planner"), "chain-of-command.json: mission loop review must allow next primary-planner scope")
-  assert(config.stage_transitions.mission_loop_review.includes("mission_completed"), "chain-of-command.json: mission loop review must allow mission completion")
+  assert(config.stage_transitions.product_owner_closure.includes("parent_return_resume"), "chain-of-command.json: product closure must enter parent return resume")
+  assert(config.stage_transitions.parent_return_resume.includes("delegated_to_primary_planner"), "chain-of-command.json: parent return resume must allow next primary-planner scope")
+  assert(config.stage_transitions.parent_return_resume.includes("mission_completed"), "chain-of-command.json: parent return resume must allow mission completion")
   assert(config.stage_transitions.implementation.includes("staff_implementation_review"), "chain-of-command.json: implementation must return to staff review")
   assert(config.model_responsibilities.planning_and_validation === "gpt-5.5", "chain-of-command.json: planning/validation must be GPT-5.5")
   assert(config.model_responsibilities.implementation.includes("local-implementation"), "chain-of-command.json: implementation must use local Ram model")
@@ -665,8 +745,14 @@ function validateSchemaCatalog() {
     }
     if (schemaPath.endsWith("task-packet.schema.json")) {
       const handoff = schema.properties?.handoff_contract
-      assert(handoff?.properties?.required_tool?.const === "cf_runtime_enqueue_task", `${schemaPath}: handoff_contract must require scheduler enqueue tool`)
-      assert(handoff?.properties?.execution_transport?.const === "scheduler", `${schemaPath}: handoff_contract must declare scheduler transport`)
+      const spawnRequiredRule = schema.allOf?.find((rule) => rule.if?.properties?.handoff_contract?.properties?.spawn_required?.const === true)
+      const parentReturnRule = schema.allOf?.find((rule) => rule.if?.properties?.handoff_contract?.properties?.spawn_required?.const === false)
+      const spawnRequiredHandoff = spawnRequiredRule?.then?.properties?.handoff_contract
+      const parentReturnHandoff = parentReturnRule?.then?.properties?.handoff_contract
+      assert(spawnRequiredHandoff?.properties?.required_tool?.const === "cf_runtime_enqueue_task", `${schemaPath}: spawn_required:true handoff_contract must require scheduler enqueue tool`)
+      assert(spawnRequiredHandoff?.properties?.execution_transport?.const === "scheduler", `${schemaPath}: spawn_required:true handoff_contract must declare scheduler transport`)
+      assert(parentReturnHandoff?.properties?.required_tool?.const === "cf_runtime_acquire_parent_return_lock", `${schemaPath}: spawn_required:false handoff_contract must require parent-return lock tool`)
+      assert(parentReturnHandoff?.properties?.execution_transport?.const === "parent_return", `${schemaPath}: spawn_required:false handoff_contract must declare parent_return transport`)
       assert(handoff?.properties?.orchestrator_action?.const === "record_handoff", `${schemaPath}: handoff_contract must require record_handoff orchestration action`)
       assert(handoff?.required?.includes("spawn_required"), `${schemaPath}: handoff_contract must require spawn_required`)
       assert(handoff?.required?.includes("validation_evidence"), `${schemaPath}: handoff_contract must require validation_evidence`)
@@ -676,9 +762,14 @@ function validateSchemaCatalog() {
       assert(schema.properties?.workflow_stage?.description?.includes("handoff_contract.workflow_stage"), `${schemaPath}: workflow_stage must document equality with handoff_contract.workflow_stage`)
       assert(schema.properties?.next_workflow_stage?.description?.includes("handoff_contract.next_workflow_stage"), `${schemaPath}: next_workflow_stage must document equality with handoff_contract.next_workflow_stage`)
       assert(schema.properties?.delivery_mode?.enum?.includes("incremental_pii"), `${schemaPath}: delivery_mode must support incremental_pii`)
+      assert(schema.properties?.delivery_mode?.enum?.includes("parallel_pii_cohorts"), `${schemaPath}: delivery_mode must support parallel_pii_cohorts`)
       assert(schema.properties?.active_pii_id?.type === "string", `${schemaPath}: active_pii_id must be supported`)
+      assert(schema.properties?.active_pii_ids?.items?.type === "string", `${schemaPath}: active_pii_ids must be supported`)
       assert(schema.properties?.future_pii_policy?.enum?.includes("provisional_refresh_after_closure"), `${schemaPath}: future_pii_policy must support provisional_refresh_after_closure`)
-      assert(schema.properties?.max_active_piis?.const === 1, `${schemaPath}: max_active_piis must enforce one active PII when present`)
+      assert(schema.properties?.future_pii_policy?.enum?.includes("parallel_dependency_safe_activation"), `${schemaPath}: future_pii_policy must support parallel_dependency_safe_activation`)
+      assert(schema.properties?.max_active_piis?.minimum === 1, `${schemaPath}: max_active_piis must support bounded parallel active PIIs`)
+      assert(schema.properties?.parallel_pii_policy?.required?.includes("dependency_safe"), `${schemaPath}: parallel_pii_policy must require dependency_safe`)
+      assert(schema.properties?.parallel_pii_policy?.required?.includes("non_overlapping_edit_scope"), `${schemaPath}: parallel_pii_policy must require non_overlapping_edit_scope`)
     }
     if (schemaPath.endsWith("shard-rollup.schema.json")) {
       const payload = schema.properties?.handoff_payload
@@ -825,15 +916,19 @@ function validateSchedulerRuntime() {
   }
   assert(!bootstrap.includes("subprocess"), "runtime_bootstrap.py: must not require local psql or shell subprocess bootstrap")
   const docs = readText("docs/scheduler-runtime.md")
-  for (const required of ["kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml", "postgresql://codefactory@192.168.4.102:30432/codefactory", "python codefactory-platform/backend/runtime_bootstrap.py", "python codefactory-platform/backend/scheduler_python.py", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor_python.py", "heartbeats task, attempt, worker, and edit-lock leases on a timer", "PostgreSQL", "File artifacts are not authoritative"]) {
+  for (const required of ["node tools/preflight_kubernetes_singleton.js postgres", "postgresql://codefactory@192.168.4.102:30432/codefactory", "python codefactory-platform/backend/runtime_bootstrap.py", "python codefactory-platform/backend/scheduler_python.py", "CODEFACTORY_OPENCODE_WORKER_COMMAND", "receiver worker must claim", "worker_supervisor_python.py", "heartbeats task, attempt, worker, and edit-lock leases on a timer", "PostgreSQL", "File artifacts are not authoritative"]) {
     assert(docs.includes(required), `docs/scheduler-runtime.md: missing operator note ${required}`)
   }
   for (const required of ["--agent build", "selected folder with the CodeFactory OpenCode catalog", "CodeFactory role", "local-llm/Qwen/Qwen3.6-27B-FP8"]) {
     assert(docs.includes(required), `docs/scheduler-runtime.md: missing build-runner delegation note ${required}`)
   }
   const k8s = readText("codefactory-platform/kubernetes/postgres-dev.yaml")
-  for (const required of ["namespace: codefactory-dev", "name: codefactory-postgres", "postgres:16-alpine", "POSTGRES_HOST_AUTH_METHOD", "nodePort: 30432", "emptyDir", "ephemeral-storage"]) {
+  for (const required of ["namespace: codefactory-dev", "name: codefactory-postgres", "replicas: 1", "postgres:16-alpine", "POSTGRES_HOST_AUTH_METHOD", "nodePort: 30432", "emptyDir", "ephemeral-storage"]) {
     assert(k8s.includes(required), `postgres-dev.yaml: missing Kubernetes Postgres behavior ${required}`)
+  }
+  const redisK8s = readText("codefactory-platform/kubernetes/redis-dev.yaml")
+  for (const required of ["namespace: codefactory-dev", "name: codefactory-redis", "replicas: 1", "redis:7-alpine", "nodePort: 30379", "emptyDir", "ephemeral-storage"]) {
+    assert(redisK8s.includes(required), `redis-dev.yaml: missing Kubernetes Redis singleton behavior ${required}`)
   }
   const compose = readText("codefactory-platform/docker-compose.postgres.yml")
   for (const required of ["postgres:16-alpine", "container_name: codefactory-postgres", "55432", "POSTGRES_HOST_AUTH_METHOD: trust", "pg_isready"]) {
@@ -1262,6 +1357,14 @@ validateNoShellMkdirInTools()
 validatePlatformAgnosticTools()
 validatePolicyTool("project/.opencode/tools/cf_policy.ts")
 validatePilotStopGate("codefactory-platform/backend/app.py")
+validateParallelPiiDashboard("codefactory-platform/backend/app.py")
+validateParallelPiiDashboard("codefactory-platform/backend/dashboard_ui.py", ["pii_lanes", "cohort_id", "active_pii_id"])
+validateParentReturnResume("codefactory-platform/backend/worker_supervisor_python.py")
+validateParentReturnSmoke("tools/smoke_parent_return_parallel_static.js")
+validateRedisKubernetesPreflight("tools/preflight_kubernetes_singleton.js")
+for (const toolPath of [".opencode/tools/cf_kubernetes.ts", "project/.opencode/tools/cf_kubernetes.ts", "global/.config/opencode/tools/cf_kubernetes.ts"]) {
+  validateKubernetesToolSafety(toolPath)
+}
 validateOrchestratorTool("project/.opencode/tools/cf_orchestrator.ts")
 validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")
 validateMessageTool("project/.opencode/tools/cf_message.ts")
@@ -1298,8 +1401,8 @@ for (const agentPath of ["project/.opencode/agents/visioner.md", "global/.config
   assert(text.includes('read:\n    "*": deny'), `${agentPath}: visioner must default-deny reads`)
   assert(text.includes("task: deny"), `${agentPath}: visioner must not be able to use OpenCode task transport`)
   assert(text.includes("Delegate only to `primary-planner`"), `${agentPath}: visioner must delegate only to primary-planner`)
-  assert(text.includes("one valid handoff to `primary-planner`") || text.includes("mission-completed runtime record"), `${agentPath}: visioner must perform bounded mission-loop action`)
-  assert(text.includes("After successful handoff") && text.includes("PostgreSQL records a product-owner scope closure"), `${agentPath}: visioner must wait for product-owner closure before next loop`)
+  assert(text.includes("one valid handoff to `primary-planner`") || text.includes("mission-completed runtime record"), `${agentPath}: visioner must perform bounded intake/final-visibility action`)
+  assert(text.includes("One-shot intake") || text.includes("one-shot intake") || text.includes("one valid handoff to `primary-planner`"), `${agentPath}: visioner must remain one-shot intake, not recurring coordinator`)
   assert(text.includes("Do not enhance requirements"), `${agentPath}: visioner must not enhance requirements`)
   assert(text.includes("Never launch or invoke developer"), `${agentPath}: visioner must not invoke developers or downstream roles`)
   assert(text.includes("Do not inspect task packets"), `${agentPath}: visioner must not inspect task packets or phases`)

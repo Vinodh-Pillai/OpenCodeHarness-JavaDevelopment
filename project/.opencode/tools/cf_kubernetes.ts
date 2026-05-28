@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { runRequired } from "./lib/cf_process"
+import { platformCommand, runRequired } from "./lib/cf_process"
 
 function assertDevNamespace(namespace: string) {
   const allowed = (process.env.CODEFACTORY_K8S_ALLOWED_NAMESPACES || "dev,local,codefactory-dev").split(",").map(x => x.trim())
@@ -7,8 +7,35 @@ function assertDevNamespace(namespace: string) {
 }
 
 function assertManifestPath(input: string) {
-  if (!input || input.includes("..") || /^[a-zA-Z]:[\\/]/.test(input) || input.startsWith("/")) throw new Error("Manifest path must be project-relative")
-  return input
+  if (!input || input.includes("..") || /^[a-zA-Z]:[\\/]/.test(input) || input.startsWith("/") || input.startsWith("\\\\")) throw new Error("Manifest path must be project-relative")
+  return input.replace(/\\/g, "/")
+}
+
+function assertNonPlanningRole(agentRole: string) {
+  const planningRoles = new Set([
+    "visioner",
+    "primary-planner",
+    "principal-product-owner",
+    "principal-planner",
+    "pir-initiator",
+    "product-owner",
+    "interactive-agent",
+    "runtime-maintainer",
+  ])
+  if (planningRoles.has(agentRole)) {
+    throw new Error(`${agentRole} must delegate execution to release-agent: cf_kubernetes_diff, cf_kubernetes_apply_dev, cf_kubernetes_rollout_status, cf_kubernetes_logs`)
+  }
+}
+
+function getAgentRoleFromContext(context: any): string {
+  return context?.session?.agent || context?.role || "unknown"
+}
+
+async function preflightSingletonManifest(manifestPath: string) {
+  const service = manifestPath === "codefactory-platform/kubernetes/postgres-dev.yaml" ? "postgres" : manifestPath === "codefactory-platform/kubernetes/redis-dev.yaml" ? "redis" : ""
+  if (!service) return { apply_allowed: true }
+  const output = await runRequired([platformCommand("node"), "tools/preflight_kubernetes_singleton.js", service], "Kubernetes singleton preflight")
+  return JSON.parse(output || "{}")
 }
 
 export const diff = tool({
@@ -17,8 +44,9 @@ export const diff = tool({
     manifest_path: tool.schema.string(),
     namespace: tool.schema.string().default("codefactory-dev"),
   },
-  async execute(args) {
+  async execute(args, context) {
     assertDevNamespace(args.namespace)
+    assertNonPlanningRole(getAgentRoleFromContext(context))
     return await runRequired(["kubectl", "diff", "-n", args.namespace, "-f", assertManifestPath(args.manifest_path)], "kubectl diff")
   },
 })
@@ -29,9 +57,13 @@ export const apply_dev = tool({
     manifest_path: tool.schema.string(),
     namespace: tool.schema.string().default("codefactory-dev"),
   },
-  async execute(args) {
+  async execute(args, context) {
     assertDevNamespace(args.namespace)
-    return await runRequired(["kubectl", "apply", "-n", args.namespace, "-f", assertManifestPath(args.manifest_path)], "kubectl apply")
+    assertNonPlanningRole(getAgentRoleFromContext(context))
+    const manifestPath = assertManifestPath(args.manifest_path)
+    const preflight = await preflightSingletonManifest(manifestPath)
+    if (preflight.apply_allowed === false) return { code: 0, stdout: JSON.stringify(preflight, null, 2), stderr: "" }
+    return await runRequired(["kubectl", "apply", "-n", args.namespace, "-f", manifestPath], "kubectl apply")
   },
 })
 
@@ -41,8 +73,9 @@ export const rollout_status = tool({
     deployment: tool.schema.string(),
     namespace: tool.schema.string().default("codefactory-dev"),
   },
-  async execute(args) {
+  async execute(args, context) {
     assertDevNamespace(args.namespace)
+    assertNonPlanningRole(getAgentRoleFromContext(context))
     return await runRequired(["kubectl", "rollout", "status", `deployment/${args.deployment}`, "-n", args.namespace, "--timeout=180s"], "kubectl rollout")
   },
 })
@@ -54,8 +87,9 @@ export const logs = tool({
     namespace: tool.schema.string().default("codefactory-dev"),
     tail: tool.schema.number().default(200),
   },
-  async execute(args) {
+  async execute(args, context) {
     assertDevNamespace(args.namespace)
+    assertNonPlanningRole(getAgentRoleFromContext(context))
     return await runRequired(["kubectl", "logs", "-n", args.namespace, "-l", args.selector, `--tail=${args.tail}`], "kubectl logs")
   },
 })

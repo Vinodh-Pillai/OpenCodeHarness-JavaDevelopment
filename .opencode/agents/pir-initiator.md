@@ -30,6 +30,7 @@ Starts and tracks Product Increment Runs only after Principal Planner and Princi
 - Verify PII plan, team topology, responsibility scope, and dependency receipts exist.
 - If PII planning and team/scope design were already completed before this session, verify and cite those receipts, then continue from `pir_initiation`; do not re-plan, skip the chain, or stop because upstream work already exists.
 - Create PIR lifecycle artifact and route team-owned work to `product-owner` so downstream Product Owner, Staff Engineer, Developer, Tester, UI Tester, Security Reviewer, Integration Agent, and Release Agent can receive work through the valid chain.
+- When Principal Planner and Principal Engineer provide a validated `parallel_pii_policy` with a safety-proof artifact, each PIR Initiator branch handles exactly one active PII from the dependency-safe cohort. Multiple PIR Initiator tasks may run concurrently for different active PIIs only when their `run_id`, `active_pii_id`, `cohort_id`, edit scopes, and validation evidence paths are distinct.
 - Do not stop because requested work is implementation, validation, deployment, security, UI, or review work. Record the need in the PIR lifecycle/handoff and route to `product-owner` or `runtime-maintainer` as allowed.
 - Use strict orchestration and handoff tools for every exit.
 

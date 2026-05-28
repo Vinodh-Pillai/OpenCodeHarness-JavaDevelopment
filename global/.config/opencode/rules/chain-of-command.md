@@ -28,7 +28,7 @@ The harness must enforce strict delegation with an executable role graph, workfl
 ## Required Loop
 
 ```text
-visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> visioner -> next_scope_or_mission_completed
+visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> parent_return_to_owning_planner_branch -> next_scope_or_mission_completed
 ```
 
 Developer(Ram local implementation) is the only concrete implementation stage; planning and validation stages use the configured intelligence/verification model for the run.
@@ -62,11 +62,11 @@ Retries are parent-owned. On any child timeout, SSE disconnect, model failure, i
 
 Existing PII artifacts take precedence over re-planning. Planners must inspect current PII status and continue from the next unclosed PII unless dependencies, scope, or acceptance criteria changed.
 
-Huge-scope delivery must be incremental with `delivery_mode: incremental_pii`. Principal Planner creates a high-level dependency map and provisional PII backlog, selects exactly one `active_pii_id`, and keeps `max_active_piis: 1` unless an explicit dependency-safe parallel PII policy is already validated. Future PIIs remain provisional and must not be elaborated into stories, LLDs, developer packets, test packets, or implementation streams until activated. After each Product Owner closure, mission loop review refreshes and reprioritizes remaining provisional PIIs using closure evidence before the next active PII starts.
+Huge-scope delivery must be incremental by default with `delivery_mode: incremental_pii`, or use `delivery_mode: parallel_pii_cohorts` when Principal Planner has validated independent PII cohorts. Principal Planner creates a high-level dependency map, provisional PII backlog, and either one `active_pii_id` or a bounded `active_pii_ids` cohort. `max_active_piis` may be greater than 1 only when every active PII is in the same dependency-safe parallel cohort with no dependency conflict, no overlapping edit scope, isolated validation evidence, and no shared mutable runtime state. Future PIIs outside the active cohort remain provisional and must not be elaborated into stories, LLDs, developer packets, test packets, or implementation streams until activated. After each Product Owner closure, mission loop review refreshes and reprioritizes remaining provisional PII backlog using closure evidence before the next PII or parallel cohort starts.
 
 Principal Planner owns PII slicing and candidate parallel DAG design. Eligible parent agents may create bounded same-role shards only for independent work with no dependency conflict, no overlapping edit scopes for developers, isolated test state for testers, and separate evidence receipts. Shards produce receipts only. Shards must not hand off downstream, advance workflow stage, or create cross-role tasks. The parent merges shard receipts into a rollup and performs exactly one valid downstream handoff.
 
-Principal Planner must classify DAG nodes as `ready_parallel`, `waiting_on_started_sibling`, `waiting_on_completed_dependency`, or `blocked`. Only `ready_parallel` nodes may be delegated now. Nodes waiting on already-started siblings stay in the plan but are not enqueued until the sibling has a durable terminal artifact. This prevents downstream teams from depending on work that may fail or change before completion.
+Principal Planner must classify PII cohorts and DAG nodes as `ready_parallel`, `waiting_on_started_sibling`, `waiting_on_completed_dependency`, or `blocked`. Only `ready_parallel` PIIs/nodes may be delegated now. A `ready_parallel` PII may start a separate PIR branch before sibling closure only when the dependency map proves no cross-PII dependency conflict, no overlapping edit scope, isolated validation evidence, and no shared mutable runtime state. Nodes waiting on already-started siblings stay in the plan but are not enqueued until the sibling has a durable terminal artifact. This prevents downstream teams from depending on work that may fail or change before completion.
 
 Same-role sharding is mandatory for any task that can be split into two or more safe, independent, non-overlapping branches. Inside the Vision loop, this means durable same-role shards; outside the Vision loop, use native OpenCode subagents for the same parallel-first behavior instead of DB shard tools. Sharding is not limited to PIIs, DAG nodes, implementation work, or large tasks. Examples include requirement domains, bounded contexts, contracts, files/directories to inspect, design questions, review surfaces, test areas, validation commands, evidence-gathering branches, independent PIIs, and implementation DAG nodes. Same-role PII shards may discover and classify future PIIs, but shard receipts must not activate or fully elaborate multiple future PIIs. Parent agents must not serialize independent analysis or execution branches in one chat context when shards can safely run in parallel. When independent branches exist, the current agent becomes an orchestrator/merge-owner, creates secondary same-role agents, assigns narrow non-overlapping shard tasks, reads receipts, resolves dependencies, rolls up findings, and performs exactly one downstream handoff. Scope size is not the trigger; safe non-overlap and independence are the trigger.
 
@@ -93,7 +93,7 @@ Allowed feedback loops are limited to:
 - `principal-planner` may hand off only to `principal-engineer`.
 - `principal-engineer` may hand off to `principal-planner`, `pir-initiator`, `staff-engineer`, or specialist reviewers.
 - `pir-initiator` may hand off to `product-owner` or `runtime-maintainer`.
-- `product-owner` may hand off to `staff-engineer`, `principal-product-owner`, `principal-engineer`, or `visioner` after product closure for next-scope mission loop review.
+- `product-owner` may hand off to `staff-engineer`, `principal-product-owner`, `principal-engineer`, or return closure evidence to its immediate parent branch with `spawn_required:false` after product closure. Product Owner must not route recurring iteration control to Visioner.
 - `staff-engineer` may hand off to `product-owner`, `principal-engineer`, `developer`, or `code-reviewer`.
 - `developer` may hand off to `staff-engineer`, `code-reviewer`, `tester`, or `ui-tester`.
 - `code-reviewer` may hand off to `developer` or `staff-engineer`.
@@ -105,7 +105,7 @@ Allowed feedback loops are limited to:
 ## Workflow Stage Machine
 
 ```text
-intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> mission_loop_review -> delegated_to_primary_planner | mission_completed
+intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> parent_return_resume -> delegated_to_primary_planner | mission_completed
 ```
 
 Permitted loops:
@@ -119,6 +119,7 @@ Permitted loops:
 - `ui_ux_test -> implementation`
 - `product_owner_closure -> team_lld`
 - `product_owner_closure -> scope_change_review -> requirement_enrichment | pii_planning`
+- `product_owner_closure -> parent_return_resume -> delegated_to_primary_planner | mission_completed`
 
 ## Runtime State Machine
 
@@ -162,6 +163,7 @@ Handoff fields must use project-relative paths only. For the active project root
 - `edge_cases`
 - `reinitiation_reason`
 - `spawn_required: true|false` in `summary` or `required_action`
+- `parent_return_locks` and `parent_return_context` when `spawn_required:false`
 
 No agent may exit without one of: valid handoff, blocker, escalation, reinitiation, closure request, or shard receipt when running as a shard. Reinitiated work must state why it was reinitiated, what changed, and which artifacts are superseded. A parent with created shards must write a shard rollup before it records its downstream handoff.
 
@@ -183,16 +185,16 @@ Previously completed upstream planning does not let agents skip the chain. If PI
 
 After Visioner delegates intake, no agent may route work back to Visioner. If downstream context is incomplete, the current owner records a safe reversible assumption, risk, blocker, or scope-change artifact and continues to the next valid downstream role. Only irreconcilable user directives, unknown selected folder, secret exposure/exfiltration, or production/shared destructive risk may block the branch.
 
-For each active PII, the chain must progress to `pir-initiator`, then team-owned story enrichment, team LLD, implementation, review, testing, UI validation when applicable, and product closure. When one PII closes and more PIIs remain, mission loop review must refresh and reprioritize the provisional backlog with closure evidence before the next PII becomes active. `product-owner` hands remaining scope back through `principal-planner`/`principal-engineer` for next PII ordering when dependencies or closure evidence changed; otherwise `pir-initiator` starts the next ready active PII.
+For each active PII, the chain must progress to `pir-initiator`, then team-owned story enrichment, team LLD, implementation, review, testing, UI validation when applicable, and product closure. When one PII closes and more PIIs remain, mission loop review must refresh and reprioritize the provisional backlog with closure evidence before the next PII becomes active. `product-owner` returns closure evidence to its immediate parent branch with `spawn_required:false`; dependency or scope-change follow-up routes through `principal-product-owner`, `principal-engineer`, or `pir-initiator` as allowed.
 
 ## Forbidden Handoffs
 
 - Visioner must not hand off directly to product, planning, engineering, development, test, review, or release roles other than `primary-planner`.
-- No role may hand off back to Visioner except `product-owner` after product closure for mission loop review.
+- No role may hand off back to Visioner; Product Owner returns closure evidence to its immediate parent branch with `spawn_required:false`.
 - Primary planner must not skip `principal-product-owner`.
 - Principal planner must not skip `principal-engineer` team/scope design.
 - PIR initiator must not plan, design, or change scope.
-- Product owner must not close scope without all required developer, staff-engineer, code-reviewer, tester, and UI/UX artifacts, then must return closure status to Visioner for next-scope or mission-complete decision.
+- Product owner must not close scope without all required developer, staff-engineer, code-reviewer, tester, and UI/UX artifacts, then must return closure evidence to its immediate parent branch with `spawn_required:false`.
 - Developer must not approve or close its own implementation.
 - Tester and UI tester must not close product acceptance.
 - Runtime maintainer must not make product, architecture, security, or release decisions.

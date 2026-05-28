@@ -10,10 +10,26 @@
     "agent": {"type": "string", "minLength": 1, "description": "Must equal handoff_contract.from_agent."},
     "immediate_parent_agent": {"type": "string", "minLength": 1},
     "objective": {"type": "string", "minLength": 1},
-    "delivery_mode": {"enum": ["incremental_pii"]},
+    "delivery_mode": {"enum": ["incremental_pii", "parallel_pii_cohorts"]},
     "active_pii_id": {"type": "string", "minLength": 1},
-    "future_pii_policy": {"enum": ["provisional_refresh_after_closure"]},
-    "max_active_piis": {"const": 1},
+    "active_pii_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true},
+    "future_pii_policy": {"enum": ["provisional_refresh_after_closure", "parallel_dependency_safe_activation"]},
+    "max_active_piis": {"type": "integer", "minimum": 1},
+    "parallel_pii_policy": {
+      "type": "object",
+      "required": ["dependency_safe", "cohort_id", "parallel_group", "non_overlapping_edit_scope", "isolated_validation", "no_shared_mutable_runtime_state", "safety_proof_artifact", "shared_dependency_policy"],
+      "properties": {
+        "dependency_safe": {"const": true},
+        "cohort_id": {"type": "string", "minLength": 1},
+        "parallel_group": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true},
+        "non_overlapping_edit_scope": {"const": true},
+        "isolated_validation": {"const": true},
+        "no_shared_mutable_runtime_state": {"const": true},
+        "safety_proof_artifact": {"type": "string", "minLength": 1},
+        "shared_dependency_policy": {"enum": ["none", "read_only_shared", "waiting_on_completed_dependency"]}
+      },
+      "additionalProperties": false
+    },
     "selected_folder": {"type": "string", "minLength": 1},
     "read_scope": {"type": "array", "items": {"type": "string"}, "minItems": 1},
     "edit_scope": {"type": "array", "items": {"type": "string"}},
@@ -33,8 +49,8 @@
         "to_agent": {"type": "string", "minLength": 1},
         "workflow_stage": {"type": "string", "minLength": 1},
         "next_workflow_stage": {"type": "string", "minLength": 1},
-        "required_tool": {"const": "cf_runtime_enqueue_task"},
-        "execution_transport": {"const": "scheduler"},
+        "required_tool": {"enum": ["cf_runtime_enqueue_task", "cf_runtime_acquire_parent_return_lock"]},
+        "execution_transport": {"enum": ["scheduler", "parent_return"]},
         "orchestrator_action": {"const": "record_handoff"},
         "team_id": {"type": "string", "minLength": 1},
         "scope": {"type": "string", "minLength": 1},
@@ -46,6 +62,17 @@
         "edge_cases": {"type": "array", "items": {"type": "string"}},
         "reinitiation_reason": {"type": "string"},
         "spawn_required": {"type": "boolean"},
+        "parent_return_locks": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "parent_return_context": {
+          "type": "object",
+          "required": ["parent_task_id", "return_artifact", "resume_stage"],
+          "properties": {
+            "parent_task_id": {"type": "string", "minLength": 1},
+            "return_artifact": {"type": "string", "minLength": 1},
+            "resume_stage": {"const": "parent_return_resume"}
+          },
+          "additionalProperties": false
+        },
         "validation_evidence": {"type": "array", "items": {"type": "string"}},
         "retry_metadata": {
           "type": "object",
@@ -90,5 +117,19 @@
       "additionalProperties": false
     }
   },
+  "allOf": [
+    {
+      "if": {"properties": {"delivery_mode": {"const": "parallel_pii_cohorts"}}, "required": ["delivery_mode"]},
+      "then": {"required": ["active_pii_ids", "max_active_piis", "parallel_pii_policy"]}
+    },
+    {
+      "if": {"properties": {"handoff_contract": {"properties": {"spawn_required": {"const": false}}, "required": ["spawn_required"]}}, "required": ["handoff_contract"]},
+      "then": {"properties": {"handoff_contract": {"required": ["parent_return_locks", "parent_return_context"], "properties": {"required_tool": {"const": "cf_runtime_acquire_parent_return_lock"}, "execution_transport": {"const": "parent_return"}, "next_workflow_stage": {"const": "parent_return_resume"}}}}}
+    },
+    {
+      "if": {"properties": {"handoff_contract": {"properties": {"spawn_required": {"const": true}}, "required": ["spawn_required"]}}, "required": ["handoff_contract"]},
+      "then": {"properties": {"handoff_contract": {"properties": {"required_tool": {"const": "cf_runtime_enqueue_task"}, "execution_transport": {"const": "scheduler"}}}}}
+    }
+  ],
   "additionalProperties": false
 }

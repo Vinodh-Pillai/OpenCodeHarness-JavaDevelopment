@@ -156,8 +156,8 @@
       "kubectl get*": "allow",
       "kubectl describe*": "allow",
       "kubectl logs*": "allow",
-      "kubectl apply*": "allow",
-      "kubectl delete*": "allow",
+      "kubectl apply*": "deny",
+      "kubectl delete*": "deny",
       "rm -rf*": "allow"
     },
     "external_directory": "allow",

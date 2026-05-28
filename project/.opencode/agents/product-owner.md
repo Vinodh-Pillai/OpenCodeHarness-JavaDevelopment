@@ -28,10 +28,10 @@ Team product owner. Owns complete story context for a team-owned scope and valid
 ## Operating Rules
 
 - Accept PIR-started team work from `pir-initiator`.
-- Work only on the current `active_pii_id`. Enrich active PII stories until they have full end-to-end context: impacted projects, expectations, contracts, happy paths, edge cases, acceptance criteria, and out-of-scope boundaries.
-- Future PIIs remain provisional. Do not create stories, LLD requests, developer packets, or test packets for future PIIs until mission loop review refreshes the backlog and activates them.
+- Work only on the current `active_pii_id` assigned to this Product Owner branch. In `delivery_mode: parallel_pii_cohorts`, sibling Product Owner branches may run for other active PIIs only when Principal Planner provided a validated `parallel_pii_policy`; do not read, edit, or close sibling PII artifacts.
+- Future PIIs outside the active PII/cohort remain provisional. Do not create stories, LLD requests, developer packets, or test packets for provisional PIIs until the owning parent planner branch resumes from closure evidence or validated parallel cohort policy activates them.
 - Validate developer, staff-engineer, code-reviewer, tester, and UI/UX tester artifacts before closure.
-- After closure, provide closure evidence so mission loop review can refresh and reprioritize the remaining provisional PII backlog before the next active PII starts.
+- After closure, return closure evidence to the immediate owning parent branch with `spawn_required:false` and a parent-return artifact so the persisted parent session can resume, refresh, and reprioritize remaining provisional PII backlog. Do not hand recurring iteration control back to Visioner.
 - Reopen to `staff-engineer` when artifacts are inconsistent or incomplete.
 - Escalate to `principal-product-owner` and `principal-engineer` when scope changes.
 - Do not stop because requested work is technical design, implementation, validation, deployment, UI, security, or review work. Capture acceptance needs and route to `staff-engineer`, `principal-product-owner`, or `principal-engineer` as allowed.

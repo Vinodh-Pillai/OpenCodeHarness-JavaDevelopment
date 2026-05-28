@@ -20,6 +20,7 @@ RUNTIME = service_runtime_root()
 PROMPT_DIR = RUNTIME / "scheduler" / "prompts"
 PROJECT_REGISTRY = RUNTIME / "project-registry.json"
 POSTGRES_URL = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@192.168.4.102:30432/codefactory"
+POSTGRES_CONNECT_TIMEOUT_SECONDS = int(os.environ.get("CODEFACTORY_PG_CONNECT_TIMEOUT_SECONDS") or "5")
 POLL_SECONDS = int(os.environ.get("CODEFACTORY_PY_SCHEDULER_POLL_SECONDS") or os.environ.get("CODEFACTORY_SCHEDULER_POLL_SECONDS") or "30")
 
 
@@ -93,7 +94,7 @@ ROUTE_HINT_BY_ROLE_AND_STAGE = {
 
 
 def connect():
-    return psycopg.connect(POSTGRES_URL, row_factory=dict_row)
+    return psycopg.connect(POSTGRES_URL, row_factory=dict_row, connect_timeout=POSTGRES_CONNECT_TIMEOUT_SECONDS)
 
 
 def safe_artifact_stem(value, max_length=80):

@@ -30,8 +30,8 @@ assert(app.includes("missing declared artifacts"), "artifact-gated enqueue must 
 assert(runtimeTool.includes("artifact_paths: tool.schema.array") && runtimeTool.includes("expected_artifacts: tool.schema.array"), "cf_runtime enqueue tool must expose artifact validation fields")
 assert(scheduler.includes("redis_acceleration") && scheduler.includes("redisStatus()"), "scheduler status must expose Redis enabled/default status")
 assert(redis.includes('const DEFAULT_REDIS_URL = "redis://192.168.4.102:30379"'), "Redis default URL must be configured")
-assert(redis.includes("REDIS_DISABLED_VALUES") && redis.includes("!REDIS_DISABLED_VALUES.has(flag)"), "Redis acceleration must be enabled by default unless explicitly disabled")
-assert(supervisor.includes("Number(payload.max_retries || 10)"), "supervisor handoff enqueue must default max_retries to 10")
-assert(supervisor.includes("metadata.route_only === true"), "supervisor route-only fast path must require explicit true")
+assert(redis.includes('flag === "1"') && redis.includes('flag === "enabled"'), "Redis acceleration must be opt-in to avoid accidental Kubernetes resource pressure")
+assert(supervisor.includes("function downstreamMaxRetries") && supervisor.includes("defaultMaxRetries"), "supervisor handoff enqueue must default max_retries through downstreamMaxRetries")
+assert(!supervisor.includes("metadata.route_only === true"), "supervisor must not use route-only fast path for substantive workers")
 
-console.log("runtime contract static smoke passed: max_retries=10, canonical selected_folder, explicit route_only, artifact-gated enqueue, Redis default enabled")
+console.log("runtime contract static smoke passed: max_retries defaulted, canonical selected_folder, explicit route_only, artifact-gated enqueue, Redis opt-in")

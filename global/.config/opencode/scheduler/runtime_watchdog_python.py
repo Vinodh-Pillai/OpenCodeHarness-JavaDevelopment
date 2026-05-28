@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import csv
+import io
 import json
 import os
 import subprocess
@@ -18,6 +20,7 @@ RESTART_REQUEST = RUNTIME / "scheduler" / "restart-request.json"
 INTERVAL_SECONDS = int(os.environ.get("CODEFACTORY_PY_WATCHDOG_INTERVAL_SECONDS") or os.environ.get("CODEFACTORY_WATCHDOG_INTERVAL_SECONDS") or "30")
 NO_PROGRESS_SECONDS = int(os.environ.get("CODEFACTORY_WATCHDOG_NO_PROGRESS_SECONDS") or "300")
 POSTGRES_URL = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@192.168.4.102:30432/codefactory"
+POSTGRES_CONNECT_TIMEOUT_SECONDS = int(os.environ.get("CODEFACTORY_PG_CONNECT_TIMEOUT_SECONDS") or "5")
 DEFAULT_MAX_RETRIES = int(os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or "10")
 
 
@@ -147,7 +150,7 @@ def append(message, extra=None):
 
 
 def connect():
-    return psycopg.connect(POSTGRES_URL, row_factory=dict_row)
+    return psycopg.connect(POSTGRES_URL, row_factory=dict_row, connect_timeout=POSTGRES_CONNECT_TIMEOUT_SECONDS)
 
 
 def process_alive(pid):
@@ -160,7 +163,14 @@ def process_alive(pid):
         pass
     if os.name == "nt":
         result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
-        return str(pid) in result.stdout
+        output = result.stdout.strip()
+        if not output or output.startswith("INFO:"):
+            return False
+        try:
+            rows = list(csv.reader(io.StringIO(output)))
+            return any(len(row) > 1 and row[1] == str(pid) for row in rows)
+        except Exception:
+            return False
     return False
 
 

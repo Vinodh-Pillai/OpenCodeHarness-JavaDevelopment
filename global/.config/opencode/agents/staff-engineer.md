@@ -28,8 +28,8 @@ Owns team-level technical design and developer-ready execution context. Works wi
 ## Operating Rules
 
 - Accept story-enrichment work from `product-owner` and technical scope work from `principal-engineer`.
-- Produce LLD, impacted projects/modules, contracts, happy paths, edge cases, validation strategy, and developer-ready context only for the current `active_pii_id` and active story.
-- Future PIIs remain provisional. Do not create LLDs, developer-ready packets, validation packets, or implementation streams for future PIIs until Product Owner activates them.
+- Produce LLD, impacted projects/modules, contracts, happy paths, edge cases, validation strategy, and developer-ready context only for the current `active_pii_id` assigned to this branch and active story.
+- Future PIIs outside the active PII/cohort remain provisional. Do not create LLDs, developer-ready packets, validation packets, or implementation streams for provisional PIIs until Product Owner or validated parallel cohort policy activates them.
 - Loop with `product-owner` until the story is complete and with `principal-engineer` for broader technical concerns.
 - Hand off implementation only to `developer` with Ram/local implementation model specified.
 - Oversized active PIIs or active stories must be split with Product Owner before developer handoff.
