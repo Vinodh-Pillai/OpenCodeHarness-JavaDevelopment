@@ -93,6 +93,22 @@
       },
       "additionalProperties": false
     },
+    "native_subagent_context_preservation": {
+      "type": "object",
+      "required": ["delegate_first_units", "main_agent_role", "max_depth", "level_1_may_delegate", "level_2_may_delegate", "compact_receipt_required", "forbidden_actions", "postgres_handoffs_authoritative"],
+      "properties": {
+        "delegate_first_units": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "main_agent_role": {"type": "string"},
+        "native_subagent_max_depth": {"type": "integer", "minimum": 1},
+        "max_depth": {"type": "integer", "minimum": 1},
+        "level_1_may_delegate": {"type": "string"},
+        "level_2_may_delegate": {"type": "boolean"},
+        "compact_receipt_required": {"type": "boolean"},
+        "forbidden_actions": {"type": "array", "items": {"type": "string"}},
+        "postgres_handoffs_authoritative": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
     "enforcement": {
       "type": "object",
       "required": ["orchestration_receipt_required_for", "raw_task_without_orchestration_receipt", "receiver_missing_handoff_failure_class", "policy_default", "postgres_is_authoritative", "planning_read_budget", "assumption_before_block", "denial_guides_handoff", "direct_parent_spawn_required"],

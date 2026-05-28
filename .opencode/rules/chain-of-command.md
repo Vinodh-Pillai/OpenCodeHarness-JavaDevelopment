@@ -6,9 +6,10 @@ The harness must enforce strict delegation with an executable role graph, workfl
 
 ## Model Responsibility
 
-- Default interactive/native OpenCode plan/build sessions and all non-CodeFactory-role work use `openai/gpt-5.5`. First-attempt CodeFactory role workers use their configured local role models: planning/review/test/release roles use `local-llm/Qwen/Qwen3.6-27B-FP8`, and developer implementation uses `local-implementation/Qwen/Qwen3.6-27B-FP8`.
-- Ram/local implementation model `local-implementation/Qwen/Qwen3.6-27B-FP8` owns concrete implementation only through developer agents.
-- Developer implementation packets must include `implementation_model: local-implementation/Qwen/Qwen3.6-27B-FP8` and return to configured verification-model review before acceptance. Every retry attempt for any CodeFactory role must use `retry_model_override: openai/gpt-5.5`; that override applies only to the replacement attempt and must preserve the original task scope, route, artifacts, and acceptance criteria.
+- Default interactive/native OpenCode plan/build sessions, non-CodeFactory-role work, CodeFactory role work, concrete implementation, retries, and final verification use `openai/gpt-5.5`.
+- Concrete implementation remains owned only through developer agents and must return to independent GPT-5.5 review before acceptance.
+- Developer implementation packets must include `implementation_model: openai/gpt-5.5` and `verification_model: openai/gpt-5.5`; retry overrides must preserve the original task scope, route, artifacts, and acceptance criteria.
+- Compatibility label `Developer(Ram local implementation)` names the developer implementation stage only; it does not override the GPT-5.5-only model routing above.
 
 ## Role Hierarchy
 
@@ -31,24 +32,28 @@ The harness must enforce strict delegation with an executable role graph, workfl
 visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> parent_return_to_owning_planner_branch -> next_scope_or_mission_completed
 ```
 
-Developer(Ram local implementation) is the only concrete implementation stage; planning and validation stages use the configured intelligence/verification model for the run.
+Developer is the only concrete implementation stage; planning, implementation, validation, review, and retry stages use `openai/gpt-5.5` for the run.
 
 ## Context Budget And Parallelization
 
 There are two different delegation mechanisms:
 
-- Native OpenCode subagents are required for interactive `plan` and `build` session parallelism. Use them to isolate independent exploration, planning research, review surfaces, log analysis, documentation lookup, and bounded implementation-support work inside the current user session.
+- Native OpenCode subagents are required for interactive `plan` and `build` session parallelism. Use them to isolate independent inspection, planning research, review surfaces, log analysis, documentation lookup, bounded implementation units, and bounded validation units inside the current user session.
 - PostgreSQL scheduler enqueue is required for Vision-loop role handoffs and durable factory continuation. It is the only transport for cross-role factory tasks.
 
-Do not treat these as interchangeable. Native OpenCode subagents do not create durable factory handoffs, do not advance workflow stages, and do not replace `cf_orchestrator_*`, `cf_runtime_enqueue_task`, shard receipts, or dashboard state. PostgreSQL scheduler enqueue is not required for ordinary plan/build subagent research that is not a Vision-loop role handoff.
+Do not treat these as interchangeable. Native OpenCode subagents do not perform CodeFactory cross-role handoffs, mutate dashboard/runtime state, advance workflow stages, create durable factory handoffs, or replace `cf_orchestrator_*`, `cf_runtime_enqueue_task`, shard receipts, or PostgreSQL task state. PostgreSQL scheduler enqueue remains authoritative for Vision-loop role handoffs and is not required for ordinary plan/build subagent work that is not a Vision-loop role handoff.
 
-In interactive `plan` and `build` sessions, delegate first. Before reading or analyzing multiple independent files, runtime artifacts, logs, requirement domains, contracts, test surfaces, or design questions in the main context, identify safe parallel branches and launch native OpenCode subagents with bounded prompts. The parent session merges their concise results, decides next action, and performs any scoped edits or Vision-loop routing that remains. Serial main-context exploration is allowed only when the work is a single branch or when dependencies make parallelism unsafe.
+In interactive `plan` and `build` sessions, delegate first. Before personally inspecting, implementing, validating, reviewing, or analyzing multiple independent files, runtime artifacts, logs, requirement domains, contracts, test surfaces, or design questions in the main context, identify safe independent branches and launch native OpenCode subagents with bounded prompts. The main agent is the merge owner: it assigns bounded units, receives compact receipts, resolves conflicts, decides next action, and performs any scoped edits or Vision-loop routing that remains. Serial main-context work is allowed only when the work is a single branch or when dependencies make parallelism unsafe.
+
+Native OpenCode subagent depth is capped at two levels (`native_subagent_max_depth: 2`). Level-1 subagents may delegate only oversized independent non-overlapping work and remain merge owner for their children. Level-2 subagents must not delegate; level-2 subagents must not delegate. Every native subagent must return a compact receipt with changed/read files, commands run, validation or review result, risks, and recommended next action.
 
 ## Agent Startup Contract
 
 Every agent must start by reading the claimed handoff/task packet and the allowed handoff route for its role. Before analysis, the agent must confirm in its session artifact: task id, upstream role, required inputs, expected outputs, downstream next_role, artifact paths to produce, acceptance criteria, and stop condition. If downstream next_role is unclear, the agent inspects `chain-of-command.json` and current handoff metadata; it must not ask the user or continue with open-ended analysis. Every action must reduce the gap to next_role, create required artifacts, or create shard receipts required for that handoff.
 
 Every agent and subagent runs inside the selected project workspace. Startup context, handoffs, task packets, shard packets, evidence, and prompts to spawned agents must use project-relative paths only. Use `selected_folder: "."` for the active project root. Absolute paths from tool output are display-only and must be converted to project-relative paths before use; if conversion is impossible, record a blocker instead of handing off.
+
+When project-level `codegraph/project-graph.json` is present, planning agents must refresh it with `node tools/build_codegraph.js` before reading it for planning context. The graph is advisory only: PostgreSQL remains the runtime source of truth, and graph facts cannot replace closure evidence, validation receipts, handoffs, or dashboard/runtime state. If the graph cannot be refreshed or appears stale, treat any graph-derived facts as assumptions and record them as such.
 
 Every shard-capable role must use a parallel-first operating mode. At startup and after reading the task packet, the agent must actively look for independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches. If two or more branches can run safely without dependency conflict, edit-scope overlap, or shared mutable test/runtime state, the agent creates bounded same-role shards immediately instead of doing the work serially in one context. This applies to exploration, analysis, and planning work as well as implementation and validation. The parent remains active as orchestrator/merge-owner while shards run: it tracks child status, starts the next non-overlapping related shard when prior shard results make that safe, reads receipts, resolves dependencies, and performs exactly one downstream handoff after rollup. Every role must keep its own task small enough to complete with durable artifacts. If context grows too large, the agent writes a compact index/summary artifact and creates bounded same-role shards instead of holding all details in chat.
 

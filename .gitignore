@@ -17,6 +17,7 @@ Thumbs.db
 dashboard-dom-controls.json
 dashboard-initial-snapshot.md
 test-artifacts/
+codegraph/
 
 project/.agent-runtime/archive/
 project/.agent-runtime/current/outbox/*.json

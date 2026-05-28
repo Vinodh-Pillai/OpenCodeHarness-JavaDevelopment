@@ -232,6 +232,18 @@
         "spring-inspector"
       ],
       "enabled": true
+    },
+    "serena": {
+      "type": "local",
+      "command": [
+        "serena",
+        "start-mcp-server",
+        "--context",
+        "ide",
+        "--project-from-cwd"
+      ],
+      "enabled": false,
+      "timeout": 60000
     }
   },
   "command": {

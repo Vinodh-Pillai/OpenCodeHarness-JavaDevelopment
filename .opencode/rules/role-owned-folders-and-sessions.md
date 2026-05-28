@@ -20,11 +20,13 @@ The visioner starts the process, delegates the next implementable scope to `prim
 
 Subagents run inside the same selected project workspace as their parent. Parent agents must pass only project-relative paths to subagents. Use `selected_folder: "."` for the active project root, and express session artifacts, handoff paths, read scopes, edit scopes, evidence, and validation outputs relative to that root. Absolute paths are not valid subagent context unless an explicit consensus-gated external-path artifact is included.
 
+Native OpenCode subagents preserve context by doing bounded local-session work only. The main agent delegates bounded inspection, implementation, validation, review, and log-analysis units first when branches are independent, remains merge owner, and uses compact receipts instead of pulling all context into the main session. Native subagent depth is capped at two levels (`native_subagent_max_depth: 2`): level-1 subagents may split only oversized independent non-overlapping work, and level-2 subagents cannot delegate; level-2 subagents must not delegate. Native subagents must not perform CodeFactory cross-role handoffs, dashboard mutation, workflow advancement, or PostgreSQL scheduler enqueue; those remain parent-owned and PostgreSQL-authoritative.
+
 Every non-vision task must create a subsession artifact under:
 
 `.agent-runtime/current/sessions/<task_id>/<agent>.json`
 
-The artifact must include task id, parent task id, immediate parent agent, selected folder, role folder, status, read/edit scope, required action, evidence, and next handoff.
+The artifact must include task id, parent task id, immediate parent agent, selected folder, role folder, status, read/edit scope, required action, evidence, and next handoff. Native subagent receipts must compactly state changed/read files, commands run, validation or review result, risks, and recommended next action.
 
 Same-role shards must create artifacts under `.agent-runtime/current/shards/<parent_task_id>/<shard_id>/`. Shard artifacts include `task.json` and `receipt.json`; parent rollup lives at `.agent-runtime/current/shards/<parent_task_id>/rollup.json`. Shards are receipts-only and must not create downstream handoffs.
 

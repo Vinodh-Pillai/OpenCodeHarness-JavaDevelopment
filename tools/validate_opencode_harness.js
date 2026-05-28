@@ -43,6 +43,71 @@ function validateHarnessMirrors() {
   }
 }
 
+function assertProjectRelativeGraphPath(value, context) {
+  assert(typeof value === "string" && value.length > 0, `${context}: path must be a non-empty string`)
+  assert(!path.isAbsolute(value), `${context}: path must be project-relative`)
+  assert(!/^[A-Za-z]:[\\/]/.test(value) && !value.startsWith("/") && !value.startsWith("\\\\"), `${context}: path must not be absolute`)
+  assert(!value.split(/[\\/]/).includes(".."), `${context}: path must not contain traversal`)
+}
+
+function assertSorted(values, context) {
+  const sorted = [...values].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+  assert(JSON.stringify(values) === JSON.stringify(sorted), `${context}: entries must be sorted`)
+}
+
+function validateCodegraph() {
+  for (const required of [
+    "tools/build_codegraph.js",
+    "project/.opencode/schemas/codegraph.schema.json",
+    "codegraph/project-graph.json",
+    "codegraph/project-graph.summary.md",
+    "codegraph/project-graph.validation.json",
+  ]) {
+    assert(exists(required), `${required}: required codegraph file missing`)
+  }
+
+  const graph = validateJsonFile("codegraph/project-graph.json", ["schema_version", "generated_at", "project_root", "nodes", "edges", "stats", "validation"])
+  const validation = validateJsonFile("codegraph/project-graph.validation.json", ["status"])
+  assert(validation.status === "pass", "codegraph/project-graph.validation.json: validation status must be pass")
+  assert(graph.validation?.status === "pass", "codegraph/project-graph.json: validation status must be pass")
+  assert(Array.isArray(graph.nodes), "codegraph/project-graph.json: nodes must be an array")
+  assert(Array.isArray(graph.edges), "codegraph/project-graph.json: edges must be an array")
+  assert(graph.stats && typeof graph.stats === "object", "codegraph/project-graph.json: stats must be an object")
+  assertProjectRelativeGraphPath(graph.project_root, "codegraph/project-graph.json: project_root")
+
+  assertSorted(graph.nodes, "codegraph/project-graph.json: nodes")
+  assertSorted(graph.edges, "codegraph/project-graph.json: edges")
+
+  const nodeIds = new Set()
+  for (const node of graph.nodes) {
+    assert(node.id, "codegraph/project-graph.json: node missing id")
+    nodeIds.add(node.id)
+    if (node.id.startsWith("file:")) assertProjectRelativeGraphPath(node.id.slice("file:".length), `codegraph/project-graph.json: node ${node.id}`)
+    for (const key of ["path", "file", "source_path"]) {
+      if (node[key]) assertProjectRelativeGraphPath(node[key], `codegraph/project-graph.json: node ${node.id} ${key}`)
+    }
+  }
+
+  for (const edge of graph.edges) {
+    assert(edge.from && edge.to, "codegraph/project-graph.json: edge missing from/to")
+    assert(nodeIds.has(edge.from), `codegraph/project-graph.json: edge from endpoint missing ${edge.from}`)
+    assert(nodeIds.has(edge.to), `codegraph/project-graph.json: edge to endpoint missing ${edge.to}`)
+    if (edge.from.startsWith("file:")) assertProjectRelativeGraphPath(edge.from.slice("file:".length), `codegraph/project-graph.json: edge from ${edge.from}`)
+    if (edge.to.startsWith("file:")) assertProjectRelativeGraphPath(edge.to.slice("file:".length), `codegraph/project-graph.json: edge to ${edge.to}`)
+  }
+
+  for (const anchor of [
+    "package.json",
+    "tools/validate_opencode_harness.js",
+    ".opencode/opencode.jsonc",
+    "codefactory-platform/backend/app.py",
+    "codefactory-platform/backend/schema.sql",
+    ".opencode/rules/chain-of-command.md",
+  ]) {
+    assert(nodeIds.has(`file:${anchor}`), `codegraph/project-graph.json: missing anchor node file:${anchor}`)
+  }
+}
+
 function collectValues(value, out = []) {
   if (Array.isArray(value)) {
     for (const item of value) collectValues(item, out)
@@ -1265,6 +1330,29 @@ function validateParallelFirstRules() {
   }
 }
 
+function validateNativeSubagentRules() {
+  const combined = [
+    ".opencode/rules/chain-of-command.md",
+    "project/.opencode/rules/chain-of-command.md",
+    "global/.config/opencode/rules/chain-of-command.md",
+    ".opencode/rules/role-owned-folders-and-sessions.md",
+    "project/.opencode/rules/role-owned-folders-and-sessions.md",
+    "global/.config/opencode/rules/role-owned-folders-and-sessions.md",
+    ".opencode/rules/background-daemon-operations.md",
+    "project/opencode.jsonc",
+    "global/.config/opencode/opencode.jsonc",
+  ].filter(exists).map(readText).join("\n")
+  for (const required of [
+    "native_subagent_max_depth",
+    "compact receipt",
+    "level-2 subagents must not delegate",
+    "Native subagents must not perform CodeFactory cross-role handoffs",
+  ]) {
+    assert(combined.includes(required), `native subagent rules/config: missing ${required}`)
+  }
+  assert(/native_subagent_max_depth[\s:="]+2/.test(combined), "native subagent rules/config: native_subagent_max_depth must be 2")
+}
+
 function validateToolAvailabilityPrompts() {
   for (const base of ["project/.opencode/agents", "global/.config/opencode/agents"]) {
     const dir = path.join(root, base)
@@ -1386,6 +1474,8 @@ validateSandboxAutonomyNoSecretHardStop()
 validateSelectedFolderPathRules()
 validateParentOwnedRetryRules()
 validateParallelFirstRules()
+validateNativeSubagentRules()
+validateCodegraph()
 validateBuildFailureHandling()
 validateNoUserClarificationPrompts()
 validateSameRoleShardingPrompts()

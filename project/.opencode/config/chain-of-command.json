@@ -581,7 +581,29 @@
   ],
   "model_responsibilities": {
     "planning_and_validation": "gpt-5.5",
-    "implementation": "local-implementation/Qwen/Qwen3.6-27B-FP8"
+    "implementation": "gpt-5.5 actual model; compatibility label only: local-implementation/Ram"
+  },
+  "native_subagent_context_preservation": {
+    "delegate_first_units": [
+      "inspection",
+      "implementation",
+      "validation",
+      "review",
+      "log_analysis"
+    ],
+    "main_agent_role": "merge_owner",
+    "native_subagent_max_depth": 2,
+    "max_depth": 2,
+    "level_1_may_delegate": "oversized_independent_non_overlapping_work_only",
+    "level_2_may_delegate": false,
+    "compact_receipt_required": true,
+    "forbidden_actions": [
+      "codefactory_cross_role_handoff",
+      "dashboard_mutation",
+      "workflow_advancement",
+      "postgres_scheduler_enqueue"
+    ],
+    "postgres_handoffs_authoritative": true
   },
   "enforcement": {
     "orchestration_receipt_required_for": [

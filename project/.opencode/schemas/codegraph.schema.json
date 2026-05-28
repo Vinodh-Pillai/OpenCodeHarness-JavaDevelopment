@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Project Codegraph",
+  "type": "object",
+  "required": ["schema_version", "generated_at", "generator", "project_root", "root", "stats", "scan", "nodes", "edges", "validation"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "generated_at": {"const": "1970-01-01T00:00:00.000Z"},
+    "generator": {"const": "tools/build_codegraph.js"},
+    "project_root": {"const": "."},
+    "root": {"const": "."},
+    "stats": {
+      "type": "object",
+      "required": ["node_count", "edge_count", "file_count"],
+      "properties": {
+        "node_count": {"type": "integer", "minimum": 0},
+        "edge_count": {"type": "integer", "minimum": 0},
+        "file_count": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "scan": {
+      "type": "object",
+      "required": ["include_rules", "excluded_segments", "symlinks"],
+      "properties": {
+        "include_rules": {"type": "array", "items": {"type": "object"}},
+        "excluded_segments": {"type": "array", "items": {"type": "string"}},
+        "symlinks": {"const": "skipped"}
+      },
+      "additionalProperties": false
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "label", "path", "data"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "type": {"type": "string", "minLength": 1},
+          "label": {"type": "string"},
+          "path": {"type": "string", "pattern": "^(\\.|[^/\\\\][^\\\\]*|)$"},
+          "data": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "type", "data"],
+        "properties": {
+          "from": {"type": "string", "minLength": 1},
+          "to": {"type": "string", "minLength": 1},
+          "type": {"type": "string", "minLength": 1},
+          "data": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "validation": {
+      "type": "object",
+      "required": ["generated_at", "generator", "status", "checks", "counts", "diagnostics"],
+      "properties": {
+        "generated_at": {"const": "1970-01-01T00:00:00.000Z"},
+        "generator": {"const": "tools/build_codegraph.js"},
+        "status": {"const": "pass"},
+        "checks": {"type": "object"},
+        "counts": {"type": "object"},
+        "diagnostics": {"type": "array", "items": {"type": "object"}}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
