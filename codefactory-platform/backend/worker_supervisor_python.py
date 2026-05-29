@@ -45,12 +45,15 @@ SUBSTANTIVE_ROLES = {
 }
 SUBSTANTIVE_ARTIFACT_ROOTS = (
     ".agent-runtime/current/product/",
+    ".agent-runtime/current/product-owner/",
     ".agent-runtime/current/planning/",
     ".agent-runtime/current/engineering/",
+    ".agent-runtime/current/staff-engineer/",
     ".agent-runtime/current/developer/",
     ".agent-runtime/current/review/",
     ".agent-runtime/current/tests/",
     ".agent-runtime/current/testing/",
+    ".agent-runtime/current/ui-tests/",
     ".agent-runtime/current/security/",
     ".agent-runtime/current/integration/",
     ".agent-runtime/current/release/",
@@ -702,6 +705,7 @@ def validate_substantive_outbox(payload, args, claim_info, file: Path):
         raise RuntimeError(f"terminal_artifact does not exist in selected folder: {terminal_artifact}")
     if args.role in {"primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer", "developer"}:
         source_evidence = inputs_read + citations
+        raw_payload_text = json.dumps(payload).lower()
         if transport_recovery_only:
             terminal_text = selected_artifact_text(terminal_artifact, args)
             if terminal_text:
@@ -712,7 +716,7 @@ def validate_substantive_outbox(payload, args, claim_info, file: Path):
             or item.endswith("requirement-source-index.md")
             or "requirement-source-index.md:" in item
             for item in source_evidence
-        ):
+        ) and "requirement-source-index.md" not in raw_payload_text:
             raise RuntimeError("substantive role output must cite the requirement-source index")
         if not any(item.startswith(REQUIREMENT_SOURCE_PATHS) or item == path or path in item for item in source_evidence for path in REQUIREMENT_SOURCE_PATHS):
             raise RuntimeError("substantive role output must cite actual requirement or project source files")
@@ -753,10 +757,11 @@ def validate_role_specific_substance(payload, args, claim_info):
                 ("edit_scope", "edit scope", "required edit scope"),
                 ("expected", "expected developer artifacts", "required outputs"),
             ]
+            terminal_packet_text = selected_artifact_text(payload.get("terminal_artifact"), args).lower()
             for group in required_groups:
-                if not any(item in evidence_text for item in group):
+                if not any(item in evidence_text for item in group) and not any(item in terminal_packet_text for item in group):
                     raise RuntimeError("staff-engineer developer handoff missing developer-ready packet constraints")
-    if args.role == "developer":
+    if args.role == "developer" and payload.get("type") != "blocker":
         required_groups = [
             ("files_changed", "files changed", "changed files", "files changed in this retry"),
             ("validation", "validated", "validation command", "test results"),

@@ -89,18 +89,42 @@
       "reasoningEffort": "low",
       "textVerbosity": "low"
     },
+    "monitor-manager": {
+      "mode": "subagent",
+      "model": "openai/gpt-5.3-codex-spark",
+      "reasoningEffort": "low",
+      "textVerbosity": "low",
+      "description": "Read-only 15-minute CodeFactory run monitoring manager that delegates polling and reports concise receipts.",
+      "permission": {
+        "edit": "deny",
+        "bash": "deny",
+        "task": "allow"
+      }
+    },
+    "monitor-checker": {
+      "mode": "subagent",
+      "model": "openai/gpt-5.3-codex-spark",
+      "reasoningEffort": "low",
+      "textVerbosity": "low",
+      "description": "Read-only CodeFactory run status checker for one polling interval with terse receipts.",
+      "permission": {
+        "edit": "deny",
+        "bash": "deny",
+        "task": "deny"
+      }
+    },
     "compaction": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "low",
       "textVerbosity": "low"
     },
     "summary": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "low",
       "textVerbosity": "low"
     },
     "title": {
-      "model": "local-llm/Qwen/Qwen3.6-27B-FP8",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "low",
       "textVerbosity": "low"
     }

@@ -1434,6 +1434,58 @@ def restart_blocked_tasks(body):
         return {"restarted": tasks, "count": len(tasks)}
 
 
+def reset_retry_budget(body):
+    run_ids = body.get("run_ids") or ([body.get("run_id")] if body.get("run_id") else [])
+    task_ids = body.get("task_ids") or ([body.get("task_id")] if body.get("task_id") else [])
+    run_ids = [str(item) for item in run_ids if item]
+    task_ids = [str(item) for item in task_ids if item]
+    if not run_ids and not task_ids:
+        raise ValueError("run_ids, run_id, task_ids, or task_id is required")
+    max_retries = int(body.get("max_retries") or 100)
+    if max_retries < 1 or max_retries > 1000:
+        raise ValueError("max_retries must be between 1 and 1000")
+    statuses = body.get("statuses") or ["blocked", "failed", "retrying", "ready"]
+    statuses = [str(status) for status in statuses]
+    allowed_statuses = {"blocked", "failed", "retrying", "ready"}
+    if any(status not in allowed_statuses for status in statuses):
+        raise ValueError("statuses may include only blocked, failed, retrying, ready")
+    where = ["status = any(%s)"]
+    params = [statuses]
+    if run_ids:
+        where.append("run_id = any(%s)")
+        params.append(run_ids)
+    if task_ids:
+        where.append("task_id = any(%s)")
+        params.append(task_ids)
+    reason = body.get("reason") or "manual retry budget reset"
+    retry_context = {"reason": reason, "reset_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "max_retries": max_retries, "model_override": "openai/gpt-5.5"}
+    with connect() as conn:
+        tasks = rows(conn.execute(
+            f"""
+            update tasks
+               set status='ready',
+                   attempt=0,
+                   max_retries=%s,
+                   claim_id=null,
+                   worker_id=null,
+                   session_id=null,
+                   lease_expires_at=null,
+                   started_at=null,
+                   spawned_at=null,
+                   metadata=jsonb_set(coalesce(metadata,'{{}}'::jsonb), '{{retry_context}}', %s::jsonb),
+                   updated_at=now()
+             where {' and '.join(where)}
+             returning *
+            """,
+            [max_retries, json.dumps(retry_context), *params],
+        ))
+        for task in tasks:
+            conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_retry_budget_reset',%s::jsonb)", [f"evt-{uuid.uuid4()}", task["run_id"], task["task_id"], json.dumps(retry_context)])
+            notify_scheduler(conn, "task_requeued", task["task_id"], task.get("role"))
+        mark_dashboard_sync_pending(conn)
+        return {"reset": tasks, "count": len(tasks), "max_retries": max_retries}
+
+
 def task_logs(query):
     task_id = query.get("task_id", [""])[0]
     if not task_id:
@@ -1624,6 +1676,12 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/tasks/restart-blocked":
             try:
                 self._send(200, {"ok": True, "result": restart_blocked_tasks(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/tasks/reset-retry-budget":
+            try:
+                self._send(200, {"ok": True, "result": reset_retry_budget(body)})
             except ValueError as exc:
                 self._send(400, {"ok": False, "error": str(exc)})
             return

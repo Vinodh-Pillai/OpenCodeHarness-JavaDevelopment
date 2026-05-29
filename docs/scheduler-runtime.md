@@ -13,6 +13,8 @@ kubectl apply -f codefactory-platform/kubernetes/postgres-dev.yaml
 
 If preflight reports an existing `codefactory-postgres` deployment or pod, inspect or repair that resource instead of applying another manifest. The committed dev manifest must remain `replicas: 1`.
 
+The committed dev manifest stores `/var/lib/postgresql/data` on the `codefactory-postgres-data` PersistentVolumeClaim, not `emptyDir`, so pod restarts do not discard scheduler/runtime rows. The PVC depends on the cluster's default storage class or an equivalent dynamically provisioned volume; deleting the PVC, deleting the namespace, or losing the underlying cluster storage still deletes the database data.
+
 The default database URL is `postgresql://codefactory@192.168.4.102:30432/codefactory`, exposed by the `codefactory-postgres` NodePort service in the `codefactory-dev` namespace. Set `CODEFACTORY_PG_READONLY_URL` to the same value for read-only inspection tools unless a separate read-only database user is provisioned.
 
 For isolated offline development, explicitly override `CODEFACTORY_PG_URL` to another PostgreSQL instance:

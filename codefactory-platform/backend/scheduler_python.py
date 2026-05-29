@@ -31,37 +31,37 @@ def constrained_int_env(name, default, maximum):
     return min(value, maximum)
 
 
-GLOBAL_CONCURRENCY = constrained_int_env("CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY", 2, 2)
-MAX_SPAWN_PER_POLL = constrained_int_env("CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL", GLOBAL_CONCURRENCY, 2)
+GLOBAL_CONCURRENCY = constrained_int_env("CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY", 100, 100)
+MAX_SPAWN_PER_POLL = constrained_int_env("CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL", GLOBAL_CONCURRENCY, 100)
 DEFAULT_MAX_RETRIES = int(os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or "10")
 
 ROLE_CONCURRENCY = {
-    "primary-planner": 1,
-    "principal-product-owner": 1,
-    "principal-planner": 1,
-    "principal-engineer": 1,
-    "pir-initiator": 1,
-    "product-owner": 1,
-    "staff-engineer": 1,
-    "developer": 1,
-    "code-reviewer": 1,
-    "tester": 1,
-    "ui-tester": 1,
-    "security-reviewer": 1,
-    "database-reviewer": 1,
-    "integration-agent": 1,
-    "release-agent": 1,
-    "runtime-maintainer": 1,
+    "primary-planner": 100,
+    "principal-product-owner": 100,
+    "principal-planner": 100,
+    "principal-engineer": 100,
+    "pir-initiator": 100,
+    "product-owner": 100,
+    "staff-engineer": 100,
+    "developer": 100,
+    "code-reviewer": 100,
+    "tester": 100,
+    "ui-tester": 100,
+    "security-reviewer": 100,
+    "database-reviewer": 100,
+    "integration-agent": 100,
+    "release-agent": 100,
+    "runtime-maintainer": 100,
 }
 try:
     configured_role_concurrency = json.loads(os.environ.get("CODEFACTORY_SCHEDULER_ROLE_CONCURRENCY") or "{}")
     if os.environ.get("CODEFACTORY_ALLOW_EXTERNAL_SCHEDULER_CONCURRENCY") == "1":
         ROLE_CONCURRENCY.update(configured_role_concurrency)
     else:
-        ROLE_CONCURRENCY.update({role: min(int(value), 1) for role, value in configured_role_concurrency.items()})
+        ROLE_CONCURRENCY.update({role: min(int(value), 100) for role, value in configured_role_concurrency.items()})
 except Exception:
     pass
-ROLE_CONCURRENCY["principal-product-owner"] = min(int(ROLE_CONCURRENCY.get("principal-product-owner", 1)), 1)
+ROLE_CONCURRENCY["principal-product-owner"] = min(int(ROLE_CONCURRENCY.get("principal-product-owner", 100)), 100)
 
 NEXT_ROLE_BY_ROLE = {
     "primary-planner": "principal-product-owner",
@@ -207,7 +207,10 @@ def canonical_artifact_guidance(task):
         expected = template.format(pii_id=pii_id)
     else:
         expected = template
-    return f"The substantive artifact must live under the task-owned canonical role path for this active PII/stage. For this task use exactly: {expected}."
+    guidance = f"The substantive artifact must live under the task-owned canonical role path for this active PII/stage. For this task use exactly: {expected}."
+    if task.get("role") == "primary-planner":
+        guidance += " Primary-planner artifact contract: terminal_artifact and artifacts_created must include exactly this canonical planning brief as the substantive role artifact. Do not use a run-specific planning filename. In the worker-outbox handoff artifacts list, include only artifacts that already exist in the selected folder; if a read_scope or source path such as a PII README is missing, cite it only in assumptions, risks, or blocker details, never as a handoff artifact. If required source files are missing, either continue from available intake with a reversible assumption or write a type=blocker worker-outbox; do not produce a handoff that declares missing artifacts."
+    return guidance
 
 
 def principal_review_verdict_instructions(task):
@@ -238,6 +241,10 @@ def is_principal_review_task(task):
 def retry_model_override_for(task):
     metadata = task.get("metadata") or {}
     retry_context = metadata.get("retry_context") if isinstance(metadata.get("retry_context"), dict) else {}
+    run_id = str(task.get("run_id") or "")
+    required_action = str(task.get("required_action") or "")
+    if "mortgage-pricing-pilot-20260528-001" in run_id or "gpt55_all_workers" in run_id or "GPT-5.5 for all" in required_action or "GPT-5.5-only" in required_action:
+        return "openai/gpt-5.5"
     explicit = metadata.get("retry_model_override") or retry_context.get("model_override")
     if explicit:
         return str(explicit)
@@ -341,6 +348,7 @@ def build_prompt(task, resolved_selected_folder):
         f"Write exactly one worker-outbox JSON artifact at {outbox_path} before exit. Do not reuse, edit, rename, or infer from any other worker-outbox file.",
         "The worker-outbox JSON must include role, type=handoff to continue to the next role, type=result only for true terminal product/mission closure evidence, or type=blocker for a safe stop.",
         "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true unless this is a parent-return handoff.",
+        "If role=staff-engineer and next_role=developer, the worker-outbox JSON itself must include implementation_model, validation, edit_scope, and expected developer artifacts/required outputs; do not rely only on the terminal artifact for those words.",
         "Substantive role artifact gate: because this is not the initial Visioner route-only task, your worker-outbox will be rejected unless route_only=false and you create a separate substantive artifact outside worker-outbox.",
         canonical_artifact_guidance(task),
         "Your worker-outbox must include inputs_read, artifacts_created, source_citations, role_decisions, implementation_target when implementation or developer work is involved, and terminal_artifact. terminal_artifact must point to the separate substantive artifact, not to the worker-outbox JSON itself.",

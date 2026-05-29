@@ -145,6 +145,17 @@ function validateConfig(relativePath) {
   for (const agentName of ["build", "plan", "general", "explore"]) {
     assert(config.agent?.[agentName]?.model === "openai/gpt-5.5", `${relativePath}: ${agentName} agent must use GPT-5.5 for interactive OpenCode sessions`)
   }
+  for (const agentName of ["monitor-manager", "monitor-checker"]) {
+    const agentConfig = config.agent?.[agentName]
+    assert(agentConfig?.mode === "subagent", `${relativePath}: ${agentName} must be a subagent-only monitor`)
+    assert(agentConfig.model === "openai/gpt-5.3-codex-spark", `${relativePath}: ${agentName} must use GPT-5.3 Codex Spark for read-only monitoring`)
+    assert(agentConfig.reasoningEffort === "low", `${relativePath}: ${agentName} must use low reasoning effort`)
+    assert(agentConfig.textVerbosity === "low", `${relativePath}: ${agentName} must use low text verbosity`)
+    assert(agentConfig.permission?.edit === "deny", `${relativePath}: ${agentName} must deny edits`)
+    assert(agentConfig.permission?.bash === "deny", `${relativePath}: ${agentName} must deny shell execution`)
+  }
+  assert(config.agent?.["monitor-manager"]?.permission?.task === "allow", `${relativePath}: monitor-manager must be able to delegate bounded monitor checks`)
+  assert(config.agent?.["monitor-checker"]?.permission?.task === "deny", `${relativePath}: monitor-checker must not delegate further`)
   for (const [agentName, agentConfig] of Object.entries(config.agent || {})) {
     if (agentConfig?.model === "local-llm/Qwen/Qwen3.6-27B-FP8") {
       assert(agentConfig.reasoningEffort === "low", `${relativePath}: ${agentName} must use low reasoning effort to keep route-only orchestration fast`)
@@ -988,9 +999,10 @@ function validateSchedulerRuntime() {
     assert(docs.includes(required), `docs/scheduler-runtime.md: missing build-runner delegation note ${required}`)
   }
   const k8s = readText("codefactory-platform/kubernetes/postgres-dev.yaml")
-  for (const required of ["namespace: codefactory-dev", "name: codefactory-postgres", "replicas: 1", "postgres:16-alpine", "POSTGRES_HOST_AUTH_METHOD", "nodePort: 30432", "emptyDir", "ephemeral-storage"]) {
+  for (const required of ["namespace: codefactory-dev", "name: codefactory-postgres", "replicas: 1", "postgres:16-alpine", "POSTGRES_HOST_AUTH_METHOD", "nodePort: 30432", "PersistentVolumeClaim", "persistentVolumeClaim", "claimName: codefactory-postgres-data", "ReadWriteOnce", "storage: 5Gi", "ephemeral-storage"]) {
     assert(k8s.includes(required), `postgres-dev.yaml: missing Kubernetes Postgres behavior ${required}`)
   }
+  assert(!k8s.includes("emptyDir"), "postgres-dev.yaml: Postgres runtime database data must not use emptyDir")
   const redisK8s = readText("codefactory-platform/kubernetes/redis-dev.yaml")
   for (const required of ["namespace: codefactory-dev", "name: codefactory-redis", "replicas: 1", "redis:7-alpine", "nodePort: 30379", "emptyDir", "ephemeral-storage"]) {
     assert(redisK8s.includes(required), `redis-dev.yaml: missing Kubernetes Redis singleton behavior ${required}`)
