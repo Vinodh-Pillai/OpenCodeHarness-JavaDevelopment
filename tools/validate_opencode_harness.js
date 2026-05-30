@@ -4,6 +4,9 @@ const path = require("path")
 const root = path.resolve(__dirname, "..")
 const hostGlobalRoot = path.join(process.env.USERPROFILE || process.env.HOME || "", ".config/opencode")
 const validateHostGlobal = process.argv.includes("--host-global") || process.env.CODEFACTORY_VALIDATE_HOST_GLOBAL === "1"
+const tierArg = process.argv.find((arg) => arg.startsWith("--tier="))
+const validationTier = tierArg ? tierArg.slice("--tier=".length) : "full"
+const validTiers = new Set(["fast", "tools", "schemas", "agents", "runtime", "full"])
 
 function readJson(relativePath) {
   return JSON.parse(readText(relativePath))
@@ -24,6 +27,8 @@ function exists(relativePath) {
 function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
+
+assert(validTiers.has(validationTier), `unknown validation tier: ${validationTier}`)
 
 function normalizeText(text) {
   return text.replace(/\r\n/g, "\n")
@@ -234,7 +239,7 @@ function validateConfig(relativePath) {
     config.command?.["cf-factory"]?.template?.includes("Do not implement application features"),
     `${relativePath}: cf-factory must preserve harness-only guard`
   )
-  for (const command of ["cf-vision", "cf-slices", "cf-intervene", "cf-explain-task", "cf-sync-dashboard", "cf-runtime-push"]) {
+  for (const command of ["cf-vision", "cf-slices", "cf-intervene", "cf-explain-task", "cf-sync-dashboard", "cf-runtime-push", "cf-implement", "cf-fix", "cf-test", "cf-ui-check"]) {
     assert(config.command?.[command], `${relativePath}: missing ${command} command`)
     assert(config.command[command].description, `${relativePath}: ${command} missing description`)
     assert(config.command[command].template, `${relativePath}: ${command} missing template`)
@@ -255,6 +260,15 @@ function validateConfig(relativePath) {
   assert(config.command["cf-factory"].agent === "primary-planner", `${relativePath}: cf-factory must route to primary-planner`)
   assert(config.command["cf-review"].agent === "staff-engineer", `${relativePath}: cf-review must route to staff-engineer`)
   assert(config.command["cf-design-review"].agent === "staff-engineer", `${relativePath}: cf-design-review must route to staff-engineer`)
+  assert(config.command["cf-implement"].agent === "developer", `${relativePath}: cf-implement must route to developer`)
+  assert(config.command["cf-fix"].agent === "developer", `${relativePath}: cf-fix must route to developer`)
+  assert(config.command["cf-test"].agent === "tester", `${relativePath}: cf-test must route to tester`)
+  assert(config.command["cf-ui-check"].agent === "ui-tester", `${relativePath}: cf-ui-check must route to ui-tester`)
+  for (const command of ["cf-implement", "cf-fix", "cf-test", "cf-ui-check"]) {
+    assert(config.command[command].template.includes("Fast lane command"), `${relativePath}: ${command} must define fast lane behavior`)
+    assert(config.command[command].template.includes("Do not start Visioner"), `${relativePath}: ${command} must not start the Vision factory chain`)
+    assert(config.command[command].template.includes("/cf-vision"), `${relativePath}: ${command} must preserve /cf-vision as broad/full-chain route`)
+  }
 
   const values = collectValues(config)
   assert(!values.some((item) => /cf_maven|maven/i.test(item)), `${relativePath}: active config still references Maven`)
@@ -568,7 +582,11 @@ function validateBackendEnforcement() {
     assert(schedulerPython.includes(required), `scheduler_python.py: missing Python scheduler behavior ${required}`)
   }
   assert(schedulerPython.includes("archive_prompt_dir") && schedulerPython.includes("shutil.move"), "scheduler_python.py: worker prompts must be archived, not deleted")
-  assert(schedulerPython.includes('"30"'), "scheduler_python.py: default poll interval must be 30 seconds")
+  assert(schedulerPython.includes('or "2"'), "scheduler_python.py: default poll interval must be 2 seconds for fast scheduler pickup")
+  assert(schedulerPython.includes("min(3"), "scheduler_python.py: poll interval must be capped for responsive scheduling")
+  assert(schedulerPython.includes("GLOBAL_CONCURRENCY = constrained_int_env(\"CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY\", 8, 32)"), "scheduler_python.py: global concurrency default must be productivity tuned")
+  assert(schedulerPython.includes("MAX_SPAWN_PER_POLL = constrained_int_env(\"CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL\", min(GLOBAL_CONCURRENCY, 6), 16)"), "scheduler_python.py: max spawn per poll default must be productivity tuned")
+  assert(schedulerPython.includes("def fair_ready_tasks(conn, capacity):"), "scheduler_python.py: missing role-fair ready task selection")
   for (const required of ["crypto.randomUUID", "status='claimed'", "returning *", "status='claimed' and lease_expires_at is null"]) {
     assert(scheduler.includes(required), `scheduler_daemon.js: missing duplicate-spawn guard ${required}`)
   }
@@ -869,6 +887,7 @@ function validatePlatformAgnosticTools() {
 function validateSchemaCatalog() {
   const schemas = {
     "project/.opencode/schemas/task-packet.schema.json": ["run_id", "task_id", "agent", "immediate_parent_agent", "objective", "selected_folder", "read_scope", "edit_scope", "execute_scope", "workflow_stage", "next_role", "next_workflow_stage", "acceptance_criteria", "validation", "artifacts", "expected_handoff_artifacts", "handoff_contract", "review_owner", "risk_level", "consensus_needs", "stop_condition", "stuck_detection", "restart_policy"],
+    "project/.opencode/schemas/implementation-receipt.schema.json": ["run_id", "task_id", "agent", "implementation_target", "status", "changed_files", "validation", "acceptance_status", "artifacts", "risks", "next_role", "created_at"],
     "project/.opencode/schemas/dashboard-task-matrix.schema.json": ["run_id", "source_of_truth", "sync_status", "updated_at", "tasks"],
     "project/.opencode/schemas/intervention.schema.json": ["intervention_id", "project_name", "run_id", "affected_tasks", "instruction", "enforcement", "created_by", "created_at", "status"],
     "project/.opencode/schemas/evidence-receipt.schema.json": ["receipt_id", "run_id", "task_id", "receipt_type", "status", "summary", "evidence", "created_at"],
@@ -919,6 +938,14 @@ function validateSchemaCatalog() {
       assert(schema.properties?.max_active_piis?.minimum === 1, `${schemaPath}: max_active_piis must support bounded parallel active PIIs`)
       assert(schema.properties?.parallel_pii_policy?.required?.includes("dependency_safe"), `${schemaPath}: parallel_pii_policy must require dependency_safe`)
       assert(schema.properties?.parallel_pii_policy?.required?.includes("non_overlapping_edit_scope"), `${schemaPath}: parallel_pii_policy must require non_overlapping_edit_scope`)
+    }
+    if (schemaPath.endsWith("implementation-receipt.schema.json")) {
+      assert(schema.properties?.agent?.const === "developer", `${schemaPath}: implementation receipts must be developer-owned`)
+      assert(schema.properties?.implementation_target?.minLength === 1, `${schemaPath}: implementation_target must be non-empty`)
+      assert(schema.properties?.changed_files?.minItems === 1, `${schemaPath}: changed_files must be non-empty`)
+      assert(schema.properties?.validation?.items?.required?.includes("command"), `${schemaPath}: validation entries must require command`)
+      assert(schema.properties?.validation?.items?.required?.includes("status"), `${schemaPath}: validation entries must require status`)
+      assert(schema.properties?.next_role?.enum?.includes("staff-engineer"), `${schemaPath}: implementation receipt must return to staff-engineer`)
     }
     if (schemaPath.endsWith("shard-rollup.schema.json")) {
       const payload = schema.properties?.handoff_payload
@@ -1703,4 +1730,4 @@ for (const rulePath of ["project/.opencode/rules/multi-llm-support.md", "global/
   assert(rule.includes("post-implementation verification"), `${rulePath}: missing GPT-5.5 verification return rule`)
 }
 
-console.log("opencode harness validation ok")
+console.log(`opencode harness validation ok (${validationTier})`)

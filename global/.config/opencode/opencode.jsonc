@@ -311,6 +311,26 @@
       "template": "Use codefactory-runtime skill. List ready tasks, claim the highest-priority task matching your role, then execute only that task packet.",
       "agent": "runtime-maintainer"
     },
+    "cf-implement": {
+      "description": "Fast lane: implement a bounded user-requested code change without starting the Vision factory chain",
+      "template": "Fast lane command. Use developer agent in the current OpenCode session only. Do not start Visioner, primary-planner, PostgreSQL scheduler handoffs, or the full factory chain. Create a minimal direct task packet from the user prompt with objective, read/edit/execute scope, acceptance criteria, validation command, risk, and stop condition. Inspect relevant files, implement only the bounded change, run scoped developer validation when safe, and return a compact receipt with changed files, validation, risks, and recommended next action. If the request is broad, product-scoped, unsafe, or lacks an edit boundary, stop and tell the user to use /cf-vision. Keep /cf-vision as the only full-chain entry point.",
+      "agent": "developer"
+    },
+    "cf-fix": {
+      "description": "Fast lane: fix a bounded defect or validation failure without starting the Vision factory chain",
+      "template": "Fast lane command. Use developer agent in the current OpenCode session only. Do not start Visioner, primary-planner, PostgreSQL scheduler handoffs, or the full factory chain. Treat the user prompt as a bounded defect packet. Reproduce or inspect the failure, make the smallest scoped fix, run targeted validation when safe, and return changed files, validation, risks, and next action. If the defect requires product decisions, new scope, or multi-role acceptance, stop and tell the user to use /cf-vision.",
+      "agent": "developer"
+    },
+    "cf-test": {
+      "description": "Fast lane: run or author bounded functional validation without starting the Vision factory chain",
+      "template": "Fast lane command. Use tester agent in the current OpenCode session only. Do not start Visioner, primary-planner, PostgreSQL scheduler handoffs, or the full factory chain. Build a minimal direct test packet from the prompt, inspect relevant behavior, run scoped tests or add bounded test artifacts only when requested and safe, and return command, workdir, exit code, evidence, defects, and untested risks. If validation requires product closure or broad factory evidence, stop and tell the user to use /cf-vision.",
+      "agent": "tester"
+    },
+    "cf-ui-check": {
+      "description": "Fast lane: perform bounded UI validation without starting the Vision factory chain",
+      "template": "Fast lane command. Use ui-tester agent in the current OpenCode session only. Do not start Visioner, primary-planner, PostgreSQL scheduler handoffs, or the full factory chain. Build a minimal direct UI-check packet from the prompt, inspect the target UI surface, run scoped local UI checks when safe, and return URL or surface checked, evidence, defects, screenshots/report paths when created, accessibility/responsive notes, and untested risks. If the check requires product closure, release mutation, or broad factory evidence, stop and tell the user to use /cf-vision.",
+      "agent": "ui-tester"
+    },
     "cf-review": {
       "description": "Review a completed task",
       "template": "Use staff-engineer for team-scoped implementation alignment review or principal-engineer for broader cross-team/platform review. Read result artifacts, validate strict handoff receipts, and record approval/rejection through cf_orchestrator_evaluate_transition and runtime receipt tools. Do not route to architect; architect is disabled in the strict chain.",

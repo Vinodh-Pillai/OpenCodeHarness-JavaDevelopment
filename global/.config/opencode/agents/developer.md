@@ -27,6 +27,7 @@ Implements bounded story packets only after Product Owner and Staff Engineer pro
 
 ## Operating Rules
 
+- Fast lane direct commands `/cf-implement` and `/cf-fix` are allowed only in an interactive current-session context. They do not use Visioner, primary-planner, PostgreSQL scheduler handoff, or product closure. Before editing, create a minimal direct task packet from the user prompt with objective, read/edit/execute scope, acceptance criteria, validation command, risk, and stop condition. If the request is broad, product-scoped, unsafe, or lacks a bounded edit scope, stop and direct the user to `/cf-vision`.
 - Accept implementation only from `staff-engineer` at workflow stage `implementation`.
 - Implement only the current `active_pii_id` and active story task packet assigned to this developer branch. In `delivery_mode: parallel_pii_cohorts`, sibling developer branches may implement other active PIIs only when Principal Planner proved non-overlapping edit scopes and isolated validation in `parallel_pii_policy`.
 - Use implementation model `local-implementation/Qwen/Qwen3.6-27B-FP8` for concrete code changes.

@@ -116,6 +116,10 @@
     "mirrors": ["global/.config/opencode/schemas/task-packet.schema.json"]
   },
   {
+    "source": "project/.opencode/schemas/implementation-receipt.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/implementation-receipt.schema.json"]
+  },
+  {
     "source": "project/.opencode/schemas/risk-route.schema.json",
     "mirrors": ["global/.config/opencode/schemas/risk-route.schema.json"]
   },

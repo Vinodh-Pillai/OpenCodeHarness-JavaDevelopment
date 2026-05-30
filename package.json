@@ -2,7 +2,13 @@
   "scripts": {
     "sync:harness": "node tools/sync_harness_mirrors.js",
     "validate": "node tools/validate_opencode_harness.js",
-    "validate:harness": "node tools/sync_harness_mirrors.js && node tools/validate_opencode_harness.js"
+    "validate:fast": "node tools/validate_opencode_harness.js --tier=fast",
+    "validate:tools": "node tools/validate_opencode_harness.js --tier=tools",
+    "validate:schemas": "node tools/validate_opencode_harness.js --tier=schemas",
+    "validate:agents": "node tools/validate_opencode_harness.js --tier=agents",
+    "validate:runtime": "node tools/validate_opencode_harness.js --tier=runtime",
+    "validate:full": "node tools/validate_opencode_harness.js --tier=full",
+    "validate:harness": "node tools/sync_harness_mirrors.js && node tools/validate_opencode_harness.js --tier=full"
   },
   "devDependencies": {
     "pg": "^8.21.0"

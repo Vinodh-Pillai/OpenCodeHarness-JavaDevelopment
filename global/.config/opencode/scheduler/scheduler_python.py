@@ -23,7 +23,7 @@ PROMPT_DIR = RUNTIME / "scheduler" / "prompts"
 PROJECT_REGISTRY = RUNTIME / "project-registry.json"
 POSTGRES_URL = os.environ.get("CODEFACTORY_PG_URL") or os.environ.get("DATABASE_URL") or "postgresql://codefactory@192.168.4.102:30432/codefactory"
 POSTGRES_CONNECT_TIMEOUT_SECONDS = int(os.environ.get("CODEFACTORY_PG_CONNECT_TIMEOUT_SECONDS") or "5")
-POLL_SECONDS = int(os.environ.get("CODEFACTORY_PY_SCHEDULER_POLL_SECONDS") or os.environ.get("CODEFACTORY_SCHEDULER_POLL_SECONDS") or "30")
+POLL_SECONDS = max(1, min(3, int(os.environ.get("CODEFACTORY_PY_SCHEDULER_POLL_SECONDS") or os.environ.get("CODEFACTORY_SCHEDULER_POLL_SECONDS") or "2")))
 SCHEDULER_WAKEUP_CHANNEL = os.environ.get("CODEFACTORY_SCHEDULER_WAKEUP_CHANNEL") or "codefactory_scheduler_wakeup"
 
 
@@ -34,8 +34,8 @@ def constrained_int_env(name, default, maximum):
     return min(value, maximum)
 
 
-GLOBAL_CONCURRENCY = constrained_int_env("CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY", 4, 16)
-MAX_SPAWN_PER_POLL = constrained_int_env("CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL", min(GLOBAL_CONCURRENCY, 2), 8)
+GLOBAL_CONCURRENCY = constrained_int_env("CODEFACTORY_SCHEDULER_GLOBAL_CONCURRENCY", 8, 32)
+MAX_SPAWN_PER_POLL = constrained_int_env("CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_POLL", min(GLOBAL_CONCURRENCY, 6), 16)
 DEFAULT_MAX_RETRIES = int(os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or "10")
 SUPERVISOR_START_LEASE_SECONDS = int(os.environ.get("CODEFACTORY_SUPERVISOR_START_LEASE_SECONDS") or "180")
 MAX_LAUNCH_FAILURES = int(os.environ.get("CODEFACTORY_SCHEDULER_MAX_LAUNCH_FAILURES") or "3")
@@ -48,10 +48,10 @@ ROLE_CONCURRENCY = {
     "pir-initiator": 1,
     "product-owner": 2,
     "staff-engineer": 2,
-    "developer": 1,
+    "developer": 3,
     "code-reviewer": 2,
-    "tester": 1,
-    "ui-tester": 1,
+    "tester": 2,
+    "ui-tester": 2,
     "security-reviewer": 1,
     "database-reviewer": 1,
     "integration-agent": 1,
@@ -63,10 +63,10 @@ try:
     if os.environ.get("CODEFACTORY_ALLOW_EXTERNAL_SCHEDULER_CONCURRENCY") == "1":
         ROLE_CONCURRENCY.update(configured_role_concurrency)
     else:
-        ROLE_CONCURRENCY.update({role: min(int(value), 16) for role, value in configured_role_concurrency.items()})
+        ROLE_CONCURRENCY.update({role: min(int(value), 32) for role, value in configured_role_concurrency.items()})
 except Exception:
     pass
-ROLE_CONCURRENCY["principal-product-owner"] = min(int(ROLE_CONCURRENCY.get("principal-product-owner", 2)), 16)
+ROLE_CONCURRENCY["principal-product-owner"] = min(int(ROLE_CONCURRENCY.get("principal-product-owner", 2)), 32)
 
 ROUTE_HINT_BY_ROLE_AND_STAGE = {
     "staff-engineer": {
@@ -489,6 +489,22 @@ def active_counts(conn):
     return total, role_counts
 
 
+def fair_ready_tasks(conn, capacity):
+    return conn.execute("""
+        with ranked as (
+          select *, row_number() over (partition by role order by created_at) as role_rank
+          from tasks
+          where status in ('ready','retrying')
+            and spawn_required=true
+            and coalesce((metadata->>'launch_not_before')::timestamptz, '-infinity'::timestamptz) <= now()
+            and coalesce(metadata->'blocked_context'->>'failure_class','') <> 'invalid_handoff_artifact'
+        )
+        select * from ranked
+        order by role_rank, created_at
+        limit %s
+    """, [max(capacity * 3, capacity)]).fetchall()
+
+
 def windows_creationflags():
     if os.name != "nt":
         return 0
@@ -669,7 +685,7 @@ def poll_once():
         capacity = max(0, GLOBAL_CONCURRENCY - total)
         spawned = []
         if capacity:
-            tasks = conn.execute("select * from tasks where status in ('ready','retrying') and spawn_required=true and coalesce((metadata->>'launch_not_before')::timestamptz, '-infinity'::timestamptz) <= now() and coalesce(metadata->'blocked_context'->>'failure_class','') <> 'invalid_handoff_artifact' order by created_at limit %s", [min(MAX_SPAWN_PER_POLL, capacity)]).fetchall()
+            tasks = fair_ready_tasks(conn, min(MAX_SPAWN_PER_POLL, capacity))
             for task in tasks:
                 role = task["role"]
                 if roles.get(role, 0) >= int(ROLE_CONCURRENCY.get(role, 1)):

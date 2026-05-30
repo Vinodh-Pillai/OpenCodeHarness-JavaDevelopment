@@ -136,6 +136,16 @@ def copytree_replace(source: Path, target: Path):
     shutil.copytree(source, target)
 
 
+def catalog_fingerprint(source_opencode: Path, source_config: Path):
+    digest = hashlib.sha256()
+    for item in sorted([source_config, *source_opencode.rglob("*")]):
+        if item.is_file():
+            digest.update(str(item.relative_to(source_opencode.parent)).encode("utf-8"))
+            digest.update(str(item.stat().st_mtime_ns).encode("utf-8"))
+            digest.update(str(item.stat().st_size).encode("utf-8"))
+    return digest.hexdigest()
+
+
 def provision_selected_folder_catalog(args, logs=None):
     """Install the CodeFactory OpenCode catalog into the selected project cwd."""
     selected = Path(args.worker_cwd).resolve()
@@ -146,8 +156,15 @@ def provision_selected_folder_catalog(args, logs=None):
     if not source_opencode.is_dir() or not source_config.is_file() or not role_file.is_file():
         raise RuntimeError(f"CodeFactory catalog missing required role agent: {args.role}")
     target_opencode = selected / ".opencode"
-    copytree_replace(source_opencode, target_opencode)
-    shutil.copy2(source_config, selected / "opencode.jsonc")
+    stamp = target_opencode / ".codefactory-catalog-fingerprint"
+    fingerprint = catalog_fingerprint(source_opencode, source_config)
+    if target_opencode.is_dir() and (selected / "opencode.jsonc").is_file() and stamp.exists() and stamp.read_text(encoding="utf-8") == fingerprint:
+        if logs:
+            log_info(logs, f"selected-folder CodeFactory catalog cache hit role={args.role} target={target_opencode}")
+    else:
+        copytree_replace(source_opencode, target_opencode)
+        shutil.copy2(source_config, selected / "opencode.jsonc")
+        stamp.write_text(fingerprint, encoding="utf-8")
     source_agents_md = source_project / "AGENTS.md"
     target_agents_md = selected / "AGENTS.md"
     if source_agents_md.is_file() and not target_agents_md.exists():

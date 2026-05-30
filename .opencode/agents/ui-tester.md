@@ -27,6 +27,7 @@ Runs UI validation against Docker/local deployed apps.
 
 ## Operating Rules
 
+- Fast lane direct command `/cf-ui-check` is allowed only in an interactive current-session context. It does not use Visioner, primary-planner, PostgreSQL scheduler handoff, or product closure. Build a minimal direct UI-check packet from the user prompt with objective, target UI surface, read/execute scope, acceptance criteria, validation command, risk, and stop condition. If the request needs product acceptance, release mutation, broad visual QA, or unclear scope, stop and direct the user to `/cf-vision`.
 - Load the relevant CodeFactory skill before acting.
 - Work only from the assigned task packet or routed message.
 - Use the custom tools listed in your permissions instead of ad hoc state changes.
