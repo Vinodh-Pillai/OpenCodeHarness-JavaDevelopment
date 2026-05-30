@@ -1,6 +1,6 @@
 # Scheduler Runtime
 
-CodeFactory scheduler mode makes PostgreSQL the authoritative runtime state. Parent agents enqueue durable handoffs/tasks; receiver worker must claim and start its own task before analysis or edits. `.agent-runtime/current` is a mirror for prompts, logs, sessions, and dashboard evidence only.
+CodeFactory scheduler mode makes PostgreSQL the authoritative runtime state. Parent agents enqueue durable handoffs/tasks; receiver worker must claim and start its own task before analysis or edits. Run-scoped `.agent-runtime/runs/<run_id>/current` stores prompts, logs, sessions, worker outboxes, handoffs, and dashboard evidence for the active run. Legacy `.agent-runtime/current` is compatibility-read fallback and local mirror evidence only.
 
 ## Runtime Setup
 
@@ -69,11 +69,30 @@ Throughput mode uses the same PostgreSQL scheduler, claim, lock, worker-supervis
 
 - `delivery_mode=throughput_parallel` means managers may enqueue multiple independent DAG worker units from the same active cohort.
 - A node may run only when its `dag_node_status` is `ready_parallel` and the manager has proven `throughput_parallel_requires`: no dependency conflict, no overlapping edit scope, isolated validation evidence paths, no shared mutable runtime state, bounded worker unit packet, fan-in owner, conditional verifier policy, and PostgreSQL enqueue/claim authority.
-- Worker units are same-role shards with DAG metadata. They write receipts only and never perform downstream handoffs.
+- Worker units are DAG/work-unit branches with context-packet metadata. They write receipts only and never perform downstream handoffs. Receipt-only same-role shards and `cf_run_matrix_*` helpers are deprecated compatibility fallback only when DAG/work-unit APIs are unavailable.
 - Manager agents perform fan-in. They merge worker receipts, resolve conflicts, wait for conditional verifier receipts, then create exactly one downstream handoff, retry, or blocker.
 - Conditional verifiers are triggered by touched surfaces: security, database, integration, release, and UI validation run only when the DAG node risk or artifacts require them.
 - Runtime prompts should prefer the actual aliases `cf_runtime_planning_compiler_enqueue`, `cf_runtime_planning_compiler_next_ready`, `cf_runtime_planning_compiler_start_cohort`, `cf_runtime_planning_compiler_fanin`, `cf_runtime_developer_work_units_create`, `cf_runtime_developer_work_units_batch_enqueue`, `cf_runtime_swarm_rollups_record`, and `cf_runtime_dag_node_status`; the existing `cf_runtime_dag_enqueue`, `cf_runtime_dag_next_ready`, `cf_runtime_dag_start_cohort`, `cf_runtime_dag_fanin`, `cf_runtime_dag_status`, `cf_runtime_work_units_create`, `cf_runtime_work_units_batch_enqueue`, and `cf_runtime_context_packets_create` tool names stay supported as compatibility names.
 - Runtime status commands such as `/cf-dag-status` and `/cf-next-ready` must read PostgreSQL first and treat `.agent-runtime/current` as a mirror.
+
+## Fairness, Capacity, And Metrics
+
+The scheduler applies capacity gates before spawning workers:
+
+- Run fairness quota prevents one active run from consuming all global slots when other runs have ready work.
+- Model-pool capacity limits local role models, local implementation models, GPT retry/verification capacity, and unknown pools independently.
+- Cohort capacity limits active DAG/PII cohorts so dependency-safe parallel work stays bounded.
+- Priority lanes allow urgent repair, retry, or unblock tasks to move before normal ready work without bypassing claim/lock checks.
+
+`GET /api/scheduler` exposes the runtime observability surface used by the dashboard:
+
+- `pii_lanes` and `parallel_pii_summary` for active PII/cohort lanes.
+- `dag_observability` with DAG nodes, active cohorts, work units, context packets, swarm rollups, and merged defect packets.
+- `scheduler_metrics.model_pool_utilization` for active/capacity/available/saturation by model pool.
+- `scheduler_metrics.timing` for average queue wait, spawn latency, and runtime.
+- `scheduler_metrics.per_cohort_wait_time` for waiting tasks and max/average wait by cohort.
+
+Worker supervisors record first child stdout/stderr progress into `worker_processes.metadata.first_output_at`. Dashboard timing derives first-output latency from that metadata plus task/attempt timestamps.
 
 On Windows, run daemon `start` and `restart` in the background with `Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "restart") -WorkingDirectory "<repo-root>" -WindowStyle Hidden`. Verify with `python codefactory-platform/backend/runtime_daemons.py status` and `GET /api/scheduler` after the background launch returns.
 
@@ -88,12 +107,12 @@ Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override 
 3. Scheduler writes a deterministic worker prompt under the run runtime root and names project-relative artifact paths for the selected folder.
 4. Scheduler launches `codefactory-platform/backend/worker_supervisor_python.py`, a non-LLM wrapper.
 5. The supervisor claims atomically, provisions the selected folder catalog, writes session/start artifact, and heartbeats task, attempt, worker, and edit-lock leases on a timer. The LLM worker must not call heartbeat tools.
-6. The LLM worker runs through the primary build wrapper with an explicit assigned-role bootstrap and writes exactly one worker-outbox artifact with `role`, `type=handoff|result|blocker`, `inputs_read`, `artifacts_created`, `source_citations`, `role_decisions`, and `terminal_artifact`. Developer outboxes must also name `implementation_target`.
+6. The LLM worker runs through the primary build wrapper with an explicit assigned-role bootstrap and writes exactly one worker-outbox artifact under `.agent-runtime/runs/<run_id>/current/worker-outbox/` with `role`, `type=handoff|result|blocker`, `inputs_read`, `artifacts_created`, `source_citations`, `role_decisions`, and `terminal_artifact`. Developer outboxes must also name `implementation_target` and `verification_plan` before implementation can advance.
 7. The supervisor reads the worker-outbox artifact and performs PostgreSQL handoff/result/blocker mutation directly, avoiding LLM-owned heartbeat and core enqueue calls. If the exact expected outbox file is missing beyond `CODEFACTORY_WORKER_MISSING_OUTBOX_SECONDS`, the supervisor records a bounded `missing_handoff` retry/blocker instead of waiting indefinitely.
    - Non-parent-return handoffs must use `spawn_required:true` and create a new scheduler-backed receiver task.
    - Parent-return handoffs must use `spawn_required:false`, target the immediate parent role, name a substantive return artifact, acquire `parent_return_locks`, mark the child done, store `parent_return_context`, and requeue the persisted parent branch with `spawn_required:true`. They must not create a Visioner loop or duplicate child task.
    - Parallel PII cohorts use run-scoped metadata: `delivery_mode=parallel_pii_cohorts`, `active_pii_ids`, `cohort_id`, `parallel_pii_policy`, and isolated validation paths. Dashboard lanes group tasks by `run_id`, `active_pii_id`, and `cohort_id`; `.agent-runtime/current` is only a mirror.
-8. The supervisor keeps raw stdout/stderr logs and writes a readable chat transcript beside them at `.agent-runtime/current/scheduler/logs/<worker_id>.chat.log`.
+8. The supervisor keeps raw stdout/stderr logs and writes a readable chat transcript beside them at `.agent-runtime/runs/<run_id>/current/scheduler/logs/<worker_id>.chat.log`. Legacy `.agent-runtime/current/scheduler/logs/` is not the scheduler-mode write target.
 8. Each research-and-repair loop that intentionally starts fresh must use scoped cleanup only: archive or remove task-owned generated artifacts under `.agent-runtime/**`, `.agent-dag/**`, and other explicitly named run artifact paths, clear local runtime mirror state through approved runtime cleanup tools, and clear only the targeted CodeFactory PostgreSQL runtime/orchestration rows for that run before enqueueing a fresh Visioner task. PostgreSQL remains the source of truth throughout cleanup. It must not imply or perform broad selected-folder deletion, source-code deletion, schema/database drops, or cleanup of unrelated external data.
 9. Worker completes with result, next handoff, blocker, or failure.
 10. Scheduler reaps stale workers, records retry context, releases locks, and requeues while retries remain.

@@ -1,0 +1,29 @@
+{
+  "aliases": {
+    "planner": "openai/gpt-5.5",
+    "implementation": "local-implementation/Qwen/Qwen3.6-27B-FP8",
+    "review": "local-llm/Qwen/Qwen3.6-27B-FP8",
+    "retry": "openai/gpt-5.5",
+    "final_verification": "openai/gpt-5.5",
+    "interactive": "openai/gpt-5.5"
+  },
+  "role_aliases": {
+    "primary-planner": "planner",
+    "principal-product-owner": "planner",
+    "principal-planner": "planner",
+    "principal-engineer": "planner",
+    "pir-initiator": "planner",
+    "product-owner": "planner",
+    "staff-engineer": "planner",
+    "developer": "implementation",
+    "code-reviewer": "review",
+    "tester": "review",
+    "ui-tester": "review",
+    "test-lead": "review",
+    "security-reviewer": "review",
+    "database-reviewer": "review",
+    "integration-agent": "review",
+    "release-agent": "review",
+    "runtime-maintainer": "review"
+  }
+}

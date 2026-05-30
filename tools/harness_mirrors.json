@@ -28,6 +28,18 @@
     "mirrors": ["global/.config/opencode/scheduler/worker_supervisor_python.py"]
   },
   {
+    "source": "codefactory-platform/backend/model_routing.json",
+    "mirrors": ["global/.config/opencode/scheduler/model_routing.json"]
+  },
+  {
+    "source": "codefactory-platform/backend/model_routing.py",
+    "mirrors": ["global/.config/opencode/scheduler/model_routing.py"]
+  },
+  {
+    "source": "codefactory-platform/backend/verification_flow.py",
+    "mirrors": ["global/.config/opencode/scheduler/verification_flow.py"]
+  },
+  {
     "source": "codefactory-platform/backend/runtime_watchdog_python.py",
     "mirrors": ["global/.config/opencode/scheduler/runtime_watchdog_python.py"]
   },
@@ -68,6 +80,10 @@
     "mirrors": ["project/.opencode/agents/principal-planner.md", "global/.config/opencode/agents/principal-planner.md"]
   },
   {
+    "source": ".opencode/agents/principal-engineer.md",
+    "mirrors": ["project/.opencode/agents/principal-engineer.md", "global/.config/opencode/agents/principal-engineer.md"]
+  },
+  {
     "source": ".opencode/agents/product-owner.md",
     "mirrors": ["project/.opencode/agents/product-owner.md", "global/.config/opencode/agents/product-owner.md"]
   },
@@ -82,6 +98,14 @@
   {
     "source": ".opencode/agents/visioner.md",
     "mirrors": ["project/.opencode/agents/visioner.md", "global/.config/opencode/agents/visioner.md"]
+  },
+  {
+    "source": ".opencode/agents/pir-initiator.md",
+    "mirrors": ["project/.opencode/agents/pir-initiator.md", "global/.config/opencode/agents/pir-initiator.md"]
+  },
+  {
+    "source": ".opencode/agents/interactive-agent.md",
+    "mirrors": ["project/.opencode/agents/interactive-agent.md", "global/.config/opencode/agents/interactive-agent.md"]
   },
   {
     "source": ".opencode/agents/code-reviewer.md",
@@ -110,6 +134,34 @@
   {
     "source": ".opencode/agents/release-agent.md",
     "mirrors": ["project/.opencode/agents/release-agent.md", "global/.config/opencode/agents/release-agent.md"]
+  },
+  {
+    "source": ".opencode/agents/test-lead.md",
+    "mirrors": ["project/.opencode/agents/test-lead.md", "global/.config/opencode/agents/test-lead.md"]
+  },
+  {
+    "source": ".opencode/agents/runtime-maintainer.md",
+    "mirrors": ["project/.opencode/agents/runtime-maintainer.md", "global/.config/opencode/agents/runtime-maintainer.md"]
+  },
+  {
+    "source": ".opencode/agents/architect.md",
+    "mirrors": ["project/.opencode/agents/architect.md", "global/.config/opencode/agents/architect.md"]
+  },
+  {
+    "source": ".opencode/agents/consensus-agent.md",
+    "mirrors": ["project/.opencode/agents/consensus-agent.md", "global/.config/opencode/agents/consensus-agent.md"]
+  },
+  {
+    "source": ".opencode/agents/feature-extractor.md",
+    "mirrors": ["project/.opencode/agents/feature-extractor.md", "global/.config/opencode/agents/feature-extractor.md"]
+  },
+  {
+    "source": ".opencode/agents/priority-council.md",
+    "mirrors": ["project/.opencode/agents/priority-council.md", "global/.config/opencode/agents/priority-council.md"]
+  },
+  {
+    "source": ".opencode/agents/product-strategist.md",
+    "mirrors": ["project/.opencode/agents/product-strategist.md", "global/.config/opencode/agents/product-strategist.md"]
   },
   {
     "source": ".opencode/rules/chain-of-command.md",

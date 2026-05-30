@@ -62,6 +62,35 @@ function assertNoStaleImplementationModelWording(relativePath) {
   }
 }
 
+function validateCanonicalModelRouting() {
+  const routing = readJson("codefactory-platform/backend/model_routing.json")
+  const expectedAliases = {
+    planner: "openai/gpt-5.5",
+    implementation: "local-implementation/Qwen/Qwen3.6-27B-FP8",
+    review: "local-llm/Qwen/Qwen3.6-27B-FP8",
+    retry: "openai/gpt-5.5",
+    final_verification: "openai/gpt-5.5",
+    interactive: "openai/gpt-5.5",
+  }
+  for (const [alias, model] of Object.entries(expectedAliases)) {
+    assert(routing.aliases?.[alias] === model, `codefactory-platform/backend/model_routing.json: alias ${alias} must route to ${model}`)
+  }
+  for (const role of ["primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer"]) {
+    assert(routing.role_aliases?.[role] === "planner", `codefactory-platform/backend/model_routing.json: ${role} must use planner alias`)
+  }
+  assert(routing.role_aliases?.developer === "implementation", "codefactory-platform/backend/model_routing.json: developer must use implementation alias")
+  for (const role of ["code-reviewer", "tester", "ui-tester", "test-lead", "security-reviewer", "database-reviewer", "integration-agent", "release-agent", "runtime-maintainer"]) {
+    assert(routing.role_aliases?.[role] === "review", `codefactory-platform/backend/model_routing.json: ${role} must use review alias`)
+  }
+  const supervisorPython = readText("codefactory-platform/backend/worker_supervisor_python.py")
+  const supervisorJs = readText("codefactory-platform/backend/worker_supervisor.js")
+  assert(supervisorPython.includes("from model_routing import model_for_role"), "worker_supervisor_python.py: must use canonical model routing loader")
+  assert(!supervisorPython.includes('return "local-implementation/Qwen/Qwen3.6-27B-FP8"'), "worker_supervisor_python.py: must not hard-code implementation routing")
+  assert(!supervisorPython.includes('return "local-llm/Qwen/Qwen3.6-27B-FP8"'), "worker_supervisor_python.py: must not hard-code local role routing")
+  assert(supervisorJs.includes('require("./model_routing.json")'), "worker_supervisor.js: must load canonical model_routing.json")
+  assert(!supervisorJs.includes('role === "developer") return "local-implementation/Qwen/Qwen3.6-27B-FP8"'), "worker_supervisor.js: must not hard-code developer routing")
+}
+
 function validateHarnessMirrors() {
   const manifest = readJson("tools/harness_mirrors.json")
   assert(Array.isArray(manifest), "tools/harness_mirrors.json: manifest must be an array")
@@ -280,13 +309,16 @@ function validateReauditHarnessGuidance() {
   ]) {
     assertNoStaleImplementationModelWording(rulePath)
     const text = readText(rulePath)
-    assert(text.includes("First-attempt CodeFactory planning, review, test, release, and runtime roles use `local-llm/Qwen/Qwen3.6-27B-FP8`"), `${rulePath}: chain rule must document local role first-attempt routing`)
-    assert(text.includes("first-attempt developer implementation uses `local-implementation/Qwen/Qwen3.6-27B-FP8`"), `${rulePath}: chain rule must document local implementation first-attempt routing`)
+    assert(text.includes("First-attempt CodeFactory planner roles use the canonical `planner` alias"), `${rulePath}: chain rule must document canonical planner alias routing`)
+    assert(text.includes("currently `openai/gpt-5.5`"), `${rulePath}: planner alias must currently use GPT-5.5`)
+    assert(text.includes("first-attempt developer implementation uses the canonical `implementation` alias"), `${rulePath}: chain rule must document local implementation alias routing`)
     assert(text.includes("implementation_model: local-implementation/Qwen/Qwen3.6-27B-FP8"), `${rulePath}: developer packets must require local implementation model`)
     assert(text.includes("verification_model: openai/gpt-5.5"), `${rulePath}: developer packets must require GPT-5.5 verification`)
     assert(!text.includes("implementation_model: openai/gpt-5.5"), `${rulePath}: stale GPT-only implementation routing remains`)
     assert(!text.includes("GPT-5.5-only model routing"), `${rulePath}: stale GPT-only compatibility language remains`)
   }
+
+  validateCanonicalModelRouting()
 
   for (const agentPath of [
     ".opencode/agents/developer.md",
@@ -617,6 +649,7 @@ function validateNoRuntimeHardcodedDefaults(relativePath) {
 function validateRuntimeAuditGaps() {
   const app = readText("codefactory-platform/backend/app.py")
   const supervisor = readText("codefactory-platform/backend/worker_supervisor_python.py")
+  const verificationFlow = readText("codefactory-platform/backend/verification_flow.py")
   const runtime = readText(".opencode/tools/cf_runtime.ts")
   for (const endpoint of ["/verification/cohorts", "/verification/receipts", "/verification/cohorts/fanin", "/pii/activation-gate", "/api/dag/enqueue", "/api/dag/next-ready", "/api/dag/start-cohort", "/api/dag/fanin", "/api/work-units/create", "/api/work-units/batch-enqueue", "/api/context-packets/create"]) {
     assert(app.includes(endpoint), `app.py: missing mutation endpoint ${endpoint}`)
@@ -630,11 +663,11 @@ function validateRuntimeAuditGaps() {
   for (const token of ["update dag_nodes set task_id=coalesce", "work_unit_id=%s", "dag node not found for work unit"]) {
     assert(app.includes(token), `app.py: missing work-unit to DAG-node linkage ${token}`)
   }
-  for (const token of ["require_developer_handoff_verification_plan", "developer implementation terminal handoff requires verification_plan"]) {
-    assert(app.includes(token), `app.py: missing developer terminal handoff verification-plan gate ${token}`)
+  for (const token of ["require_developer_handoff_verification_plan", "developer implementation terminal handoff requires verification_plan", "require_developer_handoff_fanin_gate"]) {
+    assert(app.includes(token) || verificationFlow.includes(token), `shared verification flow: missing developer terminal handoff verification/fanin gate ${token}`)
   }
   for (const token of ["verifier_roles_from_plan", "review_units", "developer verification_plan must include run_id/cohort_id context and at least one verifier role"]) {
-    assert(supervisor.includes(token), `worker_supervisor_python.py: missing verification-plan role inference ${token}`)
+    assert(supervisor.includes(token) || verificationFlow.includes(token), `shared verification flow: missing verification-plan role inference ${token}`)
   }
   for (const agentPath of [
     ".opencode/agents/pir-initiator.md",
@@ -1045,7 +1078,7 @@ function validateContextManifest() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_runtime_enqueue_task", "cf_run_matrix_record_handoff_and_start", "scheduler/router must claim and launch", "deterministic worker bootstrap prompt", "receiver claim/session startup", "durable DB tasks are the continuation mechanism", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "local-implementation/Qwen/Qwen3.6-27B-FP8", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_runtime_enqueue_task", "cf_run_matrix_record_handoff_and_start", "scheduler/router must claim and launch", "deterministic worker bootstrap prompt", "receiver claim/session startup", "durable DB tasks are the continuation mechanism", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "Existing PII artifacts take precedence", "DAG/work-unit branches", "work units", "swarm rollups", "Receipt-only same-role shards are deprecated fallback", "orchestrator/merge-owner", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "local-implementation/Qwen/Qwen3.6-27B-FP8", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
   for (const required of ["delivery_mode: incremental_pii", "delivery_mode: parallel_pii_cohorts", "active_pii_ids", "max_active_piis", "dependency-safe parallel cohort", "Future PIIs outside the active cohort remain provisional", "mission loop review refreshes and reprioritizes remaining provisional PII backlog"]) {
@@ -1127,9 +1160,13 @@ function validateChainOfCommand() {
   assert(config.stage_transitions.implementation.includes("staff_implementation_review"), "chain-of-command.json: implementation must return to staff review")
   assertNoStaleImplementationModelWording("project/.opencode/config/chain-of-command.json")
   assert(!exists(".opencode/config/chain-of-command.json"), "chain-of-command.json: root .opencode/config copy is intentionally absent; project config is source and global config is mirror")
-  assert(config.model_responsibilities.planning_and_validation === "openai/gpt-5.5", "chain-of-command.json: planning/validation must be openai/gpt-5.5")
-  assert(config.model_responsibilities.implementation === "local-implementation/Qwen/Qwen3.6-27B-FP8", "chain-of-command.json: first-attempt implementation must use local-implementation/Qwen/Qwen3.6-27B-FP8")
-  assert(config.model_responsibilities.retry_and_final_verification === "openai/gpt-5.5", "chain-of-command.json: retry/final verification must use openai/gpt-5.5")
+  assert(config.model_responsibilities.canonical_config === "codefactory-platform/backend/model_routing.json", "chain-of-command.json: model responsibilities must point to canonical model routing config")
+  assert(config.model_responsibilities.aliases.planner === "openai/gpt-5.5", "chain-of-command.json: planner alias must use openai/gpt-5.5")
+  assert(config.model_responsibilities.aliases.implementation === "local-implementation/Qwen/Qwen3.6-27B-FP8", "chain-of-command.json: implementation alias must use local-implementation/Qwen/Qwen3.6-27B-FP8")
+  assert(config.model_responsibilities.aliases.review === "local-llm/Qwen/Qwen3.6-27B-FP8", "chain-of-command.json: review alias must use local-llm/Qwen/Qwen3.6-27B-FP8")
+  assert(config.model_responsibilities.aliases.retry === "openai/gpt-5.5", "chain-of-command.json: retry alias must use openai/gpt-5.5")
+  assert(config.model_responsibilities.aliases.final_verification === "openai/gpt-5.5", "chain-of-command.json: final verification alias must use openai/gpt-5.5")
+  assert(config.model_responsibilities.aliases.interactive === "openai/gpt-5.5", "chain-of-command.json: interactive alias must use openai/gpt-5.5")
   for (const action of ["task_spawn", "handoff", "handoff_claim", "retry", "review", "closure", "task_result", "same_role_shard_create", "same_role_shard_result", "same_role_shard_rollup"]) {
     assert(config.enforcement.orchestration_receipt_required_for.includes(action), `chain-of-command.json: enforcement must require orchestration receipt for ${action}`)
   }
@@ -1515,8 +1552,10 @@ function validateSchedulerRuntime() {
   assert(!scheduler.includes("opencode run --agent {role}"), "scheduler_daemon.js: must not launch subagent roles as primary CLI agents")
   assert(supervisorPython.includes("run --agent build"), "worker_supervisor_python.py: must launch through primary build wrapper for subagent role files")
   assert(supervisorPython.includes("Act as CodeFactory role {args.role}"), "worker_supervisor_python.py: build wrapper prompt must carry assigned role")
-  assert(supervisorPython.includes("local-llm/Qwen/Qwen3.6-27B-FP8"), "worker_supervisor_python.py: first-attempt non-developer roles must use local role model")
-  assert(supervisorPython.includes("local-implementation/Qwen/Qwen3.6-27B-FP8"), "worker_supervisor_python.py: developer first attempts must use local implementation model")
+  assert(supervisorPython.includes("from model_routing import model_for_role"), "worker_supervisor_python.py: must use canonical model routing for worker models")
+  assert(readText("codefactory-platform/backend/model_routing.json").includes('"planner": "openai/gpt-5.5"'), "model_routing.json: planner first attempts must use GPT-5.5")
+  assert(readText("codefactory-platform/backend/model_routing.json").includes('"implementation": "local-implementation/Qwen/Qwen3.6-27B-FP8"'), "model_routing.json: developer first attempts must use local implementation model")
+  assert(readText("codefactory-platform/backend/model_routing.json").includes('"review": "local-llm/Qwen/Qwen3.6-27B-FP8"'), "model_routing.json: review/test/release/runtime first attempts must use local role model")
   assert(!supervisor.includes("run-scheduler-worker"), "worker_supervisor.js: launcher must not append run-scheduler-worker")
   assert(!supervisor.includes("-f {prompt_file}"), "worker_supervisor.js: launcher must provide a message; -f alone fails in this OpenCode CLI")
   assert(!scheduler.includes("-f {prompt_file}"), "scheduler_daemon.js: launcher must provide a message; -f alone fails in this OpenCode CLI")
@@ -1984,24 +2023,21 @@ function validateSameRoleShardingPrompts() {
       const file = `${base}/${role}.md`
       if (!exists(file)) continue
       const text = readText(file)
-      assert(text.includes("## Same-Role Sharding"), `${file}: missing same-role sharding section`)
-      assert(text.includes("cf_run_matrix_create_shard_and_start"), `${file}: shard-capable agent must use atomic create_shard_and_start tool`)
-      assert(text.includes("cf_run_matrix_record_shard_result"), `${file}: shard-capable agent must use shard result tool`)
-      assert(text.includes("cf_run_matrix_rollup_shards"), `${file}: shard-capable parent must roll up shards`)
-      assert(text.includes("Any task that can be split into two or more safe, independent, non-overlapping branches must be sharded"), `${file}: shard-capable agent must shard any shardable task`)
-      assert(text.includes("Sharding is not limited to PIIs, DAG nodes, implementation work, or large tasks"), `${file}: shard-capable agent must not limit sharding to PIIs/DAGs/implementation`)
+      assert(text.includes("## Same-Role Sharding") || text.includes("## DAG/Work-Unit Branching"), `${file}: missing DAG/work-unit branching section`)
+      assert(text.includes("DAG/work-unit branches") || text.includes("split into DAG/work-unit branches"), `${file}: branch-capable agent must prefer DAG/work-unit branches`)
+      assert(text.includes("cf_run_matrix") && (text.includes("compatibility/deprecated fallback") || text.includes("Deprecated compatibility fallback")), `${file}: cf_run_matrix tools must be deprecated fallback only`)
+      assert(text.includes("Any task that can be split into two or more safe, independent, non-overlapping branches must be split into DAG/work-unit branches"), `${file}: branch-capable agent must split independent branches into DAG/work-unit work`)
+      assert(text.includes("Branching is not limited to PIIs, DAG nodes, implementation work, or large tasks"), `${file}: branch-capable agent must not limit branching to PIIs/DAGs/implementation`)
       assert(text.includes("Use parallel-first execution"), `${file}: shard-capable agent must use parallel-first execution`)
       assert(text.includes("actively identify independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches"), `${file}: shard-capable agent must identify independent branches at startup`)
-      assert(text.includes("cf_run_matrix_create_shard_and_start"), `${file}: shard-capable agent must start shards atomically`)
       assert(text.includes("do not personally serialize independent work in one context"), `${file}: shard-capable agent must not serialize independent branches`)
       assert(text.includes("orchestrator/merge-owner"), `${file}: shard-capable agent must become orchestrator/merge-owner for independent branches`)
       assert(text.includes("Scope size is not the trigger; safe non-overlap and independence are the trigger"), `${file}: shard-capable agent must not wait for large scope`)
-      assert(text.includes("Continue as the parent orchestrator while shards run"), `${file}: shard-capable parent must continue orchestration while shards run`)
-      assert(text.includes("start the next non-overlapping related shard"), `${file}: shard-capable parent must start safe related follow-up shards`)
+      assert(text.includes("Continue as the parent orchestrator while DAG/work-unit branches run"), `${file}: branch-capable parent must continue orchestration while DAG/work-unit branches run`)
+      assert(text.includes("start the next non-overlapping related branch"), `${file}: branch-capable parent must start safe related follow-up branches`)
       assert(text.includes("files/directories to inspect"), `${file}: shard-capable agent must shard independent file/directory analysis`)
       assert(text.includes("review surfaces"), `${file}: shard-capable agent must shard independent review surfaces`)
       assert(text.includes("validation commands"), `${file}: shard-capable agent must shard independent validation branches`)
-      assert(text.includes("create bounded same-role secondary agents"), `${file}: shard-capable agent must create secondary same-role agents`)
       assert(text.includes("exactly one valid downstream handoff"), `${file}: shard-capable parent must own one downstream handoff`)
     }
     for (const role of shardDenied) {
@@ -2009,7 +2045,7 @@ function validateSameRoleShardingPrompts() {
       if (!exists(file)) continue
       const text = readText(file)
       assert(text.includes("Do not create same-role shards"), `${file}: role must explicitly forbid sharding`)
-      assert(text.includes("next shard-capable owner can create parallel same-role shards"), `${file}: shard-forbidden role must route parallelization downstream`)
+      assert(text.includes("next DAG/work-unit-capable owner can create DAG nodes"), `${file}: shard-forbidden role must route DAG/work-unit branching downstream`)
     }
   }
 }
@@ -2017,7 +2053,7 @@ function validateSameRoleShardingPrompts() {
 function validateParallelFirstRules() {
   for (const rulePath of [".opencode/rules/chain-of-command.md", "project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]) {
     const text = readText(rulePath)
-    for (const required of ["Every shard-capable role must use a parallel-first operating mode", "At startup and after reading the task packet", "actively look for independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches", "without dependency conflict, edit-scope overlap, or shared mutable test/runtime state", "creates bounded same-role shards immediately", "This applies to exploration, analysis, and planning work", "parent remains active as orchestrator/merge-owner while shards run", "starts the next non-overlapping related shard", "Same-role sharding is mandatory for any task that can be split into two or more safe, independent, non-overlapping branches", "Sharding is not limited to PIIs, DAG nodes, implementation work, or large tasks", "files/directories to inspect", "review surfaces", "validation commands", "must not serialize independent analysis or execution branches", "Scope size is not the trigger; safe non-overlap and independence are the trigger"]) {
+    for (const required of ["Every branch-capable role must use a parallel-first operating mode", "At startup and after reading the task packet", "actively look for independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches", "without dependency conflict, edit-scope overlap, or shared mutable test/runtime state", "splits the work into DAG nodes, context packets, work units, active cohort branches, and swarm rollups", "This applies to exploration, analysis, and planning work", "parent remains active as orchestrator/merge-owner", "starts the next non-overlapping related branch", "Safe independent work must be split into DAG/work-unit branches", "Branching is not limited to PIIs, DAG nodes, implementation work, or large tasks", "files/directories to inspect", "review surfaces", "validation commands", "must not serialize independent analysis or execution branches", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "Receipt-only same-role shards are deprecated fallback only"]) {
       assert(text.includes(required), `${rulePath}: missing parallel-first sharding rule ${required}`)
     }
   }
@@ -2374,10 +2410,10 @@ assert(runtimeRule.includes("immediate parent agent"), "runtime rule missing imm
 
 for (const rulePath of ["project/.opencode/rules/multi-llm-support.md", "global/.config/opencode/rules/multi-llm-support.md"]) {
   const rule = readText(rulePath)
-  assert(rule.includes("Default interactive/native OpenCode Pilot sessions and all non-CodeFactory-role work use `openai/gpt-5.5`"), `${rulePath}: missing GPT-5.5 native/non-role ownership rule`)
-  assert(rule.includes("Every CodeFactory role retry uses `openai/gpt-5.5`"), `${rulePath}: missing GPT-5.5 retry ownership rule`)
-  assert(rule.includes("Native/non-role planning, review, security intelligence decisions, retries, final acceptance, and post-implementation verification stay on `openai/gpt-5.5`"), `${rulePath}: missing resolved native/non-role GPT-5.5 intelligence boundary`)
-  assert(rule.includes("First-attempt CodeFactory role workers use `local-llm/Qwen/Qwen3.6-27B-FP8` for planning/review/security/test/release/runtime roles"), `${rulePath}: missing first-attempt CodeFactory local role routing boundary`)
+  assert(rule.includes("Default interactive/native OpenCode Pilot sessions, planner roles, retries, final acceptance, and post-implementation verification use `openai/gpt-5.5`"), `${rulePath}: missing GPT-5.5 planner/native/retry/final ownership rule`)
+  assert(rule.includes("`retry`: `openai/gpt-5.5`"), `${rulePath}: missing GPT-5.5 retry alias rule`)
+  assert(rule.includes("CodeFactory planner roles, retries, final acceptance, and post-implementation verification stay on `openai/gpt-5.5`"), `${rulePath}: missing resolved planner/native GPT-5.5 intelligence boundary`)
+  assert(rule.includes("review/test/security/database/integration/release/runtime evidence roles use `local-llm/Qwen/Qwen3.6-27B-FP8`"), `${rulePath}: missing first-attempt CodeFactory review local routing boundary`)
   assert(rule.includes("Qwen/Qwen3.6-27B-FP8"), `${rulePath}: missing local implementation model rule`)
   assert(rule.includes("post-implementation verification"), `${rulePath}: missing GPT-5.5 verification return rule`)
 }

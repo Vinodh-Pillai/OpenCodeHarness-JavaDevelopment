@@ -240,6 +240,14 @@ Why this helps:
 Updated:
 
 ```text
+.agent-runtime/runs/<run_id>/current/status.json
+.agent-runtime/runs/<run_id>/current/run.json
+.agent-runtime/runs/<run_id>/current/dashboard/task-matrix.json
+```
+
+Legacy compatibility-read fallback:
+
+```text
 project/.agent-runtime/current/status.json
 project/.agent-runtime/current/run.json
 project/.agent-runtime/current/dashboard/task-matrix.json
@@ -256,7 +264,8 @@ Why this helps:
 
 - dashboards from different IDEs or systems can be distinguished
 - agents can avoid acting on the wrong run
-- PostgreSQL rows and mirror artifacts can be correlated by project/run identity
+- PostgreSQL rows and run-scoped mirror artifacts can be correlated by project/run identity
+- stale `.agent-runtime/current` files are treated as legacy fallback evidence, not operational source of truth
 
 ### 11. Intervention Schema
 

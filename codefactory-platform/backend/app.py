@@ -14,6 +14,17 @@ from psycopg.rows import dict_row
 
 from chain_policy import ALLOWED_HANDOFFS, STATE_TRANSITIONS, STAGE_TRANSITIONS
 from dashboard_ui import dashboard_html
+from verification_flow import (
+    auto_fanin_verification_cohort,
+    developer_verification_plan_from_metadata,
+    fanin_verification_cohort_with_conn,
+    fanout_verification_from_completion as shared_fanout_verification_from_completion,
+    normalize_verifier_verdict,
+    require_developer_completion_verification_plan,
+    require_developer_handoff_fanin_gate,
+    require_developer_handoff_verification_plan as shared_require_developer_handoff_verification_plan,
+    verification_plan_from_enqueue_body,
+)
 
 
 logging.basicConfig(level=logging.INFO, format="[backend] %(asctime)s %(levelname)s %(message)s")
@@ -759,73 +770,27 @@ def verifier_units_for_role(plan, role):
 
 
 def fanout_verification_from_completion(conn, task, body):
-    if task.get("role") != "developer" or body.get("status") != "completed":
-        return None
-    metadata = to_json(task.get("metadata")) or {}
-    completion_metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
-    merged_metadata = {**metadata, **completion_metadata}
-    plan = merged_metadata.get("verification_plan") or merged_metadata.get("verification") or merged_metadata.get("verificationPlan")
-    if not isinstance(plan, dict):
-        return None
-    run_id = plan.get("run_id") or merged_metadata.get("run_id") or task.get("run_id")
-    slice_id = plan.get("slice_id") or merged_metadata.get("slice_id") or merged_metadata.get("slice") or task.get("task_id")
-    cohort_id = plan.get("cohort_id") or merged_metadata.get("verification_cohort_id") or merged_metadata.get("cohort_id") or f"verify-{run_id}-{slice_id}"
-    required = dedupe_strings(plan.get("required_verifiers") or merged_metadata.get("required_verifiers") or verifier_roles_from_plan(plan))
-    optional = dedupe_strings(plan.get("optional_verifiers") or plan.get("conditional_verifiers") or merged_metadata.get("conditional_verifiers"))
-    if not run_id or not cohort_id or not required:
-        return None
-    existing = conn.execute("select * from verification_cohorts where cohort_id=%s", [cohort_id]).fetchone()
-    if existing and to_json(existing.get("fanout_task_ids")):
-        return {"cohort_id": cohort_id, "fanout_task_ids": to_json(existing.get("fanout_task_ids")) or [], "already_fanned_out": True}
-    cohort_metadata = {"slice_id": slice_id, "source": "developer_completion", "verification_plan": plan, **{k: v for k, v in merged_metadata.items() if k in {"dag_id", "pii_id", "work_unit_id"}}}
-    conn.execute("insert into verification_cohorts(cohort_id, run_id, source_task_id, status, required_verifiers, optional_verifiers, conditional_verifiers, fanin_policy, metadata) values (%s,%s,%s,'pending',%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb) on conflict (cohort_id) do update set required_verifiers=excluded.required_verifiers, optional_verifiers=excluded.optional_verifiers, conditional_verifiers=excluded.conditional_verifiers, fanin_policy=excluded.fanin_policy, metadata=verification_cohorts.metadata || excluded.metadata, updated_at=now()", [cohort_id, run_id, task["task_id"], json.dumps(required), json.dumps(optional), json.dumps(plan.get("conditional_verifiers") or optional), plan.get("fanin_policy") or "all_required_pass_optional_high_severity_blocks", json.dumps(cohort_metadata)])
-    fanout_task_ids = []
-    for role in required:
-        verifier_task_id = f"{task['task_id']}-verify-{safe_name(role)}"
-        units = verifier_units_for_role(plan, role)
-        verifier_metadata = {"source_of_truth": "postgres", "task_category": "verification", "verification_cohort_id": cohort_id, "source_task_id": task["task_id"], "slice_id": slice_id, "verification_plan": plan, "verification_units": units}
-        required_action = f"Verify developer completion for source task {task['task_id']} in cohort {cohort_id}; record verifier receipt for role {role}."
-        acceptance = plan.get("acceptance_criteria") or plan.get("closure_requirements") or [f"Given developer completion {task['task_id']} when {role} verification finishes then a verifier receipt is recorded for cohort {cohort_id}."]
-        conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,true) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, role=excluded.role, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, updated_at=now()", [verifier_task_id, run_id, task["task_id"], task.get("visioner_task_id"), task.get("iteration") or 1, role, task.get("selected_folder"), "implementation", "verification_fanin", json.dumps(plan.get("read_scope") or []), json.dumps([]), json.dumps(plan.get("execute_scope") or []), required_action, json.dumps(acceptance), int(plan.get("max_retries") or 3), json.dumps(verifier_metadata)])
-        conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'verification_task_enqueued',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, verifier_task_id, json.dumps({"cohort_id": cohort_id, "source_task_id": task["task_id"], "role": role})])
-        notify_scheduler(conn, "verification_task_enqueued", verifier_task_id, role)
-        fanout_task_ids.append(verifier_task_id)
-    conn.execute("update verification_cohorts set status='fanout_pending', fanout_task_ids=%s::jsonb, updated_at=now() where cohort_id=%s", [json.dumps(fanout_task_ids), cohort_id])
-    conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'verification_cohort_fanned_out',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, task["task_id"], json.dumps({"cohort_id": cohort_id, "fanout_task_ids": fanout_task_ids})])
-    return {"cohort_id": cohort_id, "fanout_task_ids": fanout_task_ids, "already_fanned_out": False}
+    return shared_fanout_verification_from_completion(conn, task, body, source_label="app", notify=notify_scheduler)
 
 
 def developer_verification_plan_from(task, body):
     if task.get("role") != "developer":
         return None
-    metadata = to_json(task.get("metadata")) or {}
-    completion_metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
-    merged_metadata = {**metadata, **completion_metadata}
-    plan = merged_metadata.get("verification_plan") or merged_metadata.get("verification") or merged_metadata.get("verificationPlan")
-    return plan if isinstance(plan, dict) else None
-
-
-def verification_plan_from_enqueue_body(body, metadata=None):
-    metadata = metadata if isinstance(metadata, dict) else {}
-    plan = body.get("verification_plan") or body.get("verification") or body.get("verificationPlan") or metadata.get("verification_plan") or metadata.get("verification") or metadata.get("verificationPlan")
-    return plan if isinstance(plan, dict) else None
+    return developer_verification_plan_from_metadata(task, body)
 
 
 def require_developer_verification_plan(task, body):
-    if task.get("role") == "developer" and body.get("status") == "completed" and not developer_verification_plan_from(task, body):
-        raise ValueError("developer completion requires verification_plan before implementation can advance to verification or closed")
+    try:
+        require_developer_completion_verification_plan(task, body, body.get("status"))
+    except RuntimeError as error:
+        raise ValueError(str(error))
 
 
 def require_developer_handoff_verification_plan(body, metadata, role):
-    task_category = metadata.get("task_category") or body.get("task_category")
-    terminal_handoff = (
-        body.get("from_agent") == "developer"
-        and body.get("to_agent") in {"staff-engineer", "code-reviewer", "tester", "ui-tester"}
-        and (body.get("workflow_stage") == "implementation" or body.get("next_workflow_stage") in {"staff_implementation_review", "code_review", "functional_test", "ui_ux_test"})
-    )
-    developer_implementation_task = role == "developer" and task_category == "implementation" and body.get("next_workflow_stage") in {"staff_implementation_review", "code_review", "functional_test", "ui_ux_test"}
-    if (terminal_handoff or developer_implementation_task) and not verification_plan_from_enqueue_body(body, metadata):
-        raise ValueError("developer implementation terminal handoff requires verification_plan")
+    try:
+        shared_require_developer_handoff_verification_plan(body, metadata, role)
+    except RuntimeError as error:
+        raise ValueError(str(error))
 
 
 def declared_artifact_paths(body):
@@ -1478,69 +1443,8 @@ def record_verifier_receipt(body):
         return {**dict(row), "auto_fanin": fanin}
 
 
-def has_high_severity_finding(findings):
-    for finding in findings or []:
-        if isinstance(finding, dict) and str(finding.get("severity") or "").lower() in {"critical", "high", "blocker"}:
-            return True
-    return False
-
-
-def defect_findings_from_receipts(receipts):
-    defects = []
-    for receipt in receipts:
-        verdict = receipt.get("verdict")
-        findings = to_json(receipt.get("findings")) or []
-        if verdict in {"blocked", "changes_required", "failed", "fail"} and not findings:
-            defects.append({"role": receipt.get("role"), "receipt_id": receipt.get("receipt_id"), "severity": "medium", "summary": f"{receipt.get('role')} verifier returned {verdict}"})
-        for finding in findings:
-            if isinstance(finding, dict):
-                defects.append({"role": receipt.get("role"), "receipt_id": receipt.get("receipt_id"), **finding})
-            else:
-                defects.append({"role": receipt.get("role"), "receipt_id": receipt.get("receipt_id"), "severity": "medium", "summary": str(finding)})
-    return defects
-
-
-def write_verification_defect_packet(conn, cohort, fanin_id, receipts, defects):
-    if not defects:
-        return None
-    packet_id = f"defects-{fanin_id}"
-    metadata = {"source_fanin": fanin_id, "source_task_id": cohort["source_task_id"], "cohort_id": cohort["cohort_id"], "fix_scope": "developer", "validation_required": to_json(cohort.get("required_verifiers")) or []}
-    row = conn.execute("insert into merged_defect_packets(packet_id, run_id, dag_id, source_rollup_id, status, defects, target_role, metadata) values (%s,%s,%s,%s,'open',%s::jsonb,'developer',%s::jsonb) on conflict (packet_id) do update set defects=excluded.defects, status='open', target_role='developer', metadata=merged_defect_packets.metadata || excluded.metadata returning *", [packet_id, cohort["run_id"], (to_json(cohort.get("metadata")) or {}).get("dag_id"), fanin_id, json.dumps(defects), json.dumps(metadata)]).fetchone()
-    return dict(row)
-
-
-def fanin_verification_cohort_with_conn(conn, body, require_complete=False):
-    cohort_id = body.get("cohort_id")
-    if not cohort_id:
-        raise ValueError("cohort_id is required")
-    cohort = conn.execute("select * from verification_cohorts where cohort_id=%s", [cohort_id]).fetchone()
-    if not cohort:
-        raise ValueError("verification cohort not found")
-    receipts = rows(conn.execute("select * from verifier_receipts where cohort_id=%s", [cohort_id]))
-    receipt_roles = {row["role"] for row in receipts}
-    required = to_json(cohort.get("required_verifiers")) or []
-    optional = to_json(cohort.get("optional_verifiers")) or to_json(cohort.get("conditional_verifiers")) or []
-    missing = [role for role in required if role not in receipt_roles]
-    if require_complete and missing:
-        return None
-    required_receipts = [row for row in receipts if row["role"] in required]
-    optional_receipts = [row for row in receipts if row["role"] in optional]
-    required_verdicts = [row["verdict"] for row in required_receipts]
-    optional_high_blockers = [row for row in optional_receipts if row["verdict"] == "blocked" or has_high_severity_finding(to_json(row.get("findings")) or [])]
-    verdict = "blocked" if missing or any(v == "blocked" for v in required_verdicts) or optional_high_blockers else "changes_required" if any(v == "changes_required" for v in required_verdicts) else "pass"
-    source_task_transition_ready = verdict == "pass" and not missing
-    fanin_id = body.get("fanin_id") or f"fanin-{cohort_id}"
-    defects = defect_findings_from_receipts([row for row in receipts if row["verdict"] != "pass"] + optional_high_blockers)
-    defect_packet = write_verification_defect_packet(conn, cohort, fanin_id, receipts, defects) if defects else None
-    metadata = {**(body.get("metadata") or {}), "source_task_transition_ready": source_task_transition_ready, "defect_packet_id": defect_packet.get("packet_id") if defect_packet else None}
-    blocking_findings = {"missing_required_verifiers": missing, "optional_high_severity_blockers": [row["receipt_id"] for row in optional_high_blockers]}
-    row = conn.execute("insert into verification_fanin_receipts(fanin_id, cohort_id, run_id, source_task_id, verdict, verifier_receipts, blocking_findings, merged_fix_packet, closure_recommendation, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb) on conflict (fanin_id) do update set verdict=excluded.verdict, verifier_receipts=excluded.verifier_receipts, blocking_findings=excluded.blocking_findings, merged_fix_packet=excluded.merged_fix_packet, closure_recommendation=excluded.closure_recommendation, metadata=verification_fanin_receipts.metadata || excluded.metadata returning *", [fanin_id, cohort_id, cohort["run_id"], cohort["source_task_id"], verdict, json.dumps([row["receipt_id"] for row in receipts]), json.dumps(blocking_findings), body.get("merged_fix_packet") or (defect_packet.get("packet_id") if defect_packet else None), body.get("closure_recommendation"), json.dumps(metadata)]).fetchone()
-    conn.execute("update verification_cohorts set status=%s, updated_at=now() where cohort_id=%s", [verdict, cohort_id])
-    return {**dict(row), "defect_packet": defect_packet}
-
-
 def auto_fanin_verification_cohort(conn, cohort_id):
-    return fanin_verification_cohort_with_conn(conn, {"cohort_id": cohort_id, "metadata": {"auto_fanin": True}}, require_complete=True)
+    return fanin_verification_cohort_with_conn(conn, {"cohort_id": cohort_id, "metadata": {"auto_fanin": True}}, require_complete=True, source="app")
 
 
 def fanin_verification_cohort(body):
@@ -1958,6 +1862,7 @@ def scheduler_view():
         tasks = load_task_queue(conn)
         pii_lanes, parallel_pii_summary = build_parallel_pii_state(tasks)
         metrics = scheduler_metrics(conn)
+        dag_observability = dag_status({})
         return {
             "ok": True,
             "source_of_truth": "postgres",
@@ -1975,6 +1880,7 @@ def scheduler_view():
             "parallel_pii_summary": parallel_pii_summary,
             "scheduler_metrics": metrics,
             "model_pool_utilization": metrics.get("model_pool_utilization", {}),
+            "dag_observability": dag_observability,
             "handoffs": rows(conn.execute("select * from handoffs order by created_at desc limit 500")),
             "attempts": rows(conn.execute("select * from task_attempts order by started_at desc limit 500")),
             "workers": workers,

@@ -6,6 +6,7 @@ const { spawn, execFile } = require("node:child_process")
 const { Client } = require("pg")
 const { root, runRuntimeRoot } = require("./runtime_paths")
 const { publishRuntimeEvent } = require("./redis_accelerator")
+const modelRouting = require("./model_routing.json")
 
 const args = parseArgs(process.argv.slice(2))
 const workerCwd = path.resolve(args.worker_cwd || process.env.CODEFACTORY_SELECTED_FOLDER || process.cwd())
@@ -221,26 +222,8 @@ function parseArgs(argv) {
 }
 
 function modelForRole(role) {
-  if (role === "developer") return "local-implementation/Qwen/Qwen3.6-27B-FP8"
-  if ([
-    "primary-planner",
-    "principal-product-owner",
-    "principal-planner",
-    "principal-engineer",
-    "pir-initiator",
-    "product-owner",
-    "staff-engineer",
-    "code-reviewer",
-    "tester",
-    "ui-tester",
-    "test-lead",
-    "security-reviewer",
-    "database-reviewer",
-    "integration-agent",
-    "release-agent",
-    "runtime-maintainer",
-  ].includes(role)) return "local-llm/Qwen/Qwen3.6-27B-FP8"
-  return ""
+  const alias = modelRouting.role_aliases?.[role]
+  return alias ? modelRouting.aliases?.[alias] || "" : ""
 }
 
 function splitTemplate(template) {
