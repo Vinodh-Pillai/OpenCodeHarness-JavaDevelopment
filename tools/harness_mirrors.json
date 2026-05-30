@@ -44,6 +44,14 @@
     "mirrors": ["project/.opencode/tools/cf_runtime.ts", "global/.config/opencode/tools/cf_runtime.ts"]
   },
   {
+    "source": ".opencode/tools/cf_orchestrator.ts",
+    "mirrors": ["project/.opencode/tools/cf_orchestrator.ts", "global/.config/opencode/tools/cf_orchestrator.ts"]
+  },
+  {
+    "source": ".opencode/tools/cf_run_matrix.ts",
+    "mirrors": ["project/.opencode/tools/cf_run_matrix.ts", "global/.config/opencode/tools/cf_run_matrix.ts"]
+  },
+  {
     "source": ".opencode/opencode.jsonc",
     "mirrors": ["project/opencode.jsonc", "global/.config/opencode/opencode.jsonc"]
   },
@@ -76,6 +84,22 @@
     "mirrors": ["project/.opencode/agents/visioner.md", "global/.config/opencode/agents/visioner.md"]
   },
   {
+    "source": ".opencode/agents/code-reviewer.md",
+    "mirrors": ["project/.opencode/agents/code-reviewer.md", "global/.config/opencode/agents/code-reviewer.md"]
+  },
+  {
+    "source": ".opencode/agents/database-reviewer.md",
+    "mirrors": ["project/.opencode/agents/database-reviewer.md", "global/.config/opencode/agents/database-reviewer.md"]
+  },
+  {
+    "source": ".opencode/agents/security-reviewer.md",
+    "mirrors": ["project/.opencode/agents/security-reviewer.md", "global/.config/opencode/agents/security-reviewer.md"]
+  },
+  {
+    "source": ".opencode/agents/integration-agent.md",
+    "mirrors": ["project/.opencode/agents/integration-agent.md", "global/.config/opencode/agents/integration-agent.md"]
+  },
+  {
     "source": ".opencode/rules/chain-of-command.md",
     "mirrors": ["project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]
   },
@@ -90,6 +114,26 @@
   {
     "source": "project/.opencode/schemas/task-packet.schema.json",
     "mirrors": ["global/.config/opencode/schemas/task-packet.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/risk-route.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/risk-route.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/verification-cohort.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/verification-cohort.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/verifier-receipt.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/verifier-receipt.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/verification-fanin.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/verification-fanin.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/pii-status-index.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/pii-status-index.schema.json"]
   },
   {
     "source": "project/.opencode/config/chain-of-command.json",

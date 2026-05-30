@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codefactory.local/schemas/verification-cohort.schema.json",
+  "title": "CodeFactory Verification Cohort",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cohort_id", "source_task_id", "required_verifiers", "fanin_policy"],
+  "properties": {
+    "cohort_id": { "type": "string", "minLength": 1 },
+    "source_task_id": { "type": "string", "minLength": 1 },
+    "required_verifiers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "optional_verifiers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "default": [] },
+    "conditional_verifiers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "default": [] },
+    "fanin_policy": { "enum": ["all_required_pass_optional_high_severity_blocks", "all_required_pass", "manual_fanin_required"] },
+    "fanout_task_ids": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "default": [] }
+  }
+}

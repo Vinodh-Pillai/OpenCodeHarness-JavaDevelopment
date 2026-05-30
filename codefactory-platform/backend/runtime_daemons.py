@@ -47,7 +47,7 @@ def is_alive(pid):
     if not pid:
         return False
     if os.name == "nt":
-        result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+        result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False, creationflags=creationflags(), startupinfo=startupinfo())
         output = result.stdout.strip()
         if not output or output.startswith("INFO:"):
             return False
@@ -69,6 +69,15 @@ def creationflags():
     return getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
 
 
+def startupinfo():
+    if os.name != "nt":
+        return None
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = subprocess.SW_HIDE
+    return info
+
+
 def python_executable():
     return sys.executable or ("py" if os.name == "nt" else "python3")
 
@@ -77,7 +86,7 @@ def spawn_daemon(script: Path, name: str, env):
     ensure_dirs()
     stdout = open(LOG_DIR / f"{name}.stdout.log", "a", encoding="utf-8")
     stderr = open(LOG_DIR / f"{name}.stderr.log", "a", encoding="utf-8")
-    proc = subprocess.Popen([python_executable(), "-u", str(script)], cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, env=env, creationflags=creationflags(), close_fds=False if os.name == "nt" else True)
+    proc = subprocess.Popen([python_executable(), "-u", str(script)], cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, env=env, creationflags=creationflags(), startupinfo=startupinfo(), close_fds=False if os.name == "nt" else True)
     stdout.close()
     stderr.close()
     return proc
@@ -201,7 +210,7 @@ def restart_async():
     op_file = RESTART_OPS / f"{op_id}.json"
     write_json(op_file, {"op_id": op_id, "status": "started", "requested_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "launcher": "python"})
     flags = creationflags()
-    proc = subprocess.Popen([python_executable(), str(Path(__file__).resolve()), "restart-child", str(op_file)], cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "CODEFACTORY_SELECTED_FOLDER": str(SELECTED_FOLDER)}, creationflags=flags, close_fds=False if os.name == "nt" else True)
+    proc = subprocess.Popen([python_executable(), str(Path(__file__).resolve()), "restart-child", str(op_file)], cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "CODEFACTORY_SELECTED_FOLDER": str(SELECTED_FOLDER)}, creationflags=flags, startupinfo=startupinfo(), close_fds=False if os.name == "nt" else True)
     write_json(op_file, {"op_id": op_id, "status": "spawned", "helper_pid": proc.pid, "requested_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "launcher": "python"})
     return {"ok": True, "action": "restart-async", "launcher": "python", "op_id": op_id, "helper_pid": proc.pid, "op_file": str(op_file.relative_to(ROOT)).replace("\\", "/")}
 

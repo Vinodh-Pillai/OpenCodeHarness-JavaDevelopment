@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codefactory.local/schemas/verifier-receipt.schema.json",
+  "title": "CodeFactory Verifier Receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["role", "verdict", "evidence", "findings"],
+  "properties": {
+    "role": { "type": "string", "minLength": 1 },
+    "verdict": { "enum": ["pass", "pass_with_risks", "changes_required", "blocked"] },
+    "findings": { "type": "array", "items": { "type": "object" } },
+    "evidence": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "commands_or_tools": { "type": "array", "items": { "type": "string" }, "default": [] },
+    "files_inspected": { "type": "array", "items": { "type": "string" }, "default": [] },
+    "residual_risks": { "type": "array", "items": { "type": "string" }, "default": [] },
+    "required_next_owner": { "type": "string" }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codefactory.local/schemas/risk-route.schema.json",
+  "title": "CodeFactory Risk Route",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["risk_class", "change_type", "blast_radius", "required_verifiers", "rollback_required"],
+  "properties": {
+    "risk_class": { "enum": ["R0_trivial", "R1_low", "R2_medium", "R3_high", "R4_blocked_or_sensitive"] },
+    "change_type": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "blast_radius": { "type": "string", "minLength": 1 },
+    "ui_impact": { "type": "boolean" },
+    "db_impact": { "type": "boolean" },
+    "security_impact": { "type": "boolean" },
+    "contract_impact": { "type": "boolean" },
+    "deployment_impact": { "type": "boolean" },
+    "required_verifiers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "optional_verifiers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "default": [] },
+    "conditional_verifiers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "default": [] },
+    "rollback_required": { "type": "boolean" },
+    "rationale": { "type": "string" }
+  }
+}

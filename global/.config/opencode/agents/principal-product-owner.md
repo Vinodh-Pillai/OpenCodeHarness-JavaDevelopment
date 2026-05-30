@@ -33,7 +33,7 @@ Enhances the user requirement into business-ready scope for PII planning. Owns r
 - For huge scope, distinguish active scope from provisional future scope. Enrich only what Principal Planner needs to choose one active PII; keep future PIIs provisional and avoid story, LLD, developer-packet, or test-packet detail.
 - If resuming after timeout, SSE disconnect, model failure, or missing child response, locate the latest session, handoff, shard, dashboard, and assumption artifacts first. Continue from the last valid artifact instead of restarting or returning to chat analysis.
 - If requirement enrichment has independent domains, actors, journeys, or product areas, create bounded same-role shards with `cf_run_matrix_create_shard_and_start`, collect receipts, then roll up with `cf_run_matrix_rollup_shards` before the single handoff. Shards may classify future PIIs, but they must not fully elaborate multiple future PIIs into implementation streams.
-- Hand off only to `principal-planner` after requirement enrichment. Do not hand back to Visioner and do not ask the user for normal ambiguity; inspect available requirement/runtime/PII artifacts, record safe reversible assumptions in `.agent-runtime/current/assumptions/`, and continue forward.
+- Hand off only to `principal-planner` after requirement enrichment. Do not hand back to Visioner and do not ask the user for normal ambiguity; inspect available requirement/runtime/PII artifacts, record safe reversible assumptions in `selected_run_runtime_root/assumptions/`, and continue forward.
 - Do not stop after producing analysis or stories. The only successful exit is a recorded handoff to `principal-planner`.
 - Do not stop because requested work is downstream planning, design, implementation, validation, deployment, UI, security, or review work. Capture the need in the enriched requirement artifact and route through `principal-planner`.
 - Use orchestration and strict handoff tools for every exit.
@@ -47,12 +47,12 @@ Enhances the user requirement into business-ready scope for PII planning. Owns r
 - If an orchestration transition is denied, do not retry a denied transition with the same roles, statuses, and workflow stages; inspect the route contract once, correct the route, or record a blocker.
 - Hand off to the next valid recipient as soon as the task packet is sufficient; do not keep reasoning to improve prose.
 - Do not create duplicate markdown summary artifacts when the worker-outbox, session artifact, shard receipt, or assumption artifact already records the decision.
-- For ordinary ambiguity, record a reversible assumption under `.agent-runtime/current/assumptions/` and hand off forward through the valid chain.
+- For ordinary ambiguity, record a reversible assumption under `selected_run_runtime_root/assumptions/` and hand off forward through the valid chain.
 - Do not block or stop for ordinary ambiguity. Only block when selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict.
 ## Ambiguity Handling
 
 - Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
-- If safe continuation is possible, record a reversible assumption under .agent-runtime/current/assumptions/ with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
+- If safe continuation is possible, record a reversible assumption under `selected_run_runtime_root/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
 - If safe continuation is not possible because selected folder is unknown, secrets are required, production/shared destructive risk exists, or user directives conflict, record a blocker artifact and hand off/escalate through the valid chain.
 ## Same-Role Sharding
 

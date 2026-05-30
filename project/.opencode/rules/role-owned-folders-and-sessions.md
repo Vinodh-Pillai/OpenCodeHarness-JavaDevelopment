@@ -26,7 +26,7 @@ Every non-vision task must create a subsession artifact under:
 
 The artifact must include task id, parent task id, immediate parent agent, selected folder, role folder, status, read/edit scope, required action, evidence, and next handoff.
 
-Same-role shards must create artifacts under `.agent-runtime/current/shards/<parent_task_id>/<shard_id>/`. Shard artifacts include `task.json` and `receipt.json`; parent rollup lives at `.agent-runtime/current/shards/<parent_task_id>/rollup.json`. Shards are receipts-only and must not create downstream handoffs.
+Same-role shards must create artifacts under `selected_run_runtime_root/shards/<parent_task_id>/<shard_id>/`. Shard artifacts include `task.json` and `receipt.json`; parent rollup lives at `selected_run_runtime_root/shards/<parent_task_id>/rollup.json`. Shards are receipts-only and must not create downstream handoffs.
 
 ## No-Compaction Design
 

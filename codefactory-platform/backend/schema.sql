@@ -250,6 +250,70 @@ create table if not exists task_locks (
 );
 
 create unique index if not exists idx_task_locks_active_task on task_locks(task_id) where status = 'active';
+create index if not exists idx_task_locks_active_run on task_locks(run_id, status, lease_expires_at) where status = 'active';
+
+create table if not exists verification_cohorts (
+  cohort_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  source_task_id text not null references tasks(task_id) on delete cascade,
+  status text not null default 'pending',
+  required_verifiers jsonb not null default '[]'::jsonb,
+  optional_verifiers jsonb not null default '[]'::jsonb,
+  conditional_verifiers jsonb not null default '[]'::jsonb,
+  fanin_policy text not null default 'all_required_pass_optional_high_severity_blocks',
+  fanout_task_ids jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists verifier_receipts (
+  receipt_id text primary key,
+  cohort_id text not null references verification_cohorts(cohort_id) on delete cascade,
+  run_id text not null references runs(run_id) on delete cascade,
+  task_id text not null references tasks(task_id) on delete cascade,
+  role text not null,
+  verdict text not null,
+  evidence jsonb not null default '[]'::jsonb,
+  findings jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists verification_fanin_receipts (
+  fanin_id text primary key,
+  cohort_id text not null references verification_cohorts(cohort_id) on delete cascade,
+  run_id text not null references runs(run_id) on delete cascade,
+  source_task_id text not null references tasks(task_id) on delete cascade,
+  verdict text not null,
+  verifier_receipts jsonb not null default '[]'::jsonb,
+  blocking_findings jsonb not null default '[]'::jsonb,
+  merged_fix_packet text,
+  closure_recommendation text,
+  created_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists pii_status_index (
+  run_id text not null references runs(run_id) on delete cascade,
+  pii_id text not null,
+  cohort_id text not null default 'single',
+  status text not null default 'provisional',
+  activation_state text not null default 'waiting_on_activation_gate',
+  dependency_state text not null default 'unknown',
+  active_task_count integer not null default 0,
+  blocked_task_count integer not null default 0,
+  done_task_count integer not null default 0,
+  activation_gate_artifact text,
+  updated_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb,
+  primary key (run_id, pii_id, cohort_id)
+);
+
+create index if not exists idx_verification_cohorts_run_status on verification_cohorts(run_id, status);
+create index if not exists idx_verifier_receipts_cohort_role on verifier_receipts(cohort_id, role);
+create unique index if not exists idx_verifier_receipts_one_effective_role on verifier_receipts(cohort_id, role);
+create index if not exists idx_pii_status_index_run_status on pii_status_index(run_id, status, activation_state);
 
 create table if not exists parent_return_locks (
   lock_id text primary key,

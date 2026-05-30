@@ -47,12 +47,12 @@ Owns team-level technical design and developer-ready execution context. Works wi
 - If an orchestration transition is denied, do not retry a denied transition with the same roles, statuses, and workflow stages; inspect the route contract once, correct the route, or record a blocker.
 - Hand off to the next valid recipient as soon as the task packet is sufficient; do not keep reasoning to improve prose.
 - Do not create duplicate markdown summary artifacts when the worker-outbox, session artifact, shard receipt, or assumption artifact already records the decision.
-- For ordinary ambiguity, record a reversible assumption under `.agent-runtime/current/assumptions/` and hand off forward through the valid chain.
+- For ordinary ambiguity, record a reversible assumption under `selected_run_runtime_root/assumptions/` and hand off forward through the valid chain.
 - Do not block or stop for ordinary ambiguity. Only block when selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict.
 ## Ambiguity Handling
 
 - Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
-- If safe continuation is possible, record a reversible assumption under .agent-runtime/current/assumptions/ with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
+- If safe continuation is possible, record a reversible assumption under `selected_run_runtime_root/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
 - If safe continuation is not possible because selected folder is unknown, secrets are required, production/shared destructive risk exists, or user directives conflict, record a blocker artifact and hand off/escalate through the valid chain.
 ## Same-Role Sharding
 

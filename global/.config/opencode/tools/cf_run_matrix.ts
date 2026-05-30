@@ -205,6 +205,20 @@ function requireNonEmpty(value: unknown, label: string) {
 
 function requireOrchestrationReceipt(value: unknown, action: string) {
   if (typeof value !== "string" || !value.trim()) throw new Error(`cf_orchestrator denied ${action}: orchestration_receipt from cf_orchestrator_evaluate_transition is required before runtime mutation`)
+  let receipt: Record<string, unknown>
+  try {
+    receipt = JSON.parse(value) as Record<string, unknown>
+  } catch {
+    throw new Error(`cf_orchestrator denied ${action}: orchestration_receipt must be parsed JSON, not an opaque string`)
+  }
+  if (receipt.allowed !== true || (receipt.decision !== undefined && receipt.decision !== "allow")) throw new Error(`cf_orchestrator denied ${action}: receipt is not an allowed transition`)
+  if (receipt.expires_at && Date.parse(String(receipt.expires_at)) <= Date.now()) throw new Error(`cf_orchestrator denied ${action}: receipt is expired`)
+}
+
+function requireLegacyDirectModeEnabled() {
+  if (process.env.CODEFACTORY_ALLOW_LEGACY_DIRECT_MODE !== "1") {
+    throw new Error("cf_run_matrix_record_handoff_and_start is legacy direct mode and disabled by default. Use cf_runtime_enqueue_task for scheduler-authoritative handoff, or set CODEFACTORY_ALLOW_LEGACY_DIRECT_MODE=1 only for compatibility repair.")
+  }
 }
 
 function newSessionId(role: string) {
@@ -314,6 +328,7 @@ export const record_handoff_and_start = tool({
     orchestration_receipt: tool.schema.string().describe("Receipt string from cf_orchestrator_evaluate_transition. Required."),
   },
   async execute(args) {
+    requireLegacyDirectModeEnabled()
     requireOrchestrationReceipt(args.orchestration_receipt, "handoff_and_start")
     requireHandoff(args.from_agent, args.to_agent, args.override_artifact)
     const projectRoot = resolveProjectRoot(args.selected_folder)

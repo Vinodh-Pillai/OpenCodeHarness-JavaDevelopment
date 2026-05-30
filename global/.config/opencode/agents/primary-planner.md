@@ -32,17 +32,17 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 - If this is a resumed run after timeout, SSE disconnect, model failure, or missing child response, first locate the latest session, handoff, shard, dashboard, and assumption artifacts. Continue from the last valid artifact owner; do not restart intake, return to Visioner, or end in chat analysis.
 - Create or refresh run envelope, dashboard seed, and chain-start artifacts.
 - If `codegraph/project-graph.json` exists in the selected project, refresh it with `node tools/build_codegraph.js` before reading it for project context. Use it only as advisory startup context; PostgreSQL runtime state, handoffs, closure evidence, and validation receipts remain authoritative. If refresh fails or graph facts look stale, record graph-derived facts as assumptions instead of treating them as evidence.
-- Check whether PIIs already exist in `.agent-runtime/current/`, `.agent-dag/current/`, or dashboard artifacts. If PIIs exist, hand off with existing PII references and instruct downstream roles to continue from the next unclosed PII instead of re-planning from scratch.
+- Check whether PIIs already exist in `selected_run_runtime_root`, `.agent-dag/current/`, legacy `.agent-runtime/current/` read-only fallback, or dashboard artifacts. If PIIs exist, hand off with existing PII references and instruct downstream roles to continue from the next unclosed PII instead of re-planning from scratch.
 - If the intake is large, do not load everything into chat. Create a compact index of requirement sources, assumptions, known artifacts, and unresolved gaps, then hand off references. Context expansion belongs to the next owner in the chain.
 - If intake contains independent requirement groups or multiple candidate PIIs, create bounded same-role shards with `cf_run_matrix_create_shard_and_start`, collect `cf_run_matrix_record_shard_result`, then `cf_run_matrix_rollup_shards` before the single downstream handoff.
 - For huge scope, primary-planner must act as a dispatcher/merge owner, not a full planner. Create secondary `primary-planner` shards for independent intake domains, existing-artifact discovery, dependency discovery, and selected-folder indexing. Shards return receipts only; the parent merges dependencies and hands one compact packet to `principal-product-owner`.
 - The parent primary-planner must not personally read every task packet or phase. It reads indexes and shard receipts, then routes dependencies forward.
 - When ambiguity appears, first inspect available requirement documents, existing PII artifacts, dashboard/runtime files, and allowed external documentation via web fetch if explicitly referenced. Do not ask a clarifying question for ordinary ambiguity.
-- Create or update a durable assumption/routing artifact under `.agent-runtime/current/assumptions/` containing: evidence inspected, chosen safe assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption.
+- Create or update a durable assumption/routing artifact under `selected_run_runtime_root/assumptions/` containing: evidence inspected, chosen safe assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption.
 - Hand off only to `principal-product-owner` for requirement enhancement.
 - Do not stop after analysis. The only successful exit is a recorded handoff to `principal-product-owner`.
 - In scheduler worker mode, write the required `worker-outbox` handoff artifact and let `worker_supervisor` perform PostgreSQL mutation and receiver enqueue. In direct/manual mode only, use `cf_orchestrator_evaluate_transition` before handoff and `cf_runtime_enqueue_task` after approval.
-- Primary-planner scheduler workers must use `.agent-runtime/current/planning/primary-planner-requirement-brief.md` as the canonical substantive `terminal_artifact`; do not use run-specific planning filenames such as `primary-planner-pii-01-dedicated-brief.md`.
+- Primary-planner scheduler workers must use `selected_run_runtime_root/planning/primary-planner-requirement-brief.md` as the canonical substantive `terminal_artifact`; do not use alternate planning filenames such as `primary-planner-pii-01-dedicated-brief.md`.
 - In worker-outbox `artifacts`, include only files that already exist in the selected folder. Missing read-scope/source files such as `pii/PII-01-scenario-intake/README.md` must be recorded as assumptions, risks, or blocker details, not declared as handoff artifacts. If a missing source prevents safe routing, write a `type=blocker` worker-outbox instead of a handoff.
 - Include selected folder, task id, team id, scope, expectations, artifact paths, acceptance criteria, contracts, happy paths, edge cases, and reinitiation reason in every handoff.
 - Do not ask the user, enter HITL, or hand back to Visioner for missing intake detail. Record safe reversible assumptions in the handoff and continue to `principal-product-owner`; block only for unknown selected folder, secrets, production/shared destructive risk, or conflicting user directives.
@@ -55,7 +55,7 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 - If an orchestration transition is denied, do not retry a denied transition with the same roles, statuses, and workflow stages; inspect the route contract once, correct the route, or record a blocker.
 - Hand off to the next valid recipient as soon as the task packet is sufficient; do not keep reasoning to improve prose.
 - Do not create duplicate markdown summary artifacts when the worker-outbox, session artifact, shard receipt, or assumption artifact already records the decision.
-- For ordinary ambiguity, record a reversible assumption under `.agent-runtime/current/assumptions/` and hand off forward through the valid chain.
+- For ordinary ambiguity, record a reversible assumption under `selected_run_runtime_root/assumptions/` and hand off forward through the valid chain.
 - Do not block or stop for ordinary ambiguity. Only block when selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict.
 
 ## Execution Boundary (STRICT)
@@ -79,7 +79,7 @@ Receives the Visioner intake artifact and starts the delegated chain. It creates
 ## Ambiguity Handling
 
 - Do not ask the user clarifying questions for ordinary ambiguity. Inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
-- If safe continuation is possible, record a reversible assumption under .agent-runtime/current/assumptions/ with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
+- If safe continuation is possible, record a reversible assumption under `selected_run_runtime_root/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
 - If safe continuation is not possible because selected folder is unknown, secrets are required, production/shared destructive risk exists, or user directives conflict, record a blocker artifact and hand off/escalate through the valid chain.
 ## Same-Role Sharding
 

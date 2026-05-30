@@ -43,7 +43,10 @@ def selected_runtime_root(task, worker=None):
     selected = metadata.get("resolved_selected_folder") or (worker or {}).get("selected_folder") or task.get("selected_folder")
     if not selected:
         return None
-    return Path(selected).resolve() / ".agent-runtime" / "current"
+    run_id = task.get("run_id") or (worker or {}).get("run_id")
+    if not run_id:
+        return None
+    return Path(selected).resolve() / ".agent-runtime" / "runs" / safe_name(run_id, "run") / "current"
 
 
 def selected_runtime_relative(file: Path, selected_root: Path):
@@ -61,7 +64,7 @@ def is_principal_review_task(task, worker=None):
 def principal_review_blocker_fields(task):
     metadata = task.get("metadata") or {}
     inputs_read = [
-        ".agent-runtime/current/intake/requirement-source-index.md",
+        f".agent-runtime/runs/{safe_name(task.get('run_id'), 'run')}/current/intake/requirement-source-index.md",
         metadata.get("worker_outbox"),
     ]
     inputs_read = [item for item in inputs_read if item]
@@ -77,7 +80,7 @@ def principal_review_blocker_fields(task):
         "inputs_read": inputs_read,
         "artifacts_created": [f"blockers/{safe_artifact_stem(task['task_id'])}.watchdog-blocker.json"],
         "source_citations": [
-            ".agent-runtime/current/intake/requirement-source-index.md",
+            f".agent-runtime/runs/{safe_name(task.get('run_id'), 'run')}/current/intake/requirement-source-index.md",
             "Mortgage Rules and Pricing Engine.md",
             "Mortgage Dynamic Pricing PII Plans.md",
             "world-class-pricing-engine/05-implementation-roadmap.md",
@@ -176,9 +179,13 @@ def process_alive(pid):
 
 def requeue_or_block(conn, task, failure_class, summary, strategy, artifacts=None):
     artifacts = artifacts or []
+    blocked_context = task.get("blocked_context") or (task.get("metadata") or {}).get("blocked_context") or {}
+    if failure_class == "invalid_handoff_artifact" or blocked_context.get("failure_class") == "invalid_handoff_artifact":
+        failure_class = "invalid_handoff_artifact"
+        strategy = "deterministic contract failure; block for runtime-maintainer repair, do not retry"
     conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) on conflict do nothing", [f"failure-{task['task_id']}-{int(time.time()*1000)}", task["run_id"], task["task_id"], task.get("attempt") or 0, failure_class, summary, task.get("heartbeat_at"), strategy, json.dumps(artifacts)])
     context = {"failure_class": failure_class, "summary": summary, "recommended_strategy": strategy, "watchdog": True, "terminal_artifact": artifacts[0] if artifacts else None, "model_override": "openai/gpt-5.5"}
-    if int(task.get("attempt") or 0) < int(task.get("max_retries") or DEFAULT_MAX_RETRIES):
+    if failure_class != "invalid_handoff_artifact" and int(task.get("attempt") or 0) < int(task.get("max_retries") or DEFAULT_MAX_RETRIES):
         conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(context), task["task_id"]])
         conn.execute("update handoffs set lifecycle_status='pending', claimed_at=null where task_id=%s and lifecycle_status='claimed'", [task["task_id"]])
         append("requeued task", {"task_id": task["task_id"], "failure_class": failure_class})
@@ -204,6 +211,13 @@ def run_once():
             where t.status in ('claimed','running')
               and t.lease_expires_at is not null
               and t.lease_expires_at < now()
+              and coalesce(t.metadata->'blocked_context'->>'failure_class','') <> 'invalid_handoff_artifact'
+              and exists (
+                select 1
+                from worker_processes w
+                where w.task_id=t.task_id
+                  and w.status in ('supervisor_spawned','running')
+              )
               and not exists (
                 select 1
                 from worker_processes w
@@ -224,7 +238,14 @@ def run_once():
             from tasks t
             left join task_attempts a on a.task_id=t.task_id and a.claim_id=t.claim_id
             where t.status='running'
+              and coalesce(t.metadata->'blocked_context'->>'failure_class','') <> 'invalid_handoff_artifact'
               and coalesce(a.last_progress_at, t.heartbeat_at, t.started_at) < now() - (%s::text || ' seconds')::interval
+              and exists (
+                select 1
+                from worker_processes w
+                where w.task_id=t.task_id
+                  and w.status in ('supervisor_spawned','running')
+              )
               and not exists (
                 select 1
                 from worker_processes w
@@ -239,7 +260,7 @@ def run_once():
         ).fetchall()
         for task in no_progress:
             requeue_or_block(conn, dict(task), "stuck_subagent", "running task has no progress heartbeat", "restart with prior attempt context")
-        workers = conn.execute("select w.*, t.status as task_status, t.run_id as task_run_id, t.attempt, t.max_retries, t.heartbeat_at from worker_processes w left join tasks t on t.task_id=w.task_id where w.status in ('supervisor_spawned','running') order by w.started_at limit 200").fetchall()
+        workers = conn.execute("select w.*, t.status as task_status, t.run_id as task_run_id, t.attempt, t.max_retries, t.heartbeat_at, t.metadata as task_metadata from worker_processes w left join tasks t on t.task_id=w.task_id where w.status in ('supervisor_spawned','running') order by w.started_at limit 200").fetchall()
         for worker in workers:
             metadata = worker.get("metadata") or {}
             alive = process_alive(worker.get("pid"))
@@ -249,7 +270,7 @@ def run_once():
                     kill_process_tree(metadata.get("supervisor_pid"))
                 conn.execute("update worker_processes set status='stopped', stopped_at=coalesce(stopped_at, now()) where worker_id=%s", [worker["worker_id"]])
             elif not alive:
-                task = {"task_id": worker["task_id"], "run_id": worker.get("task_run_id") or worker.get("run_id"), "role": worker.get("role"), "selected_folder": worker.get("selected_folder"), "attempt": worker.get("attempt") or 0, "max_retries": worker.get("max_retries") or DEFAULT_MAX_RETRIES, "heartbeat_at": worker.get("heartbeat_at")}
+                task = {"task_id": worker["task_id"], "run_id": worker.get("task_run_id") or worker.get("run_id"), "role": worker.get("role"), "selected_folder": worker.get("selected_folder"), "attempt": worker.get("attempt") or 0, "max_retries": worker.get("max_retries") or DEFAULT_MAX_RETRIES, "heartbeat_at": worker.get("heartbeat_at"), "metadata": worker.get("task_metadata") or {}}
                 summary = "worker process exited without terminal result"
                 artifacts = write_fallback_outbox(task, summary, dict(worker))
                 requeue_or_block(conn, task, "stuck_subagent", summary, "restart with prior attempt context", artifacts)

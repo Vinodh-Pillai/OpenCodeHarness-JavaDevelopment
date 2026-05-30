@@ -377,15 +377,9 @@
     },
     {
       "from_role": "product-owner",
-      "to_role": "visioner",
+      "to_role": "pir-initiator",
       "from_workflow_stage": "product_owner_closure",
-      "to_workflow_stage": "mission_loop_review"
-    },
-    {
-      "from_role": "visioner",
-      "to_role": "primary-planner",
-      "from_workflow_stage": "mission_loop_review",
-      "to_workflow_stage": "delegated_to_primary_planner"
+      "to_workflow_stage": "parent_return_resume"
     }
   ],
   "state_transitions": {

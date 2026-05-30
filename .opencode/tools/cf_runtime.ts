@@ -41,7 +41,23 @@ async function request(path: string, body?: unknown) {
 }
 
 function runtimeModeSummary() { return { runtime_mode: "postgres", postgres_configured: true, artifact_mirror_root: runtimeRoot } }
-function requireOrchestrationReceipt(args: { orchestration_receipt?: string }) { if (!args.orchestration_receipt) throw new Error("cf_orchestrator receipt is required before recording this runtime event") }
+function requireOrchestrationReceipt(args: { orchestration_receipt?: string; task_id?: string; from_agent?: string; to_agent?: string; workflow_stage?: string; next_workflow_stage?: string }, expectedAction?: string) {
+  if (!args.orchestration_receipt) throw new Error("cf_orchestrator receipt is required before recording this runtime event")
+  let receipt: Record<string, unknown>
+  try {
+    receipt = JSON.parse(args.orchestration_receipt)
+  } catch {
+    throw new Error("cf_orchestrator receipt must be parsed JSON, not an opaque string")
+  }
+  if (receipt.allowed !== true || (receipt.decision !== undefined && receipt.decision !== "allow")) throw new Error("cf_orchestrator receipt is not an allowed transition")
+  if (expectedAction && receipt.action && receipt.action !== expectedAction) throw new Error(`cf_orchestrator receipt action mismatch: expected ${expectedAction}, got ${receipt.action}`)
+  if (args.task_id && receipt.task_id && receipt.task_id !== args.task_id) throw new Error("cf_orchestrator receipt task_id mismatch")
+  if (args.from_agent && receipt.from_role && receipt.from_role !== args.from_agent) throw new Error("cf_orchestrator receipt from_role mismatch")
+  if (args.to_agent && receipt.to_role && receipt.to_role !== args.to_agent) throw new Error("cf_orchestrator receipt to_role mismatch")
+  if (args.workflow_stage && receipt.from_workflow_stage && receipt.from_workflow_stage !== args.workflow_stage) throw new Error("cf_orchestrator receipt from_workflow_stage mismatch")
+  if (args.next_workflow_stage && receipt.to_workflow_stage && receipt.to_workflow_stage !== args.next_workflow_stage) throw new Error("cf_orchestrator receipt to_workflow_stage mismatch")
+  if (receipt.expires_at && Date.parse(String(receipt.expires_at)) <= Date.now()) throw new Error("cf_orchestrator receipt is expired")
+}
 function selectedFolderOrCwd(value?: string) {
   const selected = value && value.trim() ? value.trim() : process.cwd()
   if (selected.startsWith("\\\\") || selected === "~" || selected.startsWith("~/") || selected.startsWith("~\\") || selected.includes("..")) {

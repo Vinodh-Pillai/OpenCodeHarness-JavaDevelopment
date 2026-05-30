@@ -214,7 +214,7 @@ CodeFactory is autonomous by default. Do not convert missing permissions into hu
 
 Agents must not use human questions for ordinary ambiguity. They must choose the safest reversible assumption, record it as an assumption artifact, and continue through the valid role chain. Escalation/blocking is reserved for secrets, production/shared destructive risk, unknown selected folder, irreconcilable user directives, or actions with no safe rollback.
 
-When ambiguity is encountered, the responsible agent must inspect available requirement documents, existing PII artifacts, runtime/dashboard state, handoffs, and explicitly referenced external sources before assuming. The final assumption artifact must live under `.agent-runtime/current/assumptions/` and include evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption. This artifact replaces user-facing clarification questions for all non-blocking ambiguity.
+When ambiguity is encountered, the responsible agent must inspect available requirement documents, existing PII artifacts, runtime/dashboard state, handoffs, and explicitly referenced external sources before assuming. For run-scoped scheduler work, the final assumption artifact must live under `selected_run_runtime_root/assumptions/`; legacy `.agent-runtime/current/assumptions/` is read-only compatibility evidence. The artifact must include evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and how the next iteration can revise the assumption. This artifact replaces user-facing clarification questions for all non-blocking ambiguity.
 
 Planning roles (visioner, primary-planner, principal-product-owner, principal-planner, pir-initiator, product-owner, interactive-agent, runtime-maintainer) may use `bash` only for read-only exploration and orchestration context.
 
@@ -232,7 +232,7 @@ If a planning role discovers that validation is needed, it must create or hand o
 
 List/read commands should be available to every role that needs situational awareness. Delete/destructive commands should also exist for autonomy, but only as scoped, role-owned commands. Generic deletion such as unscoped `kubectl delete*`, unscoped `rm -rf*`, broad `Remove-Item -Recurse -Force`, and destructive git history rewrites are never valid autonomy; the correct pattern is to allow exact dev namespace, label, temp, archive, or task-owned paths and deny the generic form.
 
-Release Agent owns Kubernetes and Docker mutation. Developer owns code/build mutation inside task packet scope. Runtime Maintainer owns runtime mirror cleanup under `.agent-runtime/current/tmp/**` and archive maintenance. Visioner owns no mutation outside intake handoff, assumptions, and dashboard health.
+Release Agent owns Kubernetes and Docker mutation. Developer owns code/build mutation inside task packet scope. Runtime Maintainer owns runtime mirror cleanup under `selected_run_runtime_root/tmp/**` and archive maintenance. Visioner owns no mutation outside intake handoff, assumptions, and dashboard health.
 
 ## Orchestrator Requirement
 

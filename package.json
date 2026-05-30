@@ -1,6 +1,8 @@
 {
   "scripts": {
-    "validate": "node tools/validate_opencode_harness.js"
+    "sync:harness": "node tools/sync_harness_mirrors.js",
+    "validate": "node tools/validate_opencode_harness.js",
+    "validate:harness": "node tools/sync_harness_mirrors.js && node tools/validate_opencode_harness.js"
   },
   "devDependencies": {
     "pg": "^8.21.0"

@@ -3,6 +3,7 @@ const path = require("path")
 
 const root = path.resolve(__dirname, "..")
 const hostGlobalRoot = path.join(process.env.USERPROFILE || process.env.HOME || "", ".config/opencode")
+const validateHostGlobal = process.argv.includes("--host-global") || process.env.CODEFACTORY_VALIDATE_HOST_GLOBAL === "1"
 
 function readJson(relativePath) {
   return JSON.parse(readText(relativePath))
@@ -40,6 +41,37 @@ function validateHarnessMirrors() {
       assert(exists(mirror), `${mirror}: missing harness mirror for ${entry.source}; run node tools/sync_harness_mirrors.js`)
       assert(normalizeText(readText(mirror)) === source, `${mirror}: stale harness mirror for ${entry.source}; run node tools/sync_harness_mirrors.js`)
     }
+  }
+}
+
+function validateRunScopedWorkerRuntimeGuidance() {
+  const scheduler = readText("codefactory-platform/backend/scheduler_python.py")
+  const supervisor = readText("codefactory-platform/backend/worker_supervisor_python.py")
+  const schedulerCanonical = scheduler.split("CANONICAL_TERMINAL_ARTIFACTS =", 2)[1].split("}\n", 1)[0]
+  const supervisorCanonical = supervisor.split("CANONICAL_TERMINAL_ARTIFACTS =", 2)[1].split("}\n", 1)[0]
+  assert(scheduler.includes("selected_run_runtime_root:"), "scheduler bootstrap must inject selected_run_runtime_root")
+  assert(scheduler.includes("Run-scoped hard rule"), "scheduler bootstrap must include run-scoped hard rule")
+  assert(scheduler.includes("legacy-read:evidence:"), "scheduler bootstrap must require explicit legacy-read evidence marker")
+  assert(!/\.agent-runtime\/current\/(planning|product|engineering|developer|tests)/.test(schedulerCanonical), "scheduler canonical terminal artifacts must not use legacy write roots")
+  assert(!scheduler.includes('"legacy_worker_outbox_path"'), "scheduler bootstrap must not advertise legacy worker outbox path")
+  assert(supervisor.includes("require_no_legacy_worker_outbox_write_fields"), "worker supervisor must reject legacy worker-outbox write fields")
+  assert(supervisor.includes("__legacy_worker_outbox_path"), "worker supervisor must tag legacy worker-outbox files for rejection")
+  assert(!/\.agent-runtime\/current\/(planning|product|engineering|developer|tests)/.test(supervisorCanonical), "supervisor canonical terminal artifacts must not use legacy write roots")
+  assert(!supervisor.includes('"legacy_worker_outbox_path"'), "supervisor must not advertise legacy worker outbox path")
+
+  for (const catalogPath of [
+    "project/.opencode/agents/primary-planner.md",
+    "project/.opencode/agents/principal-product-owner.md",
+    "project/.opencode/agents/principal-planner.md",
+    "project/.opencode/agents/product-owner.md",
+    "project/.opencode/agents/staff-engineer.md",
+    "project/.opencode/agents/developer.md",
+    "project/.opencode/rules/chain-of-command.md",
+    "project/.opencode/rules/role-owned-folders-and-sessions.md",
+    "project/.opencode/rules/autonomous-selected-folder.md",
+  ]) {
+    const text = readText(catalogPath)
+    assert(!/under `?\.agent-runtime\/current\/(assumptions|sessions|shards|handoffs|planning|product|engineering|developer)/.test(text), `${catalogPath}: must not present .agent-runtime/current as native write target`)
   }
 }
 
@@ -130,7 +162,8 @@ function validateConfig(relativePath) {
   assert(config.permission?.read?.["*.env.*"] === "allow", `${relativePath}: sandbox autonomy requires env reads to remain allowed; harness policy enforces safe use`)
   assert(config.permission?.bash?.["kubectl apply*"] === "deny", `${relativePath}: raw kubectl apply must be denied; use preflighted release-agent tools`)
   assert(config.permission?.bash?.["kubectl delete*"] === "deny", `${relativePath}: raw kubectl delete must be denied; use scoped recovery tools only`)
-  assert(config.permission?.bash?.["rm -rf*"] === "allow", `${relativePath}: sandbox autonomy requires cleanup leverage; harness path policy gates scope`)
+  assert(config.permission?.bash?.["rm -rf*"] === "deny", `${relativePath}: raw rm -rf must be denied; use scoped cleanup tools only`)
+  assert(config.permission?.external_directory === "deny", `${relativePath}: external_directory must be deny by default; require explicit task/consensus opt-in`)
   assert(config.model === "openai/gpt-5.5", `${relativePath}: default model must route interactive build/plan sessions to GPT-5.5`)
   assert(config.small_model === "openai/gpt-5.5", `${relativePath}: small_model must route interactive build/plan sessions to GPT-5.5`)
   assert(config.provider?.["local-llm"]?.options?.baseURL === "http://192.168.4.103:8000/v1", `${relativePath}: local-llm endpoint mismatch`)
@@ -186,7 +219,12 @@ function validateConfig(relativePath) {
   // assert(config.modelRouting?.intelligence === "openai/gpt-5.5", `${relativePath}: intelligence routing must use GPT-5.5`)
   // assert(config.modelRouting?.implementation === "local-implementation/Qwen/Qwen3.6-27B-FP8", `${relativePath}: implementation routing must use local model`)
   // assert(config.modelRouting?.verification === "openai/gpt-5.5", `${relativePath}: verification routing must use GPT-5.5`)
-  assert(config.mcp?.playwright?.enabled === true, `${relativePath}: playwright MCP must be enabled`)
+  assert(config.mcp?.playwright?.enabled === false, `${relativePath}: playwright MCP must be opt-in, not enabled by default`)
+  assert(config.mcp?.["github-local"]?.enabled === false, `${relativePath}: github-local MCP must be opt-in, not enabled by default`)
+  assert(config.mcp?.["postgres-ops"]?.enabled === false, `${relativePath}: postgres-ops MCP must be opt-in, not enabled by default`)
+  assert(config.mcp?.["kafka-local"]?.enabled === false, `${relativePath}: kafka-local MCP must be opt-in, not enabled by default`)
+  assert(config.mcp?.["kubernetes-readonly"]?.enabled === false, `${relativePath}: kubernetes-readonly MCP must be opt-in, not enabled by default`)
+  assert(config.mcp?.["spring-inspector"]?.enabled === false, `${relativePath}: spring-inspector MCP must be opt-in, not enabled by default`)
   assert(!config.mcp?.maven, `${relativePath}: maven MCP must not be configured`)
   assert(
     config.command?.["cf-factory"]?.template?.includes("factory-orchestration"),
@@ -228,6 +266,33 @@ function validateJsonFile(relativePath, requiredKeys) {
     assert(Object.prototype.hasOwnProperty.call(value, key), `${relativePath}: missing required key ${key}`)
   }
   return value
+}
+
+function validateJsonSchema(value, schema, label, pathLabel = label) {
+  if (schema.allOf) for (const rule of schema.allOf) validateJsonSchema(value, rule, label, pathLabel)
+  if (schema.if && schema.then) {
+    let matched = true
+    try { validateJsonSchema(value, schema.if, label, pathLabel) } catch (_) { matched = false }
+    if (matched) validateJsonSchema(value, schema.then, label, pathLabel)
+  }
+  if (schema.const !== undefined) assert(Object.is(value, schema.const), `${pathLabel}: expected const ${JSON.stringify(schema.const)}`)
+  if (schema.enum) assert(schema.enum.includes(value), `${pathLabel}: expected one of ${schema.enum.join(", ")}`)
+  if (schema.type) {
+    const ok = schema.type === "array" ? Array.isArray(value) : schema.type === "object" ? value && typeof value === "object" && !Array.isArray(value) : schema.type === "integer" ? Number.isInteger(value) : typeof value === schema.type
+    assert(ok, `${pathLabel}: expected ${schema.type}`)
+  }
+  if (schema.minimum !== undefined) assert(typeof value === "number" && value >= schema.minimum, `${pathLabel}: expected minimum ${schema.minimum}`)
+  if (schema.minLength !== undefined) assert(typeof value === "string" && value.length >= schema.minLength, `${pathLabel}: expected minLength ${schema.minLength}`)
+  if (schema.minItems !== undefined) assert(Array.isArray(value) && value.length >= schema.minItems, `${pathLabel}: expected minItems ${schema.minItems}`)
+  if (schema.uniqueItems && Array.isArray(value)) assert(new Set(value.map((item) => JSON.stringify(item))).size === value.length, `${pathLabel}: expected uniqueItems`)
+  if (schema.items && Array.isArray(value)) value.forEach((item, index) => validateJsonSchema(item, schema.items, label, `${pathLabel}[${index}]`))
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    for (const key of schema.required || []) assert(Object.prototype.hasOwnProperty.call(value, key), `${pathLabel}: missing required key ${key}`)
+    for (const [key, childSchema] of Object.entries(schema.properties || {})) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) validateJsonSchema(value[key], childSchema, label, `${pathLabel}.${key}`)
+    }
+    if (schema.additionalProperties === false) for (const key of Object.keys(value)) assert(schema.properties?.[key], `${pathLabel}: additional property ${key}`)
+  }
 }
 
 function validateNoRuntimeHardcodedDefaults(relativePath) {
@@ -306,7 +371,7 @@ function validateParentReturnSmoke(relativePath) {
     "worker_outbox_parent_return",
     "parallel_pii_cohorts",
     "pii_lanes",
-    "allowed_handoffs[\"product-owner\"].includes(\"visioner\")",
+    "!chain.allowed_handoffs[\"product-owner\"].includes(\"visioner\")",
   ]) {
     assert(text.includes(required), `${relativePath}: missing smoke assertion ${required}`)
   }
@@ -523,6 +588,9 @@ function validateBackendEnforcement() {
   for (const required of ["validate_substantive_outbox", "provision_selected_folder_catalog", "CodeFactory catalog missing required role agent", "worker-outbox role mismatch", "substantive worker-outbox missing role_decisions", "developer worker-outbox missing implementation_target", "substantive role output cannot be generated by worker_supervisor_python", "terminal_artifact must be a substantive artifact, not the worker-outbox file", "artifacts_created must include a substantive role artifact outside worker-outbox", "route_only is allowed only for initial visioner -> primary-planner intake routing", "worker_outbox_rejected", "invalid_handoff_artifact"]) {
     assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing substantive artifact gate ${required}`)
   }
+  for (const required of ["authoritative_runtime_value", "require_authoritative_runtime_artifacts", "authoritative run-scoped artifact missing after migration", "pending_payload = {**authoritative_runtime_value(args, payload)"]) {
+    assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing run-scoped handoff migration guard ${required}`)
+  }
   for (const forbidden of ["CODEFACTORY_DETERMINISTIC_PRINCIPAL_PLANNER_OUTBOX\") != \"0\"", "CODEFACTORY_DETERMINISTIC_PRINCIPAL_ENGINEER_OUTBOX\") != \"0\"", "CODEFACTORY_DETERMINISTIC_PIR_INITIATOR_OUTBOX\") != \"0\"", "CODEFACTORY_DETERMINISTIC_PRODUCT_OWNER_OUTBOX\") != \"0\"", "CODEFACTORY_DETERMINISTIC_STAFF_ENGINEER_OUTBOX\") != \"0\""]) {
     assert(!supervisorPython.includes(forbidden), `worker_supervisor_python.py: forbidden deterministic non-Visioner route gate ${forbidden}`)
   }
@@ -643,7 +711,7 @@ function validateChainOfCommand() {
     assert(new RegExp("do not retry a denied transition", "i").test(agent), `${agentPath}: missing denial guidance`)
     assert(agent.includes("Hand off to the next valid recipient"), `${agentPath}: missing valid recipient handoff guidance`)
     assert(agent.includes("Do not create duplicate markdown summary artifacts"), `${agentPath}: missing no-duplicate-summary rule`)
-    assert(agent.includes(".agent-runtime/current/assumptions/"), `${agentPath}: missing assumption artifact guidance`)
+    assert(agent.includes("selected_run_runtime_root/assumptions/") || agent.includes(".agent-runtime/current/assumptions/"), `${agentPath}: missing assumption artifact guidance`)
     assert(agent.includes("hand off forward through the valid chain"), `${agentPath}: missing handoff-forward guidance`)
     assert(agent.includes("Do not block or stop for ordinary ambiguity"), `${agentPath}: missing no-block-for-ambiguity rule`)
     assert(agent.includes("Only block when"), `${agentPath}: missing limited-block-conditions rule`)
@@ -812,6 +880,11 @@ function validateSchemaCatalog() {
     "project/.opencode/schemas/shard-task.schema.json": ["selected_folder", "task_id", "parent_task_id", "shard_id", "parent_agent", "agent", "same_role_shard", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "merge_owner", "no_downstream_handoff", "spawn_required", "stop_condition", "orchestration_receipt"],
     "project/.opencode/schemas/shard-receipt.schema.json": ["task_id", "parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "validation_evidence", "findings", "dependencies_discovered", "blockers", "retry_metadata", "recommended_parent_action", "no_downstream_handoff", "receipt_written", "created_at"],
     "project/.opencode/schemas/shard-rollup.schema.json": ["parent_task_id", "agent", "shard_count", "shard_ids", "receipt_paths", "all_shards_terminal", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "workflow_stage", "next_role", "next_workflow_stage", "handoff_payload", "parent_handoff_allowed"],
+    "project/.opencode/schemas/risk-route.schema.json": ["risk_class", "change_type", "blast_radius", "required_verifiers", "rollback_required"],
+    "project/.opencode/schemas/verification-cohort.schema.json": ["cohort_id", "source_task_id", "required_verifiers", "fanin_policy"],
+    "project/.opencode/schemas/verifier-receipt.schema.json": ["role", "verdict", "evidence", "findings"],
+    "project/.opencode/schemas/verification-fanin.schema.json": ["cohort_id", "source_task_id", "verdict", "verifier_receipts"],
+    "project/.opencode/schemas/pii-status-index.schema.json": ["run_id", "pii_id", "cohort_id", "status", "activation_state", "dependency_state", "updated_at"],
   }
   for (const [schemaPath, required] of Object.entries(schemas)) {
     const schema = validateJsonFile(schemaPath, ["$schema", "title", "type", "required", "properties"])
@@ -877,6 +950,26 @@ function validateSchemaCatalog() {
       assert(text.includes(required), `${processPath}: missing background process harness ${required}`)
     }
   }
+}
+
+function validateRuntimeScalingScaffolds() {
+  const schema = readText("codefactory-platform/backend/schema.sql")
+  for (const token of ["verification_cohorts", "verifier_receipts", "verification_fanin_receipts", "pii_status_index", "idx_verification_cohorts_run_status", "idx_pii_status_index_run_status", "idx_task_locks_active_run"]) {
+    assert(schema.includes(token), `schema.sql: missing ${token}`)
+  }
+  const app = readText("codefactory-platform/backend/app.py")
+  for (const token of ["/verification/cohorts", "/verification/receipts", "/verification/cohorts/fanin", "/pii/status-index", "/pii/activation-gate", "validate_allowed_receipt", "parse_orchestration_receipt"]) {
+    assert(app.includes(token), `app.py: missing ${token}`)
+  }
+  assert(app.includes("from chain_policy import"), "app.py: backend must consume chain_policy.py")
+  assert(readText("codefactory-platform/backend/chain_policy.py").includes("chain-of-command.json"), "chain_policy.py: must load chain-of-command.json")
+  const scheduler = readText("codefactory-platform/backend/scheduler_python.py")
+  for (const token of ["scope_entries_overlap", "active_lock_conflict", "pg_advisory_xact_lock", "canonical_edit_scope", "lock_wait_context", "canonical_edit_scope", "wait_for_scheduler_wakeup", "LISTEN", "SCHEDULER_WAKEUP_CHANNEL"]) {
+    assert(scheduler.includes(token), `scheduler_python.py: missing edit-lock enforcement token ${token}`)
+  }
+  const matrix = readText("project/.opencode/tools/cf_run_matrix.ts")
+  assert(matrix.includes("requireLegacyDirectModeEnabled"), "cf_run_matrix.ts: legacy direct mode gate missing")
+  assert(matrix.includes("CODEFACTORY_ALLOW_LEGACY_DIRECT_MODE"), "cf_run_matrix.ts: legacy direct mode env gate missing")
 }
 
 function validateSchedulerRuntime() {
@@ -1061,31 +1154,41 @@ function validateBuildFailureHandling() {
 
 function validateRouteEqualityFixtures() {
   const chain = readJson("project/.opencode/config/chain-of-command.json")
+  const taskSchema = readJson("project/.opencode/schemas/task-packet.schema.json")
+  const rollupSchema = readJson("project/.opencode/schemas/shard-rollup.schema.json")
   const validTask = readJson("project/.opencode/fixtures/valid-task-packet.json")
+  validateJsonSchema(validTask, taskSchema, "valid-task-packet.json")
   assertTaskPacketRouteEquality(validTask, "valid-task-packet.json")
   assertRouteLegality(validTask.agent, validTask.next_role, validTask.workflow_stage, validTask.next_workflow_stage, chain, "valid-task-packet.json")
 
   const invalidTask = readJson("project/.opencode/fixtures/invalid-task-packet-route-mismatch.json")
+  validateJsonSchema(invalidTask, taskSchema, "invalid-task-packet-route-mismatch.json")
   assertThrows(() => assertTaskPacketRouteEquality(invalidTask, "invalid-task-packet-route-mismatch.json"), "invalid task packet route mismatch")
   const invalidTaskRoute = readJson("project/.opencode/fixtures/invalid-task-packet-illegal-route.json")
+  validateJsonSchema(invalidTaskRoute, taskSchema, "invalid-task-packet-illegal-route.json")
   assertTaskPacketRouteEquality(invalidTaskRoute, "invalid-task-packet-illegal-route.json")
   assertThrows(() => assertRouteLegality(invalidTaskRoute.agent, invalidTaskRoute.next_role, invalidTaskRoute.workflow_stage, invalidTaskRoute.next_workflow_stage, chain, "invalid-task-packet-illegal-route.json"), "invalid task packet illegal route")
   const invalidTaskRouteTuple = readJson("project/.opencode/fixtures/invalid-task-packet-illegal-route-tuple.json")
+  validateJsonSchema(invalidTaskRouteTuple, taskSchema, "invalid-task-packet-illegal-route-tuple.json")
   assertTaskPacketRouteEquality(invalidTaskRouteTuple, "invalid-task-packet-illegal-route-tuple.json")
   assertThrows(() => assertRouteLegality(invalidTaskRouteTuple.agent, invalidTaskRouteTuple.next_role, invalidTaskRouteTuple.workflow_stage, invalidTaskRouteTuple.next_workflow_stage, chain, "invalid-task-packet-illegal-route-tuple.json"), "invalid task packet illegal route tuple")
 
   const validRollup = readJson("project/.opencode/fixtures/valid-shard-rollup.json")
+  validateJsonSchema(validRollup, rollupSchema, "valid-shard-rollup.json")
   assertShardRollupRouteEquality(validRollup, "valid-shard-rollup.json")
   assertRouteLegality(validRollup.agent, validRollup.next_role, validRollup.workflow_stage, validRollup.next_workflow_stage, chain, "valid-shard-rollup.json")
 
   const invalidRollup = readJson("project/.opencode/fixtures/invalid-shard-rollup-route-mismatch.json")
+  validateJsonSchema(invalidRollup, rollupSchema, "invalid-shard-rollup-route-mismatch.json")
   assertThrows(() => assertShardRollupRouteEquality(invalidRollup, "invalid-shard-rollup-route-mismatch.json"), "invalid shard rollup route mismatch")
   const invalidRollupRoute = readJson("project/.opencode/fixtures/invalid-shard-rollup-illegal-route.json")
+  validateJsonSchema(invalidRollupRoute, rollupSchema, "invalid-shard-rollup-illegal-route.json")
   assertShardRollupRouteEquality(invalidRollupRoute, "invalid-shard-rollup-illegal-route.json")
   assertThrows(() => assertRouteLegality(invalidRollupRoute.agent, invalidRollupRoute.next_role, invalidRollupRoute.workflow_stage, invalidRollupRoute.next_workflow_stage, chain, "invalid-shard-rollup-illegal-route.json"), "invalid shard rollup illegal route")
 }
 
 function validateHostGlobalReplication() {
+  if (!validateHostGlobal) return
   if (!hostGlobalRoot || !fs.existsSync(hostGlobalRoot)) return
   for (const relativePath of [
     "config/chain-of-command.json",
@@ -1452,6 +1555,7 @@ validateNoRuntimeHardcodedDefaults("global/.config/opencode/tools/cf_runtime.ts"
 validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
 validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
 validateHarnessMirrors()
+validateRunScopedWorkerRuntimeGuidance()
 validateSchedulerRuntime()
 validateNoShellMkdirInTools()
 validatePlatformAgnosticTools()
@@ -1477,6 +1581,7 @@ validateEdgeCaseContract("project/.opencode/rules/edge-case-ready-harness.md")
 validateDashboardMirror("project/.agent-runtime/current/dashboard/task-matrix.json")
 validateDashboardStatus("project/.agent-runtime/current/dashboard/status.md")
 validateSchemaCatalog()
+validateRuntimeScalingScaffolds()
 validateRouteEqualityFixtures()
 validateHostGlobalReplication()
 validateEdgeCaseMatrix("project/.agent-runtime/current/tests/edge-case-test-matrix.json")
@@ -1553,7 +1658,7 @@ for (const agentPath of ["project/.opencode/agents/principal-product-owner.md", 
   assert(text.includes("Route card: `principal-product-owner` may hand off only to `principal-planner`"), `${agentPath}: PPO route card must name principal-planner`)
   assert(text.includes("Do not hand back to Visioner"), `${agentPath}: principal-product-owner must not route clarification back to Visioner`)
   assert(text.includes("do not ask the user for normal ambiguity"), `${agentPath}: principal-product-owner must not ask user for normal ambiguity`)
-  assert(text.includes(".agent-runtime/current/assumptions/"), `${agentPath}: principal-product-owner must record assumptions`) 
+  assert(text.includes("selected_run_runtime_root/assumptions/"), `${agentPath}: principal-product-owner must record assumptions`) 
   assert(text.includes("SSE disconnect"), `${agentPath}: principal-product-owner must recover timeout/SSE artifacts`)
   assert(text.includes("cf_run_matrix_rollup_shards"), `${agentPath}: principal-product-owner must roll up shards before handoff`)
   assert(text.includes("Do not stop after producing analysis"), `${agentPath}: principal-product-owner must not analysis-exit`)

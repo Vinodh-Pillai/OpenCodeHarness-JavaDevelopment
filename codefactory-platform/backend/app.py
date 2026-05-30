@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlparse
 import psycopg
 from psycopg.rows import dict_row
 
+from chain_policy import ALLOWED_HANDOFFS, STATE_TRANSITIONS, STAGE_TRANSITIONS
 from dashboard_ui import dashboard_html
 
 
@@ -37,44 +38,6 @@ SCHEMA = ROOT / "codefactory-platform" / "backend" / "schema.sql"
 CLAIMABLE_STATUSES = {"ready", "retrying"}
 DB_STARTUP_STATUS = {"ok": False, "error": "schema not initialized", "checked_at": None}
 
-
-ALLOWED_HANDOFFS = {
-    "visioner": ["primary-planner"],
-    "primary-planner": ["principal-product-owner"],
-    "principal-product-owner": ["principal-planner"],
-    "principal-planner": ["principal-engineer"],
-    "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
-    "pir-initiator": ["product-owner", "runtime-maintainer"],
-    "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer", "pir-initiator"],
-    "staff-engineer": ["product-owner", "principal-engineer", "developer", "code-reviewer"],
-    "developer": ["staff-engineer", "code-reviewer", "tester", "ui-tester"],
-    "code-reviewer": ["developer", "staff-engineer"],
-    "tester": ["developer", "ui-tester", "product-owner", "test-lead"],
-    "ui-tester": ["developer", "product-owner", "test-lead"],
-    "e2e-runner": ["developer", "product-owner", "test-lead"],
-    "test-lead": ["tester", "ui-tester", "product-owner"],
-    "security-reviewer": ["principal-engineer", "staff-engineer", "developer"],
-    "database-reviewer": ["principal-engineer", "staff-engineer", "developer"],
-    "integration-agent": ["principal-engineer", "staff-engineer", "developer"],
-    "release-agent": ["principal-engineer", "runtime-maintainer"],
-    "runtime-maintainer": ["primary-planner", "pir-initiator", "product-owner", "interactive-agent"],
-    "interactive-agent": ["primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "product-owner", "staff-engineer"],
-}
-
-STATE_TRANSITIONS = {
-    "planned": ["ready", "cancelled"],
-    "ready": ["claimed", "blocked", "cancelled"],
-    "claimed": ["running", "blocked", "cancelled"],
-    "running": ["handoff", "review", "blocked", "failed"],
-    "handoff": ["claimed", "running", "review", "blocked"],
-    "review": ["done", "rejected", "blocked"],
-    "rejected": ["retrying", "blocked", "cancelled"],
-    "failed": ["retrying", "blocked", "cancelled"],
-    "retrying": ["ready", "blocked", "cancelled"],
-    "blocked": ["ready", "cancelled"],
-    "done": [],
-    "cancelled": [],
-}
 
 RECEIPT_REQUIRED_EVENTS = {"task_result", "review_decision", "approval", "failure"}
 
@@ -271,19 +234,85 @@ def rmtree_best_effort(path):
     return skipped
 
 
-def selected_runtime_root(selected_folder=None):
+def safe_run_name(run_id):
+    return "".join(ch if ch.isalnum() or ch in "_.-" else "-" for ch in str(run_id or "unknown"))
+
+
+def selected_runtime_root(selected_folder=None, run_id=None):
+    if selected_folder and run_id:
+        return Path(resolve_selected_folder(selected_folder)) / ".agent-runtime" / "runs" / safe_run_name(run_id) / "current"
+    if selected_folder:
+        return Path(resolve_selected_folder(selected_folder)) / ".agent-runtime" / "current"
     return RUNTIME
 
 
+def legacy_selected_runtime_root(selected_folder):
+    return Path(resolve_selected_folder(selected_folder)) / ".agent-runtime" / "current"
+
+
+def selected_run_runtime_rel(run_id, rel=""):
+    prefix = f".agent-runtime/runs/{safe_run_name(run_id)}/current"
+    return f"{prefix}/{rel}" if rel else prefix
+
+
+def normalize_runtime_ref(value):
+    return str(value or "").strip().replace("\\", "/")
+
+
+def runtime_rel_under_current(ref, run_id=None):
+    text = normalize_runtime_ref(ref)
+    legacy_prefix = ".agent-runtime/current/"
+    if text.startswith(legacy_prefix):
+        return text[len(legacy_prefix):]
+    marker = "/current/"
+    if text.startswith(".agent-runtime/runs/") and marker in text:
+        return text.split(marker, 1)[1]
+    return None
+
+
+def canonical_selected_runtime_ref(selected_folder, run_id, ref, copy_if_safe=True):
+    text = normalize_runtime_ref(ref)
+    rel = runtime_rel_under_current(text, run_id)
+    if not rel or not run_id:
+        return text
+    selected = Path(resolve_selected_folder(selected_folder)).resolve()
+    run_path = selected / selected_run_runtime_rel(run_id, rel)
+    legacy_path = selected / ".agent-runtime" / "current" / rel
+    if not run_path.exists() and legacy_path.exists() and copy_if_safe:
+        try:
+            run_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(legacy_path, run_path)
+        except Exception:
+            return f".agent-runtime/current/{rel}"
+    if run_path.exists():
+        return selected_run_runtime_rel(run_id, rel)
+    if legacy_path.exists():
+        return f".agent-runtime/current/{rel}"
+    return selected_run_runtime_rel(run_id, rel)
+
+
+def canonicalize_runtime_refs(value, selected_folder, run_id):
+    if isinstance(value, str):
+        return canonical_selected_runtime_ref(selected_folder, run_id, value)
+    if isinstance(value, list):
+        return [canonicalize_runtime_refs(item, selected_folder, run_id) for item in value]
+    if isinstance(value, dict):
+        return {key: canonicalize_runtime_refs(item, selected_folder, run_id) for key, item in value.items()}
+    return value
+
+
 def run_runtime_root(run_id):
-    safe = "".join(ch if ch.isalnum() or ch in "_.-" else "-" for ch in str(run_id or "unknown"))
-    return RUNTIME_HOME / "runs" / safe
+    return RUNTIME_HOME / "runs" / safe_run_name(run_id)
 
 
 def runtime_root_for_run_or_selected(run_id=None, selected_folder=None):
     if run_id:
         return run_runtime_root(run_id)
     return selected_runtime_root(selected_folder)
+
+
+def selected_runtime_root_for_task(run_id=None, selected_folder=None):
+    return selected_runtime_root(selected_folder, run_id) if selected_folder and run_id else selected_runtime_root(selected_folder)
 
 
 def runtime_path_for(selected_folder, *parts):
@@ -470,6 +499,50 @@ def validate_scheduler_enqueue(body):
     return 200, {"ok": True}
 
 
+def parse_orchestration_receipt(value):
+    if not value:
+        return None
+    try:
+        receipt = json.loads(value) if isinstance(value, str) else value
+    except Exception:
+        return None
+    return receipt if isinstance(receipt, dict) else None
+
+
+def parse_timestamp(value):
+    if value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip().replace("Z", "+00:00")
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(text).timestamp()
+    except Exception:
+        return 0
+
+
+def validate_allowed_receipt(body, expected_action=None):
+    receipt = parse_orchestration_receipt(body.get("orchestration_receipt"))
+    if not receipt:
+        return deny("orchestration_receipt must be parsed JSON from cf_orchestrator_evaluate_transition")
+    if receipt.get("allowed") is not True or receipt.get("decision") not in {"allow", None}:
+        return deny("orchestration_receipt is not an allowed transition receipt")
+    if expected_action and receipt.get("action") and receipt.get("action") != expected_action:
+        return deny(f"orchestration_receipt action mismatch: expected {expected_action}, got {receipt.get('action')}")
+    if receipt.get("expires_at") and parse_timestamp(receipt.get("expires_at")) <= time.time():
+        return deny("orchestration_receipt is expired")
+    for body_key, receipt_key in [("run_id", "run_id"), ("task_id", "task_id"), ("from_agent", "from_role"), ("to_agent", "to_role"), ("from_status", "from_status"), ("to_status", "to_status"), ("workflow_stage", "from_workflow_stage"), ("next_workflow_stage", "to_workflow_stage")]:
+        if body.get(body_key) and receipt.get(receipt_key) and body.get(body_key) != receipt.get(receipt_key):
+            return deny(f"orchestration_receipt {receipt_key} mismatch")
+    if expected_action == "record_handoff":
+        if receipt.get("from_status") and receipt.get("from_status") != "running":
+            return deny("record_handoff receipt must start from running status")
+        if receipt.get("to_status") and receipt.get("to_status") != "handoff":
+            return deny("record_handoff receipt must transition to handoff status")
+    return 200, {"ok": True, "receipt": receipt}
+
+
 def spawn_required_from(body):
     if "spawn_required" in body:
         return bool(body.get("spawn_required"))
@@ -516,6 +589,51 @@ def task_category_for(body, metadata, route_only):
     return "standard"
 
 
+def dedupe_strings(values):
+    result = []
+    for value in values or []:
+        text = str(value or "").strip()
+        if text and text not in result:
+            result.append(text)
+    return result
+
+
+def derive_risk_verifiers(risk_route):
+    required = dedupe_strings(risk_route.get("required_verifiers"))
+    conditional = dedupe_strings(risk_route.get("conditional_verifiers") or risk_route.get("optional_verifiers"))
+    if "code-reviewer" not in required:
+        required.append("code-reviewer")
+    if risk_route.get("security_impact") and "security-reviewer" not in required:
+        required.append("security-reviewer")
+    if risk_route.get("db_impact") and "database-reviewer" not in required:
+        required.append("database-reviewer")
+    if risk_route.get("contract_impact") and "integration-agent" not in required:
+        required.append("integration-agent")
+    if risk_route.get("ui_impact") and "ui-tester" not in required and "ui-tester" not in conditional:
+        conditional.append("ui-tester")
+    if risk_route.get("deployment_impact") and "release-agent" not in required and "release-agent" not in conditional:
+        conditional.append("release-agent")
+    return required, conditional
+
+
+def normalize_risk_route(body, metadata):
+    role = body.get("role") or body.get("to_agent") or body.get("agent_role")
+    if role != "developer":
+        return metadata
+    risk_route = body.get("risk_route") or metadata.get("risk_route")
+    if not isinstance(risk_route, dict):
+        raise ValueError("developer enqueue requires risk_route")
+    for field in ("risk_class", "change_type", "blast_radius", "rollback_required"):
+        if risk_route.get(field) in (None, "", []):
+            raise ValueError(f"developer enqueue risk_route missing {field}")
+    required, conditional = derive_risk_verifiers(risk_route)
+    normalized = {**risk_route, "required_verifiers": required, "conditional_verifiers": conditional, "optional_verifiers": dedupe_strings(risk_route.get("optional_verifiers") or conditional)}
+    metadata["risk_route"] = normalized
+    metadata["required_verifiers"] = required
+    metadata["conditional_verifiers"] = conditional
+    return metadata
+
+
 def declared_artifact_paths(body):
     declared = []
     for field in ("artifact_paths", "artifacts", "expected_artifacts"):
@@ -538,7 +656,7 @@ def declared_artifact_paths(body):
 def handoff_packet_for_enqueue(body, run_id, task_id, parent_task_id, visioner_task_id, iteration, spawn_required):
     handoff_id = body.get("handoff_id") or f"handoff-{uuid.uuid4()}"
     safe_task = safe_name(task_id)
-    packet_rel = f".agent-runtime/current/handoffs/pending/{safe_task}.json"
+    packet_rel = selected_run_runtime_rel(run_id, f"handoffs/pending/{safe_task}.json")
     selected_folder = normalize_selected_folder(body.get("selected_folder"))
     packet_path = Path(selected_folder).resolve() / packet_rel
     terminal_artifact = body.get("terminal_artifact") or (body.get("metadata") or {}).get("terminal_artifact")
@@ -546,6 +664,7 @@ def handoff_packet_for_enqueue(body, run_id, task_id, parent_task_id, visioner_t
         artifacts_created = body.get("artifacts_created") or (body.get("metadata") or {}).get("artifacts_created") or []
         if isinstance(artifacts_created, list) and artifacts_created:
             terminal_artifact = artifacts_created[0]
+    terminal_artifact = canonical_selected_runtime_ref(selected_folder, run_id, terminal_artifact) if terminal_artifact else terminal_artifact
     packet = {
         "type": "handoff_packet",
         "handoff_id": handoff_id,
@@ -560,10 +679,10 @@ def handoff_packet_for_enqueue(body, run_id, task_id, parent_task_id, visioner_t
         "next_workflow_stage": body.get("next_workflow_stage") or "unknown",
         "spawn_required": spawn_required,
         "terminal_artifact": terminal_artifact,
-        "artifacts": declared_artifact_paths(body),
-        "artifacts_created": body.get("artifacts_created") or (body.get("metadata") or {}).get("artifacts_created") or [],
-        "inputs_read": body.get("inputs_read") or (body.get("metadata") or {}).get("inputs_read") or [],
-        "source_citations": body.get("source_citations") or (body.get("metadata") or {}).get("source_citations") or [],
+        "artifacts": canonicalize_runtime_refs(declared_artifact_paths(body), selected_folder, run_id),
+        "artifacts_created": canonicalize_runtime_refs(body.get("artifacts_created") or (body.get("metadata") or {}).get("artifacts_created") or [], selected_folder, run_id),
+        "inputs_read": canonicalize_runtime_refs(body.get("inputs_read") or (body.get("metadata") or {}).get("inputs_read") or [], selected_folder, run_id),
+        "source_citations": canonicalize_runtime_refs(body.get("source_citations") or (body.get("metadata") or {}).get("source_citations") or [], selected_folder, run_id),
         "acceptance_criteria": body.get("acceptance_criteria") or [],
         "read_scope": body.get("read_scope") or [],
         "edit_scope": body.get("edit_scope") or [],
@@ -589,7 +708,8 @@ def missing_declared_artifacts(body, selected_folder):
     selected = Path(selected_folder).resolve()
     missing = []
     for artifact_path in declared_artifact_paths(body):
-        candidate = Path(artifact_path)
+        ref = canonical_selected_runtime_ref(selected_folder, body.get("run_id"), artifact_path)
+        candidate = Path(ref)
         resolved = candidate.resolve() if candidate.is_absolute() else (selected / candidate).resolve()
         if not path_under(resolved, selected) or not resolved.exists():
             missing.append(artifact_path)
@@ -1035,6 +1155,7 @@ def enqueue_task(body):
         if not isinstance(metadata_input, dict):
             metadata_input = {}
         metadata = {**metadata_input, "source_of_truth": "postgres", "redis_acceleration": {"enabled": redis_enabled(), "url_configured": bool(redis_url()), "authoritative": False}, "action_bias": {"execute_now": True, "enqueue_independent_tasks_immediately": True, "do_not_wait_for_full_plan": True}}
+        metadata = normalize_risk_route(body, metadata)
         required_action = str(body.get("required_action") or "")
         retry_context = metadata.get("retry_context") if isinstance(metadata.get("retry_context"), dict) else None
         body_retry_count = int(body.get("retry_count") or body.get("attempt") or 0)
@@ -1117,6 +1238,85 @@ def complete_task(body):
         mark_dashboard_sync_pending(conn)
         attempt = conn.execute("select * from task_attempts where task_id=%s and claim_id=%s", [body["task_id"], body.get("claim_id")]).fetchone()
         return {"task": dict(task), "attempt": dict(attempt) if attempt else None}, None
+
+
+def create_verification_cohort(body):
+    for field in ("cohort_id", "run_id", "source_task_id", "required_verifiers"):
+        if not body.get(field):
+            raise ValueError(f"{field} is required")
+    optional_verifiers = body.get("optional_verifiers") or body.get("conditional_verifiers") or []
+    with connect() as conn:
+        row = conn.execute("insert into verification_cohorts(cohort_id, run_id, source_task_id, status, required_verifiers, optional_verifiers, conditional_verifiers, fanin_policy, metadata) values (%s,%s,%s,'pending',%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb) on conflict (cohort_id) do update set required_verifiers=excluded.required_verifiers, optional_verifiers=excluded.optional_verifiers, conditional_verifiers=excluded.conditional_verifiers, fanin_policy=excluded.fanin_policy, metadata=verification_cohorts.metadata || excluded.metadata, updated_at=now() returning *", [body["cohort_id"], body["run_id"], body["source_task_id"], json.dumps(body.get("required_verifiers") or []), json.dumps(optional_verifiers), json.dumps(body.get("conditional_verifiers") or optional_verifiers), body.get("fanin_policy") or "all_required_pass_optional_high_severity_blocks", json.dumps(body.get("metadata") or {})]).fetchone()
+        return dict(row)
+
+
+def record_verifier_receipt(body):
+    for field in ("cohort_id", "run_id", "task_id", "role", "verdict"):
+        if not body.get(field):
+            raise ValueError(f"{field} is required")
+    receipt_id = body.get("receipt_id") or f"receipt-{body['cohort_id']}-{body['role']}"
+    with connect() as conn:
+        cohort = conn.execute("select * from verification_cohorts where cohort_id=%s", [body["cohort_id"]]).fetchone()
+        if not cohort:
+            raise ValueError("verification cohort not found")
+        allowed_roles = set((to_json(cohort.get("required_verifiers")) or []) + (to_json(cohort.get("optional_verifiers")) or []) + (to_json(cohort.get("conditional_verifiers")) or []))
+        if body["role"] not in allowed_roles:
+            raise ValueError("verifier role is not registered for cohort")
+        row = conn.execute("insert into verifier_receipts(receipt_id, cohort_id, run_id, task_id, role, verdict, evidence, findings, metadata) values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb) on conflict (cohort_id, role) do update set receipt_id=excluded.receipt_id, task_id=excluded.task_id, verdict=excluded.verdict, evidence=excluded.evidence, findings=excluded.findings, metadata=verifier_receipts.metadata || excluded.metadata returning *", [receipt_id, body["cohort_id"], body["run_id"], body["task_id"], body["role"], body["verdict"], json.dumps(body.get("evidence") or []), json.dumps(body.get("findings") or []), json.dumps(body.get("metadata") or {})]).fetchone()
+        return dict(row)
+
+
+def has_high_severity_finding(findings):
+    for finding in findings or []:
+        if isinstance(finding, dict) and str(finding.get("severity") or "").lower() in {"critical", "high", "blocker"}:
+            return True
+    return False
+
+
+def fanin_verification_cohort(body):
+    cohort_id = body.get("cohort_id")
+    if not cohort_id:
+        raise ValueError("cohort_id is required")
+    with connect() as conn:
+        cohort = conn.execute("select * from verification_cohorts where cohort_id=%s", [cohort_id]).fetchone()
+        if not cohort:
+            raise ValueError("verification cohort not found")
+        receipts = rows(conn.execute("select * from verifier_receipts where cohort_id=%s", [cohort_id]))
+        receipt_roles = {row["role"] for row in receipts}
+        required = to_json(cohort.get("required_verifiers")) or []
+        optional = to_json(cohort.get("optional_verifiers")) or to_json(cohort.get("conditional_verifiers")) or []
+        missing = [role for role in required if role not in receipt_roles]
+        required_receipts = [row for row in receipts if row["role"] in required]
+        optional_receipts = [row for row in receipts if row["role"] in optional]
+        required_verdicts = [row["verdict"] for row in required_receipts]
+        optional_high_blockers = [row for row in optional_receipts if row["verdict"] == "blocked" or has_high_severity_finding(to_json(row.get("findings")) or [])]
+        verdict = "blocked" if missing or any(v == "blocked" for v in required_verdicts) or optional_high_blockers else "changes_required" if any(v == "changes_required" for v in required_verdicts) else "pass"
+        source_task_transition_ready = verdict == "pass" and not missing
+        fanin_id = body.get("fanin_id") or f"fanin-{cohort_id}"
+        metadata = {**(body.get("metadata") or {}), "source_task_transition_ready": source_task_transition_ready}
+        blocking_findings = {"missing_required_verifiers": missing, "optional_high_severity_blockers": [row["receipt_id"] for row in optional_high_blockers]}
+        row = conn.execute("insert into verification_fanin_receipts(fanin_id, cohort_id, run_id, source_task_id, verdict, verifier_receipts, blocking_findings, merged_fix_packet, closure_recommendation, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb) on conflict (fanin_id) do update set verdict=excluded.verdict, verifier_receipts=excluded.verifier_receipts, blocking_findings=excluded.blocking_findings, metadata=verification_fanin_receipts.metadata || excluded.metadata returning *", [fanin_id, cohort_id, cohort["run_id"], cohort["source_task_id"], verdict, json.dumps([row["receipt_id"] for row in receipts]), json.dumps(blocking_findings), body.get("merged_fix_packet"), body.get("closure_recommendation"), json.dumps(metadata)]).fetchone()
+        conn.execute("update verification_cohorts set status=%s, updated_at=now() where cohort_id=%s", [verdict, cohort_id])
+        return dict(row)
+
+
+def pii_status_index(run_id):
+    if not run_id:
+        raise ValueError("run_id is required")
+    with connect() as conn:
+        return rows(conn.execute("select * from pii_status_index where run_id=%s order by pii_id, cohort_id", [run_id]))
+
+
+def activate_pii_gate(body):
+    for field in ("run_id", "pii_id"):
+        if not body.get(field):
+            raise ValueError(f"{field} is required")
+    cohort_id = body.get("cohort_id") or "single"
+    status = "active" if body.get("activation_gate_passed", True) else "blocked"
+    activation_state = "active" if status == "active" else "blocked"
+    with connect() as conn:
+        row = conn.execute("insert into pii_status_index(run_id, pii_id, cohort_id, status, activation_state, dependency_state, activation_gate_artifact, metadata) values (%s,%s,%s,%s,%s,%s,%s,%s::jsonb) on conflict (run_id, pii_id, cohort_id) do update set status=excluded.status, activation_state=excluded.activation_state, dependency_state=excluded.dependency_state, activation_gate_artifact=excluded.activation_gate_artifact, metadata=pii_status_index.metadata || excluded.metadata, updated_at=now() returning *", [body["run_id"], body["pii_id"], cohort_id, status, activation_state, body.get("dependency_state") or "dependency_safe", body.get("activation_gate_artifact"), json.dumps(body.get("metadata") or {})]).fetchone()
+        return dict(row)
 
 
 def reap_stale(body):
@@ -1486,6 +1686,73 @@ def reset_retry_budget(body):
         return {"reset": tasks, "count": len(tasks), "max_retries": max_retries}
 
 
+def run_scoped_runtime_path(run_id, legacy_path):
+    if not legacy_path or not isinstance(legacy_path, str):
+        return legacy_path
+    prefix = ".agent-runtime/current/"
+    if legacy_path.startswith(".agent-runtime/runs/"):
+        return legacy_path
+    if legacy_path.startswith(prefix):
+        return f".agent-runtime/runs/{safe_run_name(run_id)}/current/{legacy_path[len(prefix):]}"
+    return legacy_path
+
+
+def migrate_metadata_value(run_id, value):
+    if isinstance(value, str):
+        return run_scoped_runtime_path(run_id, value)
+    if isinstance(value, list):
+        return [migrate_metadata_value(run_id, item) for item in value]
+    if isinstance(value, dict):
+        return {key: migrate_metadata_value(run_id, item) for key, item in value.items()}
+    return value
+
+
+def migrate_text_value(run_id, value):
+    if not isinstance(value, str):
+        return value
+    return value.replace(".agent-runtime/current/", f".agent-runtime/runs/{safe_run_name(run_id)}/current/")
+
+
+def migrate_runtime_paths(body):
+    run_ids = body.get("run_ids") or ([body.get("run_id")] if body.get("run_id") else [])
+    run_ids = [str(item) for item in run_ids if item]
+    if not run_ids:
+        raise ValueError("run_ids or run_id is required")
+    reason = body.get("reason") or "migrate selected runtime paths to run-scoped folders"
+    now_text = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    with connect() as conn:
+        tasks = rows(conn.execute("select task_id, run_id, required_action, read_scope, edit_scope, execute_scope, acceptance_criteria, metadata from tasks where run_id = any(%s)", [run_ids]))
+        updated_tasks = []
+        for task in tasks:
+            metadata = to_json(task.get("metadata")) or {}
+            migrated = migrate_metadata_value(task["run_id"], metadata)
+            migrated["selected_runtime_root"] = f".agent-runtime/runs/{safe_run_name(task['run_id'])}/current"
+            migrated["legacy_selected_runtime_root"] = ".agent-runtime/current"
+            migrated["runtime_path_migration"] = {"migrated_at": now_text, "reason": reason}
+            required_action = migrate_text_value(task["run_id"], task.get("required_action") or "")
+            read_scope = migrate_metadata_value(task["run_id"], to_json(task.get("read_scope")) or [])
+            edit_scope = migrate_metadata_value(task["run_id"], to_json(task.get("edit_scope")) or [])
+            execute_scope = migrate_metadata_value(task["run_id"], to_json(task.get("execute_scope")) or [])
+            acceptance_criteria = migrate_metadata_value(task["run_id"], to_json(task.get("acceptance_criteria")) or [])
+            if migrated != metadata or required_action != task.get("required_action") or read_scope != to_json(task.get("read_scope")) or edit_scope != to_json(task.get("edit_scope")) or execute_scope != to_json(task.get("execute_scope")) or acceptance_criteria != to_json(task.get("acceptance_criteria")):
+                conn.execute("update tasks set metadata=%s::jsonb, required_action=%s, read_scope=%s::jsonb, edit_scope=%s::jsonb, execute_scope=%s::jsonb, acceptance_criteria=%s::jsonb, updated_at=now() where task_id=%s", [json.dumps(migrated), required_action, json.dumps(read_scope), json.dumps(edit_scope), json.dumps(execute_scope), json.dumps(acceptance_criteria), task["task_id"]])
+                updated_tasks.append(task["task_id"])
+                conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'runtime_paths_migrated',%s::jsonb)", [f"evt-{uuid.uuid4()}", task["run_id"], task["task_id"], json.dumps({"reason": reason, "selected_runtime_root": migrated["selected_runtime_root"]})])
+        handoffs = rows(conn.execute("select handoff_id, run_id, payload from handoffs where run_id = any(%s)", [run_ids]))
+        updated_handoffs = []
+        for handoff in handoffs:
+            payload = to_json(handoff.get("payload")) or {}
+            migrated = migrate_metadata_value(handoff["run_id"], payload)
+            migrated["selected_runtime_root"] = f".agent-runtime/runs/{safe_run_name(handoff['run_id'])}/current"
+            migrated["legacy_selected_runtime_root"] = ".agent-runtime/current"
+            migrated["runtime_path_migration"] = {"migrated_at": now_text, "reason": reason}
+            if migrated != payload:
+                conn.execute("update handoffs set payload=%s::jsonb where handoff_id=%s", [json.dumps(migrated), handoff["handoff_id"]])
+                updated_handoffs.append(handoff["handoff_id"])
+        mark_dashboard_sync_pending(conn)
+        return {"updated_tasks": updated_tasks, "updated_task_count": len(updated_tasks), "updated_handoffs": updated_handoffs, "updated_handoff_count": len(updated_handoffs)}
+
+
 def task_logs(query):
     task_id = query.get("task_id", [""])[0]
     if not task_id:
@@ -1556,6 +1823,16 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     tasks = rows(conn.execute("select * from tasks where status in ('ready','retrying') order by created_at"))
             self._send(200, {"ok": True, "tasks": tasks})
+            return
+        if parsed.path == "/pii/status-index":
+            if not self._authorized():
+                self._send(401, {"ok": False, "error": "unauthorized"})
+                return
+            run_id = parse_qs(parsed.query).get("run_id", [""])[0]
+            try:
+                self._send(200, {"ok": True, "pii_status_index": pii_status_index(run_id)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
             return
         if parsed.path in {"/scheduler/state", "/api/scheduler"}:
             self._send(200, scheduler_view())
@@ -1638,6 +1915,11 @@ class Handler(BaseHTTPRequestHandler):
             if status != 200:
                 self._send(status, validation)
                 return
+            if body.get("from_agent") and body.get("to_agent") and body.get("from_agent") != body.get("to_agent"):
+                status, validation = validate_allowed_receipt(body, "record_handoff")
+                if status != 200:
+                    self._send(status, validation)
+                    return
             try:
                 self._send(202, {"ok": True, "task": enqueue_task(body), "started": False, "source_of_truth": "postgres"})
             except ValueError as exc:
@@ -1657,6 +1939,30 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/tasks/complete":
             result, error = complete_task(body)
             self._send(409 if error else 200, {"ok": not error, "result": result, "error": error})
+            return
+        if parsed.path == "/verification/cohorts":
+            try:
+                self._send(200, {"ok": True, "cohort": create_verification_cohort(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/verification/receipts":
+            try:
+                self._send(200, {"ok": True, "receipt": record_verifier_receipt(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/verification/cohorts/fanin":
+            try:
+                self._send(200, {"ok": True, "fanin": fanin_verification_cohort(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/pii/activation-gate":
+            try:
+                self._send(200, {"ok": True, "pii": activate_pii_gate(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
             return
         if parsed.path == "/scheduler/reap-stale":
             self._send(200, {"ok": True, "recovery": reap_stale(body)})
@@ -1682,6 +1988,12 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/tasks/reset-retry-budget":
             try:
                 self._send(200, {"ok": True, "result": reset_retry_budget(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/tasks/migrate-runtime-paths":
+            try:
+                self._send(200, {"ok": True, "result": migrate_runtime_paths(body)})
             except ValueError as exc:
                 self._send(400, {"ok": False, "error": str(exc)})
             return

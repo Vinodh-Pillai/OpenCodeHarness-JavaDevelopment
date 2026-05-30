@@ -7,7 +7,7 @@
 - `product/`: only `visioner`, `product-owner`, `product-strategist`, `feature-extractor`, and `priority-council` may edit product artifacts.
 - `tests/`: `tester`, `test-lead`, `ui-tester`, `e2e-runner`, and assigned developers may edit test artifacts when scoped.
 - `docs/`: doc-updater and any agent may write task evidence or user-facing summaries when assigned.
-- `.agent-runtime/current/`: all agents may write their own session, handoff, retry, intervention, and status artifacts.
+- `selected_run_runtime_root`: run-scoped scheduler agents write their own session, handoff, retry, intervention, and status artifacts here. Legacy `.agent-runtime/current/` is compatibility-read fallback unless a non-run-scoped direct-mode task explicitly owns it.
 - `.agent-dag/current/`: planner, principal-planner, runtime-maintainer, consensus-agent, and interactive-agent own DAG/task packet changes.
 
 If a repository uses different physical folders, task packets must map logical role folders to concrete paths before work starts.
@@ -24,11 +24,11 @@ Native OpenCode subagents preserve context by doing bounded local-session work o
 
 Every non-vision task must create a subsession artifact under:
 
-`.agent-runtime/current/sessions/<task_id>/<agent>.json`
+`selected_run_runtime_root/sessions/<task_id>/<agent>.json`
 
 The artifact must include task id, parent task id, immediate parent agent, selected folder, role folder, status, read/edit scope, required action, evidence, and next handoff. Native subagent receipts must compactly state changed/read files, commands run, validation or review result, risks, and recommended next action.
 
-Same-role shards must create artifacts under `.agent-runtime/current/shards/<parent_task_id>/<shard_id>/`. Shard artifacts include `task.json` and `receipt.json`; parent rollup lives at `.agent-runtime/current/shards/<parent_task_id>/rollup.json`. Shards are receipts-only and must not create downstream handoffs.
+Same-role shards must create artifacts under `selected_run_runtime_root/shards/<parent_task_id>/<shard_id>/`. Shard artifacts include `task.json` and `receipt.json`; parent rollup lives at `selected_run_runtime_root/shards/<parent_task_id>/rollup.json`. Shards are receipts-only and must not create downstream handoffs.
 
 ## No-Compaction Design
 
@@ -40,7 +40,7 @@ Every scheduler-mode handoff must enqueue durable DB-backed work with `cf_runtim
 
 Every handoff must use project-relative paths only. `selected_folder` must be `"."` for the active project root or a project-relative subfolder. Do not put Windows drive paths, POSIX absolute paths, UNC paths, home-relative paths, or copied absolute paths from search/file tools into handoff fields, task packets, or subagent prompts.
 
-Handoffs are lifecycle artifacts, not permanent inbox clutter. Scheduler mode records a pending DB task and leaves `started: false`; only the receiving worker may claim and advance `ready|retrying -> claimed -> running` with `claim_id`, `worker_id`, `session_id`, lease, heartbeat, and session artifact evidence. Direct `cf_run_matrix_record_handoff_and_start` remains compatibility-only. Failed or superseded handoffs must move to `.agent-runtime/current/handoffs/failed/<task_id>/` or archive with a recovery receipt. Agents must not delete handoff receipts from processed because they are audit evidence.
+Handoffs are lifecycle artifacts, not permanent inbox clutter. Scheduler mode records a pending DB task and leaves `started: false`; only the receiving worker may claim and advance `ready|retrying -> claimed -> running` with `claim_id`, `worker_id`, `session_id`, lease, heartbeat, and session artifact evidence. Direct `cf_run_matrix_record_handoff_and_start` remains compatibility-only. Failed or superseded handoffs must move to `selected_run_runtime_root/handoffs/failed/<task_id>/` or archive with a recovery receipt. Agents must not delete handoff receipts from processed because they are audit evidence.
 
 Agents must never record a handoff from `planned`. A planned task must first become `ready`, then `claimed`, then `running`; only a running sender may hand off.
 

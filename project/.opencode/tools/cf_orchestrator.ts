@@ -19,7 +19,9 @@ type WorkflowStage =
   | "ui_ux_test"
   | "product_owner_closure"
   | "scope_change_review"
+  | "parent_return_resume"
   | "closed"
+  | "mission_completed"
 
 const allowedHandoffs: Record<string, string[]> = {
   visioner: ["primary-planner"],
@@ -28,7 +30,7 @@ const allowedHandoffs: Record<string, string[]> = {
   "principal-planner": ["principal-engineer"],
   "principal-engineer": ["principal-planner", "pir-initiator", "staff-engineer", "security-reviewer", "database-reviewer", "integration-agent", "release-agent"],
   "pir-initiator": ["product-owner", "runtime-maintainer"],
-  "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer"],
+  "product-owner": ["staff-engineer", "principal-product-owner", "principal-engineer", "pir-initiator", "principal-planner", "primary-planner"],
   "staff-engineer": ["product-owner", "principal-engineer", "developer", "code-reviewer"],
   developer: ["staff-engineer", "code-reviewer", "tester", "ui-tester"],
   "code-reviewer": ["developer", "staff-engineer"],
@@ -75,9 +77,11 @@ const stageTransitions: Record<WorkflowStage, WorkflowStage[]> = {
   code_review: ["implementation", "functional_test"],
   functional_test: ["implementation", "ui_ux_test"],
   ui_ux_test: ["implementation", "product_owner_closure"],
-  product_owner_closure: ["closed", "team_lld", "scope_change_review"],
+  product_owner_closure: ["parent_return_resume", "team_lld", "scope_change_review"],
   scope_change_review: ["requirement_enrichment", "pii_planning"],
+  parent_return_resume: ["delegated_to_primary_planner", "mission_completed"],
   closed: [],
+  mission_completed: [],
 }
 
 const closureReceipts = [
@@ -134,7 +138,7 @@ function decision(allowed: boolean, reasons: string[], extra: Record<string, unk
 }
 
 const statusValues = ["planned", "ready", "claimed", "running", "handoff", "blocked", "failed", "retrying", "review", "rejected", "done", "cancelled"] as const
-const stageValues = ["intake", "delegated_to_primary_planner", "requirement_enrichment", "pii_planning", "team_and_scope_design", "pir_initiation", "story_enrichment", "team_lld", "principal_technical_review", "developer_ready_story", "implementation", "staff_implementation_review", "code_review", "functional_test", "ui_ux_test", "product_owner_closure", "scope_change_review", "closed"] as const
+const stageValues = ["intake", "delegated_to_primary_planner", "requirement_enrichment", "pii_planning", "team_and_scope_design", "pir_initiation", "story_enrichment", "team_lld", "principal_technical_review", "developer_ready_story", "implementation", "staff_implementation_review", "code_review", "functional_test", "ui_ux_test", "product_owner_closure", "scope_change_review", "parent_return_resume", "closed", "mission_completed"] as const
 
 export const evaluate_transition = tool({
   description: "Validate strict CodeFactory delegation, role handoff, workflow-stage transition, retry, reinitiation, escalation, review, or closure before it is recorded.",
@@ -176,6 +180,7 @@ export const evaluate_transition = tool({
 
     if (args.from_role === "visioner" && toRole !== "primary-planner") reasons.push("visioner may only delegate to primary-planner")
     if (args.from_role === "primary-planner" && toRole !== "principal-product-owner") reasons.push("primary-planner must delegate requirements to principal-product-owner")
+    if (args.from_role === "product-owner" && args.from_workflow_stage === "product_owner_closure" && args.to_workflow_stage !== "parent_return_resume") reasons.push("product-owner closure must return to the owning parent branch through parent_return_resume")
     if (args.from_role === "pir-initiator" && ["pii_planning", "team_and_scope_design"].includes(String(args.to_workflow_stage))) reasons.push("pir-initiator must not plan or design")
     if (args.actor_role === "developer" && args.implementation_model && args.implementation_model !== "local-implementation/Qwen/Qwen3.6-27B-FP8") reasons.push("developer implementation must use Ram local implementation model")
 

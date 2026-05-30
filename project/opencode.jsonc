@@ -182,9 +182,9 @@
       "kubectl logs*": "allow",
       "kubectl apply*": "deny",
       "kubectl delete*": "deny",
-      "rm -rf*": "allow"
+      "rm -rf*": "deny"
     },
-    "external_directory": "allow",
+    "external_directory": "deny",
     "task": "deny"
   },
   "mcp": {
@@ -204,14 +204,14 @@
         "-y",
         "@playwright/mcp"
       ],
-      "enabled": true
+      "enabled": false
     },
     "github-local": {
       "type": "local",
       "command": [
         "github-mcp-server"
       ],
-      "enabled": true
+      "enabled": false
     },
      "filesystem-sandbox": {
       "type": "local",
@@ -229,7 +229,7 @@
         "uvx",
         "mcp-postgresql-ops"
       ],
-      "enabled": true
+      "enabled": false
     },
     "kafka-local": {
       "type": "local",
@@ -237,7 +237,7 @@
         "uvx",
         "mcp-kafka"
       ],
-      "enabled": true
+      "enabled": false
     },
     "kubernetes-readonly": {
       "type": "local",
@@ -246,7 +246,7 @@
         "-y",
         "mcp-kubernetes-ro"
       ],
-      "enabled": true
+      "enabled": false
     },
     "spring-inspector": {
       "type": "local",
@@ -255,7 +255,7 @@
         "-y",
         "spring-inspector"
       ],
-      "enabled": true
+      "enabled": false
     },
     "serena": {
       "type": "local",

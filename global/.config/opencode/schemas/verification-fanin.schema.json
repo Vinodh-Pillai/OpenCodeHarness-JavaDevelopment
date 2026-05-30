@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codefactory.local/schemas/verification-fanin.schema.json",
+  "title": "CodeFactory Verification Fan-In Receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cohort_id", "source_task_id", "verdict", "verifier_receipts"],
+  "properties": {
+    "cohort_id": { "type": "string", "minLength": 1 },
+    "source_task_id": { "type": "string", "minLength": 1 },
+    "verdict": { "enum": ["pass", "changes_required", "blocked"] },
+    "verifier_receipts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "blocking_findings": { "type": "array", "items": { "type": "object" }, "default": [] },
+    "source_task_transition_ready": { "type": "boolean" },
+    "merged_fix_packet": { "type": "string" },
+    "closure_recommendation": { "type": "string" }
+  }
+}

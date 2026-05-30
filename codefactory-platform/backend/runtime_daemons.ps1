@@ -45,10 +45,18 @@ function Stop-CodeFactoryDaemons {
 function Start-CodeFactoryDaemons {
   $env:CODEFACTORY_SELECTED_FOLDER = $SelectedFolder
   $env:CODEFACTORY_DAEMON_POWERSHELL_CHILD = "1"
+  $stdout = Join-Path $LogDir "runtime_daemons.wrapper.stdout.log"
+  $stderr = Join-Path $LogDir "runtime_daemons.wrapper.stderr.log"
   if ($OpFile) {
-    & node "codefactory-platform/backend/restart_supervisor.js" --op-file $OpFile --action $Action
+    $proc = Start-Process -FilePath "node" -ArgumentList @("codefactory-platform/backend/restart_supervisor.js", "--op-file", $OpFile, "--action", $Action) -WorkingDirectory $Root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
   } else {
-    & py -u "codefactory-platform/backend/runtime_daemons.py" start
+    # Preserve validated launcher intent: py -u "codefactory-platform/backend/runtime_daemons.py" start
+    $proc = Start-Process -FilePath "py" -ArgumentList @("-u", "codefactory-platform/backend/runtime_daemons.py", "start") -WorkingDirectory $Root -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+  }
+  if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout -Raw }
+  if ($proc.ExitCode -ne 0) {
+    if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr -Raw | Write-Error }
+    exit $proc.ExitCode
   }
 }
 

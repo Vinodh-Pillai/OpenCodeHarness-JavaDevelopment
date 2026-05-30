@@ -10,7 +10,7 @@ Absolute paths returned by filesystem/search tools are display-only context. Bef
 
 Default artifact locations inside the selected folder:
 
-- `.agent-runtime/current/` for active run state, receipts, and handoffs.
+- `selected_run_runtime_root` (`.agent-runtime/runs/<run_id>/current`) for active run state, receipts, and handoffs. Legacy `.agent-runtime/current/` is compatibility-read fallback, not a native write target for run-scoped workers.
 - `.agent-dag/current/` for task packets, DAGs, decisions, and blockers.
 - `docs/` for durable user-facing reports.
 - `test-results/`, `playwright-report/`, or project-native report folders for UI/test evidence.

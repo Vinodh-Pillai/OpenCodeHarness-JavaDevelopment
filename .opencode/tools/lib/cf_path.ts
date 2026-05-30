@@ -54,6 +54,12 @@ function hasHiddenSecretPath(canonical: string) {
   return secretPathPatterns.some((pattern) => pattern.test(canonical))
 }
 
+function unsafeSegment(segment: string) {
+  const raw = String(segment || "").trim()
+  const lower = raw.toLowerCase()
+  return !raw || raw === "." || raw === ".." || /^[a-zA-Z]:/.test(raw) || /[\x00-\x1f\x7f]/.test(raw) || windowsReservedNames.has(lower)
+}
+
 export function normalizeHarnessPath(input: string, projectRoot?: string): NormalizePathResult {
   const issues: PathIssue[] = []
   const raw = String(input || "").trim()
@@ -87,6 +93,12 @@ export function normalizeHarnessPath(input: string, projectRoot?: string): Norma
   }
   if (hasHiddenSecretPath(canonical)) {
     issues.push(issue("hidden_secret_path_denied", input, "Hidden secret or credential paths require explicit registration and consensus approval."))
+  }
+  for (const segment of canonical.split("/")) {
+    if (unsafeSegment(segment)) {
+      issues.push(issue("unsafe_path_segment", input, `Unsafe path segment '${segment}' is not allowed.`))
+      break
+    }
   }
   return { input, canonical: canonical === "." ? "" : canonical, ok: issues.length === 0, issues }
 }
