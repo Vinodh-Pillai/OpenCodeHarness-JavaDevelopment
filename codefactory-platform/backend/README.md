@@ -11,16 +11,16 @@ python codefactory-platform/backend/app.py
 
 ## Backend Runtime
 
-Task Scheduler is not used. Start the backend/scheduler/watchdog through the daemon manager, or let Visioner/bootstrap start the backend when it is stopped:
+The legacy Windows Task Scheduler integration is disabled. Start the backend, PostgreSQL scheduler, worker supervisor, and watchdog through the daemon manager, or let Visioner/bootstrap start the backend when it is stopped:
 
 ```powershell
-Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "start") -WorkingDirectory "C:\path\to\codefactory-opencode-100x" -WindowStyle Hidden
-Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "restart") -WorkingDirectory "C:\path\to\codefactory-opencode-100x" -WindowStyle Hidden
+Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "start") -WorkingDirectory "C:\path\to\codefactory-opencode-100x" -WindowStyle Hidden
+Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "restart") -WorkingDirectory "C:\path\to\codefactory-opencode-100x" -WindowStyle Hidden
 python codefactory-platform/backend/runtime_daemons.py bootstrap
 python codefactory-platform/backend/runtime_daemons.py status
 ```
 
-On Windows, invoke `start` and `restart` with `Start-Process` so the caller never blocks on daemon lifecycle work. Verify with `status` and `/api/scheduler` after the background launch returns.
+On Windows, invoke `start` and `restart` only through the headless conhost `runtime_daemons.ps1` wrapper so the caller never blocks on daemon lifecycle work. Verify with `status` and `/api/scheduler` after the background launch returns.
 
 The daemon manager returns immediately after spawning background processes. `bootstrap` first checks backend health and starts the runtime only when the backend is stopped, which is the intended Visioner/harness entrypoint behavior. Service PID/log state lives under `CODEFACTORY_RUNTIME_HOME` or the default user-local runtime home.
 

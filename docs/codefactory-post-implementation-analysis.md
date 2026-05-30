@@ -2,7 +2,9 @@
 
 Generated: 2026-05-07
 
-Updated after full runtime fallback implementation: 2026-05-07
+Updated after PostgreSQL-native runtime alignment: 2026-05-30
+
+Current note: this document started as a post-implementation report for an older command/config slice. Sections that describe `project/opencode.json`, `global/.config/opencode/opencode.json`, Visioner-created PRD/DAG artifacts, or file-backed runtime push behavior are historical. Current harness behavior uses `.jsonc` OpenCode config mirrors, PostgreSQL-native runtime APIs, schema-backed task artifacts, host-global optional validation, and DAG/work-unit validation in `tools/validate_opencode_harness.js`.
 
 ## Summary
 
@@ -10,17 +12,16 @@ This implementation applied the safe learning from the Claude Code reference ana
 
 Implemented improvements:
 
-- Added Visioner and Interactive Agent command entries to project and global OpenCode config.
+- Added Visioner and Interactive Agent command entries to project and global OpenCode config. Historical path names in this report used `.json`; current source and mirror config paths are `.opencode/opencode.jsonc`, `project/opencode.jsonc`, and `global/.config/opencode/opencode.jsonc`.
 - Added a user-facing command catalog.
 - Added a runtime control-room README.
 - Added a generated human-readable dashboard status file.
-- Added file-backed runtime fallback when PostgreSQL/backend environment variables are not configured.
+- Documented PostgreSQL-native runtime behavior with `.agent-runtime/current` as a mirror only.
 - Added project name and run id to runtime status artifacts for parallel IDE and multi-system runs.
 - Added dashboard schema support for optional `slice_id`, `requirement_id`, and `story_id`.
 - Added intervention schema and intervention folder documentation.
-- Extended validation for user commands, file-first runtime behavior, dashboard status, and intervention schema.
-- Added `cf-runtime-push` command and `cf_runtime_push_push_outbox` tool to push local outbox events to backend/PostgreSQL later.
-- Added pushed-event archive path with receipt ids.
+- Extended validation for user commands, PostgreSQL-native runtime behavior, dashboard status, and intervention schema.
+- Added `cf-runtime-push` command and `cf_runtime_push_push_outbox` tool as a PostgreSQL status reporter only. It does not push local file-backed outbox contents.
 - Ran the existing harness validator successfully.
 
 Validation result:
@@ -31,8 +32,8 @@ opencode harness validation ok
 
 ## Files Changed
 
-- `project/opencode.json`
-- `global/.config/opencode/opencode.json`
+- `project/opencode.jsonc`
+- `global/.config/opencode/opencode.jsonc`
 - `docs/codefactory-command-catalog.md`
 - `project/.agent-runtime/current/README.md`
 - `project/.agent-runtime/current/dashboard/status.md`
@@ -45,7 +46,6 @@ opencode harness validation ok
 - `tools/validate_opencode_harness.js`
 - `project/.opencode/tools/cf_runtime_push.ts`
 - `global/.config/opencode/tools/cf_runtime_push.ts`
-- `project/.agent-runtime/current/archive/pushed-events/.gitkeep`
 - `README.md`
 - `codefactory-platform/backend/README.md`
 
@@ -62,7 +62,8 @@ cf-vision
 Purpose:
 
 - starts or resumes Visioner from a requirement document
-- creates or updates vision, PRD, story map, functional slices, DAG, task packets, dashboard state, and handoff artifacts
+- historically described Visioner as creating or updating vision, PRD, story map, functional slices, DAG, task packets, dashboard state, and handoff artifacts
+- current replacement behavior: Visioner is a one-shot intake dispatcher to `primary-planner`; planning, schema-backed task packets, DAG/work-unit creation, and downstream artifacts are owned by the strict role chain and validated by harness rules/tools
 - reinforces PostgreSQL as source of truth
 - prevents application implementation unless a complete task packet explicitly allows it
 
@@ -212,7 +213,7 @@ Why this helps:
 - users do not need to interpret empty JSON alone
 - the dashboard has a plain-language entry point
 
-### 9. File-First Runtime Fallback
+### 9. PostgreSQL-Native Runtime Behavior
 
 Updated:
 
@@ -223,16 +224,16 @@ global/.config/opencode/tools/cf_runtime.ts
 
 Purpose:
 
-- use PostgreSQL/backend only when `CODEFACTORY_API_URL` and `CODEFACTORY_API_TOKEN` are configured
-- otherwise use `.agent-runtime/current` files as the active runtime source
-- write outbox events with `postgres_push_pending: true`
-- allow later synchronization to PostgreSQL without blocking local work
+- use PostgreSQL as the operational source of truth
+- treat `.agent-runtime/current` files as local mirror, prompt, log, and evidence artifacts only
+- report PostgreSQL reachability and runtime mode when users run `/cf-runtime-push`
+- avoid any implication of file-backed outbox replay or delayed push semantics
 
 Why this helps:
 
-- local/offline work does not repeatedly try backend logging
-- PII/PIR initiation can start without PostgreSQL environment variables
-- parallel IDE or multi-system work can continue file-backed and sync later
+- agents do not invent runtime truth from local mirror files
+- scheduler-mode commands keep one authoritative runtime path
+- stale mirror data is easier to diagnose because push/replay is explicitly not part of this command
 
 ### 10. Parallel Run Identity
 
@@ -255,7 +256,7 @@ Why this helps:
 
 - dashboards from different IDEs or systems can be distinguished
 - agents can avoid acting on the wrong run
-- later PostgreSQL push can preserve origin identity
+- PostgreSQL rows and mirror artifacts can be correlated by project/run identity
 
 ### 11. Intervention Schema
 
@@ -277,9 +278,9 @@ Why this helps:
 
 - user changes become durable and replayable
 - unrelated task branches can keep running safely
-- interventions can be pushed to PostgreSQL later
+- interventions can be correlated with PostgreSQL runtime state and mirrored artifacts
 
-### 12. Runtime Outbox Push
+### 12. Runtime Status Reporting
 
 Added command:
 
@@ -295,19 +296,16 @@ project/.opencode/tools/cf_runtime_push.ts
 
 Purpose:
 
-- read local JSON events from `project/.agent-runtime/current/outbox`
-- require `CODEFACTORY_API_URL` and `CODEFACTORY_API_TOKEN` before pushing
-- report pending count and stop if configuration is missing
-- post events to `/runtime/outbox` when backend is configured
-- archive successfully pushed events under `project/.agent-runtime/current/archive/pushed-events`
-- include receipt ids, source file path, push time, backend receipt, and pushed event body
+- report PostgreSQL-native runtime mode and selected folder
+- report PostgreSQL/backend reachability without mutating runtime state
+- report zero pushed/archived/pending file events because file-backed push is not a supported runtime path
+- confirm that scheduler/runtime writes are committed through PostgreSQL APIs and durable scheduler enqueue, not local outbox replay
 
 Why this helps:
 
-- local/offline runs can work file-backed first
-- events are not lost when PostgreSQL is unavailable
-- synchronization can happen later when configuration appears
-- pushed events become auditable and do not remain mixed with pending outbox files
+- users get a bounded runtime health/status command
+- agents do not treat local outbox files as pending authoritative work
+- PostgreSQL remains the only runtime mutation path
 
 ## Architectural Impact
 
@@ -338,24 +336,24 @@ The following were not implemented in this pass:
 - no new mutating policy bypasses
 - no application feature implementation
 - no automatic dashboard sync daemon
-- no generated slash command file system because this repo stores commands inside OpenCode JSON config
+- no generated slash command file system because this repo stores commands inside OpenCode `.jsonc` config mirrors
 - no browser-rendered PDF output because no browser renderer was available on PATH
 
 ## Deeper Analysis: What Could Still Be Improved
 
-### 1. PostgreSQL Push Verification Should Be Tested Against A Live Backend
+### 1. PostgreSQL Runtime Status Should Be Tested Against A Live Backend
 
 Current state:
 
-- `cf-runtime-push` and `cf_runtime_push_push_outbox` exist.
+- `cf-runtime-push` and `cf_runtime_push_push_outbox` exist as PostgreSQL-native status/reporting paths only.
 - Missing backend configuration is handled without repeated retries.
-- Successful push archiving is implemented.
+- File-backed local outbox push and pushed-event archiving are not current runtime behavior.
 
 Improvement:
 
 - Run an integration test with a live local backend.
-- Verify backend receipt shape and archive naming across real responses.
-- Add a fixture-based unit test for dry-run, missing-config, success, and failure cases.
+- Verify PostgreSQL reachability/status output across real responses.
+- Add a fixture-based unit test for dry-run, missing-config, reachable, and unreachable cases.
 
 Priority: high.
 
@@ -458,7 +456,7 @@ Priority: medium.
 
 Current state:
 
-- Commands are in OpenCode JSON config.
+- Commands are in OpenCode `.jsonc` config mirrors.
 - Some UIs may not display all configured commands immediately.
 
 Improvement:
@@ -494,13 +492,20 @@ Acceptance criteria:
 - No runtime truth is invented when `tasks` is empty.
 - Harness validation passes.
 
-Suggested files:
+Historical suggested files for that slice:
 
 - `project/.opencode/tools/cf_runtime_push.ts`
 - `tools/validate_opencode_harness.js`
-- `project/.agent-runtime/current/outbox/*.json`
-- `project/.agent-runtime/current/archive/pushed-events/`
 - `codefactory-platform/backend/app.py`
+
+Current replacement behavior:
+
+- Config validation reads `.opencode/opencode.jsonc`, `project/opencode.jsonc`, and `global/.config/opencode/opencode.jsonc` mirrors.
+- `tools/harness_mirrors.json` and `node tools/sync_harness_mirrors.js` define and refresh project/global mirrors before validation.
+- `node tools/validate_opencode_harness.js --host-global` optionally compares repository global mirrors with the host-global OpenCode config under the active user's config directory.
+- Schema validation covers task packets, shard rollups, dashboard rows, codegraph, evidence, lock, policy, recovery, intervention, and fixtures.
+- DAG/work-unit validation checks backend endpoints, scheduler linkage, active-cohort readiness guards, fan-in behavior, and planning compiler outputs.
+- `cf_runtime_push_push_outbox` remains a status/reporting compatibility name; PostgreSQL and scheduler APIs are the mutation path.
 
 ## Risk Assessment
 
@@ -509,7 +514,7 @@ Risk level: low.
 Reasons:
 
 - Changes are documentation and config command entries.
-- Runtime fallback changes are local/file-backed and preserve optional backend behavior.
+- Runtime behavior is PostgreSQL-native; local files are mirror/evidence artifacts only.
 - No runtime enforcement was weakened.
 - No external source was copied.
 - Existing validator passes.

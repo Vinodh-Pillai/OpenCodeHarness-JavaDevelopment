@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Context Packet",
+  "type": "object",
+  "required": ["packet_id", "run_id", "task_id", "role", "slice_id", "objective", "required_context", "excluded_context", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "dependencies", "expected_receipts"],
+  "properties": {
+    "packet_id": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "task_id": { "type": "string", "minLength": 1 },
+    "role": { "type": "string", "minLength": 1 },
+    "slice_id": { "type": "string", "minLength": 1 },
+    "objective": { "type": "string", "minLength": 1 },
+    "required_context": { "type": "array" },
+    "excluded_context": { "type": "array" },
+    "read_scope": { "type": "array", "items": { "type": "string" } },
+    "edit_scope": { "type": "array", "items": { "type": "string" } },
+    "execute_scope": { "type": "array", "items": { "type": "string" } },
+    "acceptance_criteria": { "type": "array" },
+    "dependencies": { "type": "array" },
+    "expected_receipts": { "type": "array" }
+  },
+  "additionalProperties": true
+}

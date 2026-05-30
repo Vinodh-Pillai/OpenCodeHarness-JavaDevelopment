@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Swarm Rollup",
+  "type": "object",
+  "required": ["run_id", "parent_task_id", "swarm_id", "unit_receipts", "completed_units", "blocked_units", "failed_units", "changed_files", "validation_evidence", "next_action"],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1 },
+    "parent_task_id": { "type": "string", "minLength": 1 },
+    "swarm_id": { "type": "string", "minLength": 1 },
+    "unit_receipts": { "type": "array" },
+    "completed_units": { "type": "array" },
+    "blocked_units": { "type": "array" },
+    "failed_units": { "type": "array" },
+    "changed_files": { "type": "array", "items": { "type": "string" } },
+    "validation_evidence": { "type": "array" },
+    "next_action": { "enum": ["continue", "fix", "verify", "close", "block"] }
+  },
+  "additionalProperties": true
+}

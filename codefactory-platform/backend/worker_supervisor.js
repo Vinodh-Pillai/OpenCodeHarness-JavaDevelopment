@@ -45,7 +45,7 @@ function refreshRuntimeRoot(nextRunId) {
 }
 
 function selectedRuntimeRoot() {
-  return path.join(workerCwd, ".agent-runtime", "current")
+  return path.join(workerCwd, ".agent-runtime", "runs", safeArtifactStem(runId), "current")
 }
 
 function selectedRuntimeRelative(file) {
@@ -439,13 +439,6 @@ function normalizeWorkerOutboxHandoff(payload, claimInfo, logs) {
     corrections.push("tester product_owner_closure normalized to tester->ui-tester functional_test->ui_ux_test")
   }
 
-  if (args.role === "product-owner" && normalized.next_role === "visioner" && workflowStage === "product_owner_closure" && nextWorkflowStage === "closed") {
-    normalized.workflow_stage = "product_owner_closure"
-    normalized.next_workflow_stage = "mission_loop_review"
-    normalized.required_action = `${normalized.required_action || normalized.summary || "Review product closure and decide whether the mission has another scope."} Supervisor normalized route: product-owner returns closure evidence to Visioner for mission_loop_review; Visioner may then close the mission if no scopes remain.`
-    corrections.push("product-owner closed normalized to product-owner->visioner product_owner_closure->mission_loop_review")
-  }
-
   if (corrections.length) {
     normalized.metadata = { ...(normalized.metadata || {}), supervisor_normalized_outbox: corrections }
     appendSupervisorInfo(logs, `normalized worker-outbox: ${corrections.join("; ")}`).catch(() => {})
@@ -480,13 +473,20 @@ async function readWorkerOutbox() {
   const file = workerOutboxPath()
   let raw = await fs.readFile(file, "utf8").catch(() => null)
   if (!raw) {
-    const selectedRuntimeMirror = path.join(workerCwd, ".agent-runtime", "current", "worker-outbox", `${taskArtifactStem()}.json`)
-    const selectedRootMirror = path.join(workerCwd, "worker-outbox", `${taskArtifactStem()}.json`)
+    const selectedRuntimeMirror = path.join(selectedRuntimeRoot(), "worker-outbox", `${taskArtifactStem()}.json`)
+    const legacyRuntimeMirror = path.join(workerCwd, ".agent-runtime", "current", "worker-outbox", `${taskArtifactStem()}.json`)
     raw = await fs.readFile(selectedRuntimeMirror, "utf8").catch(() => null)
-    if (!raw) raw = await fs.readFile(selectedRootMirror, "utf8").catch(() => null)
+    const legacyRaw = raw ? null : await fs.readFile(legacyRuntimeMirror, "utf8").catch(() => null)
+    if (legacyRaw) raw = legacyRaw
     if (!raw) return null
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(file, raw, "utf8")
+    if (legacyRaw) {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === "object") parsed.__legacy_worker_outbox_path = `legacy-read:evidence:.agent-runtime/current/worker-outbox/${taskArtifactStem()}.json`
+      await writeJson(file, parsed)
+      raw = JSON.stringify(parsed)
+    }
   }
   const parsed = JSON.parse(raw)
   const payload = parsed?.payload?.type ? parsed.payload : parsed

@@ -88,6 +88,14 @@
     "mirrors": ["project/.opencode/agents/code-reviewer.md", "global/.config/opencode/agents/code-reviewer.md"]
   },
   {
+    "source": ".opencode/agents/tester.md",
+    "mirrors": ["project/.opencode/agents/tester.md", "global/.config/opencode/agents/tester.md"]
+  },
+  {
+    "source": ".opencode/agents/ui-tester.md",
+    "mirrors": ["project/.opencode/agents/ui-tester.md", "global/.config/opencode/agents/ui-tester.md"]
+  },
+  {
     "source": ".opencode/agents/database-reviewer.md",
     "mirrors": ["project/.opencode/agents/database-reviewer.md", "global/.config/opencode/agents/database-reviewer.md"]
   },
@@ -100,8 +108,16 @@
     "mirrors": ["project/.opencode/agents/integration-agent.md", "global/.config/opencode/agents/integration-agent.md"]
   },
   {
+    "source": ".opencode/agents/release-agent.md",
+    "mirrors": ["project/.opencode/agents/release-agent.md", "global/.config/opencode/agents/release-agent.md"]
+  },
+  {
     "source": ".opencode/rules/chain-of-command.md",
     "mirrors": ["project/.opencode/rules/chain-of-command.md", "global/.config/opencode/rules/chain-of-command.md"]
+  },
+  {
+    "source": "project/.opencode/config/chain-of-command.json",
+    "mirrors": ["global/.config/opencode/config/chain-of-command.json"]
   },
   {
     "source": ".opencode/rules/multi-llm-support.md",
@@ -114,6 +130,22 @@
   {
     "source": "project/.opencode/schemas/task-packet.schema.json",
     "mirrors": ["global/.config/opencode/schemas/task-packet.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/chain-of-command.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/chain-of-command.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/shard-task.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/shard-task.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/shard-rollup.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/shard-rollup.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/shard-receipt.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/shard-receipt.schema.json"]
   },
   {
     "source": "project/.opencode/schemas/implementation-receipt.schema.json",
@@ -140,7 +172,139 @@
     "mirrors": ["global/.config/opencode/schemas/pii-status-index.schema.json"]
   },
   {
-    "source": "project/.opencode/config/chain-of-command.json",
-    "mirrors": ["global/.config/opencode/config/chain-of-command.json"]
+    "source": "project/.opencode/schemas/capability-map.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/capability-map.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/vertical-slice-map.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/vertical-slice-map.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/dependency-dag.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/dependency-dag.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/active-cohort-plan.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/active-cohort-plan.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/context-packet.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/context-packet.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/developer-work-units.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/developer-work-units.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/minimal-work-unit.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/minimal-work-unit.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/verification-plan.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/verification-plan.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/merged-defect-packet.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/merged-defect-packet.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/swarm-rollup.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/swarm-rollup.schema.json"]
+  },
+  {
+    "source": "project/.opencode/schemas/technical-boundary-map.schema.json",
+    "mirrors": ["global/.config/opencode/schemas/technical-boundary-map.schema.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-capability-map.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-capability-map.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-vertical-slice-map.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-vertical-slice-map.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-dependency-dag.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-dependency-dag.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-dependency-dag-cycle.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-dependency-dag-cycle.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-dag-node-missing-slice.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-dag-node-missing-slice.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-active-cohort-plan.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-active-cohort-plan.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-active-cohort-overlap.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-active-cohort-overlap.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-developer-work-units.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-developer-work-units.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-work-units-overlapping-edit-scope.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-work-units-overlapping-edit-scope.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-context-packet.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-context-packet.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-verification-plan.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-verification-plan.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-verification-plan-unknown-role.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-verification-plan-unknown-role.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-merged-defect-packet.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-merged-defect-packet.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-swarm-rollup.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-swarm-rollup.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-technical-boundary-map.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-technical-boundary-map.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-minimal-work-unit.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-minimal-work-unit.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-task-packet-route-mismatch.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-task-packet-route-mismatch.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-task-packet.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-task-packet.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/valid-shard-rollup.json",
+    "mirrors": ["global/.config/opencode/fixtures/valid-shard-rollup.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-shard-rollup-route-mismatch.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-shard-rollup-route-mismatch.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-shard-rollup-illegal-route.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-shard-rollup-illegal-route.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-task-packet-illegal-route-tuple.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-task-packet-illegal-route-tuple.json"]
+  },
+  {
+    "source": "project/.opencode/fixtures/invalid-task-packet-illegal-route.json",
+    "mirrors": ["global/.config/opencode/fixtures/invalid-task-packet-illegal-route.json"]
   }
 ]

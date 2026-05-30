@@ -182,7 +182,7 @@ export const evaluate_transition = tool({
     if (args.from_role === "primary-planner" && toRole !== "principal-product-owner") reasons.push("primary-planner must delegate requirements to principal-product-owner")
     if (args.from_role === "product-owner" && args.from_workflow_stage === "product_owner_closure" && args.to_workflow_stage !== "parent_return_resume") reasons.push("product-owner closure must return to the owning parent branch through parent_return_resume")
     if (args.from_role === "pir-initiator" && ["pii_planning", "team_and_scope_design"].includes(String(args.to_workflow_stage))) reasons.push("pir-initiator must not plan or design")
-    if (args.actor_role === "developer" && args.implementation_model && args.implementation_model !== "local-implementation/Qwen/Qwen3.6-27B-FP8") reasons.push("developer implementation must use Ram local implementation model")
+    if (args.actor_role === "developer" && args.implementation_model && args.implementation_model !== "local-implementation/Qwen/Qwen3.6-27B-FP8") reasons.push("developer implementation must use local-implementation/Qwen/Qwen3.6-27B-FP8")
 
     if (args.action === "retry") {
       if (args.actor_role !== args.immediate_parent_role) reasons.push("retry decision must be made by immediate parent role")

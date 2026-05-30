@@ -1,0 +1,10 @@
+{
+  "run_id": "run-synthetic-dag",
+  "delivery_mode": "throughput_parallel",
+  "active_slice_ids": ["slice-a", "slice-b"],
+  "why_safe_parallel": ["slice-a and slice-b edit disjoint paths"],
+  "edit_scope_conflicts": [],
+  "validation_isolation": ["tests/backend/a and tests/ui/b are independent"],
+  "shared_runtime_state_risks": [],
+  "fan_in_owner": "staff-engineer"
+}

@@ -1,0 +1,17 @@
+{
+  "run_id": "run-synthetic-dag",
+  "source_artifacts": ["docs/synthetic-requirements.md"],
+  "actors": ["user"],
+  "capabilities": [
+    {
+      "capability_id": "cap-a",
+      "business_goal": "Expose independent backend behavior",
+      "users": ["user"],
+      "outcomes": ["backend result is observable"],
+      "constraints": [],
+      "acceptance_themes": ["Given input, When backend runs, Then result is returned"]
+    }
+  ],
+  "open_questions": [],
+  "assumptions": []
+}

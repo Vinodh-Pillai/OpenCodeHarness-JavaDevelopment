@@ -174,6 +174,15 @@ def safe_name(value):
     return safe.strip(".-") or "run"
 
 
+def safe_artifact_stem(value, max_length=80):
+    text = safe_name(value)
+    if len(text) <= max_length:
+        return text
+    import hashlib
+    digest = hashlib.sha256(text.encode()).hexdigest()[:12]
+    return f"{text[: max(12, max_length - len(digest) - 1)]}-{digest}"
+
+
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
@@ -409,6 +418,89 @@ def decorate_runtime_row(item):
     return item
 
 
+def seconds_between(later, earlier):
+    try:
+        if not later or not earlier:
+            return None
+        return max(0, int((later - earlier).total_seconds()))
+    except Exception:
+        return None
+
+
+def timestamp_from_metadata(metadata, *keys):
+    metadata = to_json(metadata) or {}
+    for key in keys:
+        value = metadata.get(key)
+        if not value:
+            continue
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except Exception:
+            continue
+    return None
+
+
+def decorate_timing_fields(task, worker=None, attempt=None):
+    worker = worker or {}
+    attempt = attempt or {}
+    metadata = to_json(worker.get("metadata")) or {}
+    created_at = task.get("created_at")
+    spawned_at = task.get("spawned_at") or worker.get("started_at")
+    started_at = task.get("started_at") or attempt.get("started_at")
+    first_output_at = timestamp_from_metadata(metadata, "first_output_at", "first_stdout_at", "first_stderr_at", "first_log_at")
+    finished_at = attempt.get("finished_at") or worker.get("stopped_at")
+    now = None
+    if task.get("status") in {"claimed", "running", "in_progress"}:
+        try:
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc)
+        except Exception:
+            now = None
+    task["timing"] = {
+        "queue_wait_seconds": seconds_between(spawned_at or started_at, created_at),
+        "spawn_latency_seconds": seconds_between(started_at or worker.get("started_at"), spawned_at),
+        "first_output_latency_seconds": seconds_between(first_output_at, started_at or spawned_at),
+        "task_runtime_seconds": seconds_between(finished_at or now, started_at or spawned_at),
+    }
+    return task
+
+
+def scheduler_metrics(conn):
+    workers = rows(conn.execute("select * from worker_processes order by started_at desc limit 1000"))
+    active_workers = [worker for worker in workers if worker.get("status") in {"supervisor_spawned", "running"}]
+    model_counts = {}
+    for worker in active_workers:
+        metadata = to_json(worker.get("metadata")) or {}
+        pool = metadata.get("model_pool") or "unknown"
+        model_counts[pool] = model_counts.get(pool, 0) + 1
+    scheduler = conn.execute("select metadata from scheduler_state where scheduler_id='agent-orchestrator' order by updated_at desc limit 1").fetchone()
+    scheduler_metadata = to_json(scheduler.get("metadata")) if scheduler else {}
+    utilization = (scheduler_metadata or {}).get("capacity_utilization") or {}
+    model_pools = utilization.get("model_pools") or {pool: {"active": count, "capacity": None, "available": None, "saturation": None} for pool, count in model_counts.items()}
+    queue_rows = rows(conn.execute("""
+        select coalesce(metadata->>'cohort_id', metadata->>'verification_cohort_id', 'single') as cohort_id,
+               count(*)::int as waiting_tasks,
+               avg(extract(epoch from now() - created_at))::int as average_wait_seconds,
+               max(extract(epoch from now() - created_at))::int as max_wait_seconds
+          from tasks
+         where status in ('ready','retrying') and spawn_required=true
+         group by coalesce(metadata->>'cohort_id', metadata->>'verification_cohort_id', 'single')
+         order by max_wait_seconds desc nulls last
+         limit 100
+    """))
+    timing = conn.execute("""
+        select avg(extract(epoch from coalesce(spawned_at, started_at) - created_at))::int as avg_queue_wait_seconds,
+               avg(extract(epoch from started_at - spawned_at))::int as avg_spawn_latency_seconds,
+               avg(extract(epoch from coalesce(ta.finished_at, wp.stopped_at, now()) - coalesce(t.started_at, wp.started_at)))::int as avg_task_runtime_seconds
+          from tasks t
+          left join worker_processes wp on wp.task_id=t.task_id and wp.worker_id=t.worker_id
+          left join task_attempts ta on ta.task_id=t.task_id and ta.claim_id=t.claim_id
+         where t.created_at > now() - interval '24 hours'
+    """).fetchone() or {}
+    return {"model_pool_utilization": model_pools, "capacity_utilization": utilization, "timing": dict(timing), "per_cohort_wait_time": queue_rows}
+
+
 def context_window_tokens(metadata=None):
     metadata = to_json(metadata) or {}
     for key in ("context_window_tokens", "context_window", "max_context_tokens"):
@@ -543,6 +635,12 @@ def validate_allowed_receipt(body, expected_action=None):
     return 200, {"ok": True, "receipt": receipt}
 
 
+def require_mutation_receipt(body, expected_action=None):
+    status, validation = validate_allowed_receipt(body, expected_action)
+    if status != 200:
+        raise ValueError(validation.get("error") or "orchestration_receipt validation failed")
+
+
 def spawn_required_from(body):
     if "spawn_required" in body:
         return bool(body.get("spawn_required"))
@@ -632,6 +730,102 @@ def normalize_risk_route(body, metadata):
     metadata["required_verifiers"] = required
     metadata["conditional_verifiers"] = conditional
     return metadata
+
+
+def verifier_roles_from_plan(plan):
+    roles = []
+    if not isinstance(plan, dict):
+        return roles
+    for key in ("required_verifiers", "verifiers"):
+        roles.extend(dedupe_strings(plan.get(key)))
+    for key in ("review_units", "test_units", "ui_units", "integration_units", "database_units", "security_units", "release_units"):
+        for unit in plan.get(key) or []:
+            if isinstance(unit, dict):
+                roles.extend(dedupe_strings([unit.get("role")]))
+            elif isinstance(unit, str):
+                roles.extend(dedupe_strings([unit]))
+    return dedupe_strings(roles)
+
+
+def verifier_units_for_role(plan, role):
+    units = []
+    if not isinstance(plan, dict):
+        return units
+    for key in ("review_units", "test_units", "ui_units", "integration_units", "database_units", "security_units", "release_units"):
+        for unit in plan.get(key) or []:
+            if isinstance(unit, dict) and unit.get("role") == role:
+                units.append(unit)
+    return units
+
+
+def fanout_verification_from_completion(conn, task, body):
+    if task.get("role") != "developer" or body.get("status") != "completed":
+        return None
+    metadata = to_json(task.get("metadata")) or {}
+    completion_metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+    merged_metadata = {**metadata, **completion_metadata}
+    plan = merged_metadata.get("verification_plan") or merged_metadata.get("verification") or merged_metadata.get("verificationPlan")
+    if not isinstance(plan, dict):
+        return None
+    run_id = plan.get("run_id") or merged_metadata.get("run_id") or task.get("run_id")
+    slice_id = plan.get("slice_id") or merged_metadata.get("slice_id") or merged_metadata.get("slice") or task.get("task_id")
+    cohort_id = plan.get("cohort_id") or merged_metadata.get("verification_cohort_id") or merged_metadata.get("cohort_id") or f"verify-{run_id}-{slice_id}"
+    required = dedupe_strings(plan.get("required_verifiers") or merged_metadata.get("required_verifiers") or verifier_roles_from_plan(plan))
+    optional = dedupe_strings(plan.get("optional_verifiers") or plan.get("conditional_verifiers") or merged_metadata.get("conditional_verifiers"))
+    if not run_id or not cohort_id or not required:
+        return None
+    existing = conn.execute("select * from verification_cohorts where cohort_id=%s", [cohort_id]).fetchone()
+    if existing and to_json(existing.get("fanout_task_ids")):
+        return {"cohort_id": cohort_id, "fanout_task_ids": to_json(existing.get("fanout_task_ids")) or [], "already_fanned_out": True}
+    cohort_metadata = {"slice_id": slice_id, "source": "developer_completion", "verification_plan": plan, **{k: v for k, v in merged_metadata.items() if k in {"dag_id", "pii_id", "work_unit_id"}}}
+    conn.execute("insert into verification_cohorts(cohort_id, run_id, source_task_id, status, required_verifiers, optional_verifiers, conditional_verifiers, fanin_policy, metadata) values (%s,%s,%s,'pending',%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb) on conflict (cohort_id) do update set required_verifiers=excluded.required_verifiers, optional_verifiers=excluded.optional_verifiers, conditional_verifiers=excluded.conditional_verifiers, fanin_policy=excluded.fanin_policy, metadata=verification_cohorts.metadata || excluded.metadata, updated_at=now()", [cohort_id, run_id, task["task_id"], json.dumps(required), json.dumps(optional), json.dumps(plan.get("conditional_verifiers") or optional), plan.get("fanin_policy") or "all_required_pass_optional_high_severity_blocks", json.dumps(cohort_metadata)])
+    fanout_task_ids = []
+    for role in required:
+        verifier_task_id = f"{task['task_id']}-verify-{safe_name(role)}"
+        units = verifier_units_for_role(plan, role)
+        verifier_metadata = {"source_of_truth": "postgres", "task_category": "verification", "verification_cohort_id": cohort_id, "source_task_id": task["task_id"], "slice_id": slice_id, "verification_plan": plan, "verification_units": units}
+        required_action = f"Verify developer completion for source task {task['task_id']} in cohort {cohort_id}; record verifier receipt for role {role}."
+        acceptance = plan.get("acceptance_criteria") or plan.get("closure_requirements") or [f"Given developer completion {task['task_id']} when {role} verification finishes then a verifier receipt is recorded for cohort {cohort_id}."]
+        conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,true) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, role=excluded.role, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, updated_at=now()", [verifier_task_id, run_id, task["task_id"], task.get("visioner_task_id"), task.get("iteration") or 1, role, task.get("selected_folder"), "implementation", "verification_fanin", json.dumps(plan.get("read_scope") or []), json.dumps([]), json.dumps(plan.get("execute_scope") or []), required_action, json.dumps(acceptance), int(plan.get("max_retries") or 3), json.dumps(verifier_metadata)])
+        conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'verification_task_enqueued',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, verifier_task_id, json.dumps({"cohort_id": cohort_id, "source_task_id": task["task_id"], "role": role})])
+        notify_scheduler(conn, "verification_task_enqueued", verifier_task_id, role)
+        fanout_task_ids.append(verifier_task_id)
+    conn.execute("update verification_cohorts set status='fanout_pending', fanout_task_ids=%s::jsonb, updated_at=now() where cohort_id=%s", [json.dumps(fanout_task_ids), cohort_id])
+    conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'verification_cohort_fanned_out',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, task["task_id"], json.dumps({"cohort_id": cohort_id, "fanout_task_ids": fanout_task_ids})])
+    return {"cohort_id": cohort_id, "fanout_task_ids": fanout_task_ids, "already_fanned_out": False}
+
+
+def developer_verification_plan_from(task, body):
+    if task.get("role") != "developer":
+        return None
+    metadata = to_json(task.get("metadata")) or {}
+    completion_metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+    merged_metadata = {**metadata, **completion_metadata}
+    plan = merged_metadata.get("verification_plan") or merged_metadata.get("verification") or merged_metadata.get("verificationPlan")
+    return plan if isinstance(plan, dict) else None
+
+
+def verification_plan_from_enqueue_body(body, metadata=None):
+    metadata = metadata if isinstance(metadata, dict) else {}
+    plan = body.get("verification_plan") or body.get("verification") or body.get("verificationPlan") or metadata.get("verification_plan") or metadata.get("verification") or metadata.get("verificationPlan")
+    return plan if isinstance(plan, dict) else None
+
+
+def require_developer_verification_plan(task, body):
+    if task.get("role") == "developer" and body.get("status") == "completed" and not developer_verification_plan_from(task, body):
+        raise ValueError("developer completion requires verification_plan before implementation can advance to verification or closed")
+
+
+def require_developer_handoff_verification_plan(body, metadata, role):
+    task_category = metadata.get("task_category") or body.get("task_category")
+    terminal_handoff = (
+        body.get("from_agent") == "developer"
+        and body.get("to_agent") in {"staff-engineer", "code-reviewer", "tester", "ui-tester"}
+        and (body.get("workflow_stage") == "implementation" or body.get("next_workflow_stage") in {"staff_implementation_review", "code_review", "functional_test", "ui_ux_test"})
+    )
+    developer_implementation_task = role == "developer" and task_category == "implementation" and body.get("next_workflow_stage") in {"staff_implementation_review", "code_review", "functional_test", "ui_ux_test"}
+    if (terminal_handoff or developer_implementation_task) and not verification_plan_from_enqueue_body(body, metadata):
+        raise ValueError("developer implementation terminal handoff requires verification_plan")
 
 
 def declared_artifact_paths(body):
@@ -834,7 +1028,7 @@ def acquire_parent_return_lock(body):
 
 
 def mirror_dashboard(conn):
-    tasks = rows(conn.execute("select task_id, run_id, parent_task_id, role as owner_role, role, status, selected_folder, workflow_stage, next_workflow_stage, session_id, worker_id, attempt as retry_count, max_retries, metadata, created_at, started_at, heartbeat_at, updated_at from tasks order by updated_at desc limit 500"))
+    tasks = rows(conn.execute("select task_id, run_id, parent_task_id, role as owner_role, role, status, selected_folder, workflow_stage, next_workflow_stage, session_id, worker_id, attempt as retry_count, max_retries, metadata, created_at, spawned_at, started_at, heartbeat_at, updated_at from tasks order by updated_at desc limit 500"))
     now = time.time()
     for task in tasks:
         metadata = to_json(task.get("metadata")) or {}
@@ -853,6 +1047,7 @@ def mirror_dashboard(conn):
         task["blocker_context"] = metadata.get("blocked_context")
         task["retry_context"] = metadata.get("retry_context")
         decorate_runtime_row(task)
+        decorate_timing_fields(task)
     team_map = {}
     pii_lanes, parallel_pii_summary = build_parallel_pii_state(tasks)
     for task in tasks:
@@ -886,6 +1081,7 @@ def mirror_dashboard(conn):
         "retry_summary": {"by_failure_class": {item["failure_class"]: item["count"] for item in failures}, "total_retries": sum(item["count"] for item in failures)},
         "blocker_summary": {"total_blocked": len([task for task in tasks if task.get("status") == "blocked"])},
         "throughput": {item["event_type"]: item["count"] for item in events},
+        "scheduler_metrics": scheduler_metrics(conn),
         "orchestration": {
             "loop": ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer", "developer"],
             "handoff_lifecycle": ["pending", "claimed", "processed", "failed"],
@@ -1071,8 +1267,8 @@ def load_sessions(conn):
 
 
 def load_task_queue(conn):
-    tasks = rows(conn.execute("select task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, claim_id, worker_id, session_id, attempt, max_retries, metadata, created_at, started_at, heartbeat_at, lease_expires_at, updated_at from tasks order by updated_at desc limit 500"))
-    return [decorate_pii_fields(decorate_runtime_row(task)) for task in tasks]
+    tasks = rows(conn.execute("select task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, claim_id, worker_id, session_id, attempt, max_retries, metadata, created_at, spawned_at, started_at, heartbeat_at, lease_expires_at, updated_at from tasks order by updated_at desc limit 500"))
+    return [decorate_pii_fields(decorate_timing_fields(decorate_runtime_row(task))) for task in tasks]
 
 
 def pilot_terminal_status(conn, run_id):
@@ -1164,6 +1360,8 @@ def enqueue_task(body):
             metadata.setdefault("retry_context", {"summary": "retry override inferred during scheduler enqueue", "model_override": metadata["retry_model_override"]})
         metadata["route_only"] = route_only_from(body, metadata_input)
         metadata["task_category"] = task_category_for(body, metadata_input, metadata["route_only"])
+        require_developer_handoff_verification_plan(body, metadata, role)
+        require_developer_handoff_fanin_gate(conn, body, metadata, role)
         metadata.setdefault("work_label", positive_work_label(run_id))
         metadata.setdefault("display_name", f"{run_id} · {metadata['work_label']}")
         conn.execute("insert into runs(run_id, selected_folder, root_task_id, iteration, visioner_task_id, previous_run_id, status, metadata) values (%s,%s,%s,%s,%s,%s,'active',%s::jsonb) on conflict (run_id) do update set resumed_at=now(), selected_folder=excluded.selected_folder, root_task_id=coalesce(runs.root_task_id, excluded.root_task_id), iteration=excluded.iteration, visioner_task_id=excluded.visioner_task_id, previous_run_id=excluded.previous_run_id, metadata=runs.metadata || excluded.metadata", [run_id, selected_folder, body.get("root_task_id") or parent_task_id, iteration, visioner_task_id, previous["run_id"] if previous else body.get("previous_run_id"), json.dumps(metadata)])
@@ -1183,6 +1381,12 @@ def enqueue_task(body):
             metadata["artifacts_created"] = packet.get("artifacts_created") or []
             metadata["inputs_read"] = packet.get("inputs_read") or []
             metadata["source_citations"] = packet.get("source_citations") or []
+        if not spawn_required:
+            if body.get("from_agent") and body.get("to_agent"):
+                conn.execute("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required, completed_at) values (%s,%s,%s,%s,%s,%s,%s,'processed',%s,%s,%s::jsonb,false,now()) on conflict (handoff_id) do update set payload=excluded.payload, lifecycle_status='processed', completed_at=now(), visioner_task_id=excluded.visioner_task_id, iteration=excluded.iteration, spawn_required=false", [handoff_id, run_id, task_id, visioner_task_id, iteration, body["from_agent"], body["to_agent"], body.get("workflow_stage") or "unknown", body.get("next_workflow_stage") or "unknown", json.dumps({**body, "visioner_task_id": visioner_task_id, "iteration": iteration, "spawn_required": False, "handoff_packet_path": packet_rel})])
+            conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'parent_return_recorded',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, task_id, json.dumps({"role": role, "spawn_required": False, "handoff_packet_path": packet_rel})])
+            mark_dashboard_sync_pending(conn)
+            return {"task_id": task_id, "run_id": run_id, "role": role, "status": "parent_return_recorded", "spawn_required": False, "claimable": False, "handoff_id": handoff_id, "handoff_packet_path": packet_rel, "metadata": metadata}
         task = conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,%s) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, visioner_task_id=excluded.visioner_task_id, iteration=excluded.iteration, role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, spawn_required=excluded.spawn_required, updated_at=now() returning *", [task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, body.get("workflow_stage"), body.get("next_workflow_stage"), json.dumps(body.get("read_scope", [])), json.dumps(body.get("edit_scope", [])), json.dumps(body.get("execute_scope", [])), body.get("required_action", ""), json.dumps(body.get("acceptance_criteria", [])), int(body.get("max_retries", 10)), json.dumps(metadata), spawn_required]).fetchone()
         task = decorate_runtime_row(dict(task))
         if body.get("from_agent") and body.get("to_agent"):
@@ -1201,9 +1405,9 @@ def claim_task(body):
     session_id = body.get("session_id") or f"{body.get('agent_role')}-{int(time.time())}"
     lease = body.get("lease_expires_at")
     with connect() as conn:
-        task = conn.execute("update tasks set status='running', claim_id=%s, worker_id=%s, session_id=%s, attempt=attempt+1, lease_expires_at=coalesce(%s::timestamptz, now()+interval '300 seconds'), heartbeat_at=now(), started_at=now(), updated_at=now() where task_id=%s and role=%s and status in ('ready','retrying') returning *", [claim_id, worker_id, session_id, lease, body["task_id"], body.get("agent_role")]).fetchone()
+        task = conn.execute("update tasks set status='running', claim_id=%s, worker_id=%s, session_id=%s, attempt=attempt+1, lease_expires_at=coalesce(%s::timestamptz, now()+interval '300 seconds'), heartbeat_at=now(), started_at=now(), updated_at=now() where task_id=%s and role=%s and status in ('ready','retrying') and spawn_required=true returning *", [claim_id, worker_id, session_id, lease, body["task_id"], body.get("agent_role")]).fetchone()
         if not task:
-            return None, "task not found, role mismatch, or task is not claimable"
+            return None, "task not found, role mismatch, spawn_required=false, or task is not claimable"
         previous_attempt = conn.execute("select attempt_id from task_attempts where task_id=%s and attempt < %s order by attempt desc limit 1", [task["task_id"], task["attempt"]]).fetchone()
         conn.execute("insert into task_attempts(attempt_id, run_id, task_id, attempt, claim_id, worker_id, session_id, status, heartbeat_at, last_progress_at, previous_attempt_id, visioner_task_id, iteration) values (%s,%s,%s,%s,%s,%s,%s,'running',now(),now(),%s,%s,%s) on conflict (task_id, attempt) do update set heartbeat_at=now()", [f"{task['task_id']}-{task['attempt']}", task["run_id"], task["task_id"], task["attempt"], claim_id, worker_id, session_id, previous_attempt["attempt_id"] if previous_attempt else None, task.get("visioner_task_id"), task.get("iteration") or 1])
         session_path = write_session_artifact(dict(task))
@@ -1228,19 +1432,24 @@ def complete_task(body):
     status_map = {"completed": "done", "blocked": "blocked", "failed": "failed"}
     status = status_map.get(body.get("status"), "failed")
     with connect() as conn:
-        task = conn.execute("update tasks set status=%s, updated_at=now() where task_id=%s and claim_id=%s returning *", [status, body["task_id"], body.get("claim_id")]).fetchone()
-        if not task:
+        current_task = conn.execute("select * from tasks where task_id=%s and claim_id=%s", [body["task_id"], body.get("claim_id")]).fetchone()
+        if not current_task:
             return None, "active claim not found"
+        require_developer_verification_plan(current_task, body)
+        task = conn.execute("update tasks set status=%s, updated_at=now() where task_id=%s and claim_id=%s returning *", [status, body["task_id"], body.get("claim_id")]).fetchone()
         conn.execute("update task_attempts set status=%s, finished_at=now(), files_touched=%s::jsonb, commands_run=%s::jsonb, artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [status, json.dumps(body.get("files_changed", [])), json.dumps(body.get("commands_run", [])), json.dumps(body.get("artifacts", [])), body.get("bounded_logs", ""), body["task_id"], body.get("claim_id")])
         conn.execute("update worker_processes set status='stopped', stopped_at=coalesce(stopped_at, now()) where task_id=%s and worker_id=%s and status in ('supervisor_spawned','running')", [body["task_id"], task.get("worker_id")])
         conn.execute("update handoffs set lifecycle_status='processed', completed_at=coalesce(completed_at, now()) where task_id=%s and lifecycle_status='claimed'", [body["task_id"]])
+        update_dag_work_unit_state_for_task(conn, dict(task), status, body.get("summary", ""))
         conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'task_terminal_result',%s::jsonb)", [f"evt-{uuid.uuid4()}", task["run_id"], task["task_id"], json.dumps({"status": status, "summary": body.get("summary", "")})])
         mark_dashboard_sync_pending(conn)
+        verification_fanout = fanout_verification_from_completion(conn, task, body)
         attempt = conn.execute("select * from task_attempts where task_id=%s and claim_id=%s", [body["task_id"], body.get("claim_id")]).fetchone()
-        return {"task": dict(task), "attempt": dict(attempt) if attempt else None}, None
+        return {"task": dict(task), "attempt": dict(attempt) if attempt else None, "verification_fanout": verification_fanout}, None
 
 
 def create_verification_cohort(body):
+    require_mutation_receipt(body)
     for field in ("cohort_id", "run_id", "source_task_id", "required_verifiers"):
         if not body.get(field):
             raise ValueError(f"{field} is required")
@@ -1251,6 +1460,7 @@ def create_verification_cohort(body):
 
 
 def record_verifier_receipt(body):
+    require_mutation_receipt(body)
     for field in ("cohort_id", "run_id", "task_id", "role", "verdict"):
         if not body.get(field):
             raise ValueError(f"{field} is required")
@@ -1262,8 +1472,10 @@ def record_verifier_receipt(body):
         allowed_roles = set((to_json(cohort.get("required_verifiers")) or []) + (to_json(cohort.get("optional_verifiers")) or []) + (to_json(cohort.get("conditional_verifiers")) or []))
         if body["role"] not in allowed_roles:
             raise ValueError("verifier role is not registered for cohort")
-        row = conn.execute("insert into verifier_receipts(receipt_id, cohort_id, run_id, task_id, role, verdict, evidence, findings, metadata) values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb) on conflict (cohort_id, role) do update set receipt_id=excluded.receipt_id, task_id=excluded.task_id, verdict=excluded.verdict, evidence=excluded.evidence, findings=excluded.findings, metadata=verifier_receipts.metadata || excluded.metadata returning *", [receipt_id, body["cohort_id"], body["run_id"], body["task_id"], body["role"], body["verdict"], json.dumps(body.get("evidence") or []), json.dumps(body.get("findings") or []), json.dumps(body.get("metadata") or {})]).fetchone()
-        return dict(row)
+        verdict = normalize_verifier_verdict(body["verdict"])
+        row = conn.execute("insert into verifier_receipts(receipt_id, cohort_id, run_id, task_id, role, verdict, evidence, findings, metadata) values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb) on conflict (cohort_id, role) do update set receipt_id=excluded.receipt_id, task_id=excluded.task_id, verdict=excluded.verdict, evidence=excluded.evidence, findings=excluded.findings, metadata=verifier_receipts.metadata || excluded.metadata returning *", [receipt_id, body["cohort_id"], body["run_id"], body["task_id"], body["role"], verdict, json.dumps(body.get("evidence") or []), json.dumps(body.get("findings") or []), json.dumps(body.get("metadata") or {})]).fetchone()
+        fanin = auto_fanin_verification_cohort(conn, body["cohort_id"])
+        return {**dict(row), "auto_fanin": fanin}
 
 
 def has_high_severity_finding(findings):
@@ -1273,31 +1485,68 @@ def has_high_severity_finding(findings):
     return False
 
 
-def fanin_verification_cohort(body):
+def defect_findings_from_receipts(receipts):
+    defects = []
+    for receipt in receipts:
+        verdict = receipt.get("verdict")
+        findings = to_json(receipt.get("findings")) or []
+        if verdict in {"blocked", "changes_required", "failed", "fail"} and not findings:
+            defects.append({"role": receipt.get("role"), "receipt_id": receipt.get("receipt_id"), "severity": "medium", "summary": f"{receipt.get('role')} verifier returned {verdict}"})
+        for finding in findings:
+            if isinstance(finding, dict):
+                defects.append({"role": receipt.get("role"), "receipt_id": receipt.get("receipt_id"), **finding})
+            else:
+                defects.append({"role": receipt.get("role"), "receipt_id": receipt.get("receipt_id"), "severity": "medium", "summary": str(finding)})
+    return defects
+
+
+def write_verification_defect_packet(conn, cohort, fanin_id, receipts, defects):
+    if not defects:
+        return None
+    packet_id = f"defects-{fanin_id}"
+    metadata = {"source_fanin": fanin_id, "source_task_id": cohort["source_task_id"], "cohort_id": cohort["cohort_id"], "fix_scope": "developer", "validation_required": to_json(cohort.get("required_verifiers")) or []}
+    row = conn.execute("insert into merged_defect_packets(packet_id, run_id, dag_id, source_rollup_id, status, defects, target_role, metadata) values (%s,%s,%s,%s,'open',%s::jsonb,'developer',%s::jsonb) on conflict (packet_id) do update set defects=excluded.defects, status='open', target_role='developer', metadata=merged_defect_packets.metadata || excluded.metadata returning *", [packet_id, cohort["run_id"], (to_json(cohort.get("metadata")) or {}).get("dag_id"), fanin_id, json.dumps(defects), json.dumps(metadata)]).fetchone()
+    return dict(row)
+
+
+def fanin_verification_cohort_with_conn(conn, body, require_complete=False):
     cohort_id = body.get("cohort_id")
     if not cohort_id:
         raise ValueError("cohort_id is required")
+    cohort = conn.execute("select * from verification_cohorts where cohort_id=%s", [cohort_id]).fetchone()
+    if not cohort:
+        raise ValueError("verification cohort not found")
+    receipts = rows(conn.execute("select * from verifier_receipts where cohort_id=%s", [cohort_id]))
+    receipt_roles = {row["role"] for row in receipts}
+    required = to_json(cohort.get("required_verifiers")) or []
+    optional = to_json(cohort.get("optional_verifiers")) or to_json(cohort.get("conditional_verifiers")) or []
+    missing = [role for role in required if role not in receipt_roles]
+    if require_complete and missing:
+        return None
+    required_receipts = [row for row in receipts if row["role"] in required]
+    optional_receipts = [row for row in receipts if row["role"] in optional]
+    required_verdicts = [row["verdict"] for row in required_receipts]
+    optional_high_blockers = [row for row in optional_receipts if row["verdict"] == "blocked" or has_high_severity_finding(to_json(row.get("findings")) or [])]
+    verdict = "blocked" if missing or any(v == "blocked" for v in required_verdicts) or optional_high_blockers else "changes_required" if any(v == "changes_required" for v in required_verdicts) else "pass"
+    source_task_transition_ready = verdict == "pass" and not missing
+    fanin_id = body.get("fanin_id") or f"fanin-{cohort_id}"
+    defects = defect_findings_from_receipts([row for row in receipts if row["verdict"] != "pass"] + optional_high_blockers)
+    defect_packet = write_verification_defect_packet(conn, cohort, fanin_id, receipts, defects) if defects else None
+    metadata = {**(body.get("metadata") or {}), "source_task_transition_ready": source_task_transition_ready, "defect_packet_id": defect_packet.get("packet_id") if defect_packet else None}
+    blocking_findings = {"missing_required_verifiers": missing, "optional_high_severity_blockers": [row["receipt_id"] for row in optional_high_blockers]}
+    row = conn.execute("insert into verification_fanin_receipts(fanin_id, cohort_id, run_id, source_task_id, verdict, verifier_receipts, blocking_findings, merged_fix_packet, closure_recommendation, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb) on conflict (fanin_id) do update set verdict=excluded.verdict, verifier_receipts=excluded.verifier_receipts, blocking_findings=excluded.blocking_findings, merged_fix_packet=excluded.merged_fix_packet, closure_recommendation=excluded.closure_recommendation, metadata=verification_fanin_receipts.metadata || excluded.metadata returning *", [fanin_id, cohort_id, cohort["run_id"], cohort["source_task_id"], verdict, json.dumps([row["receipt_id"] for row in receipts]), json.dumps(blocking_findings), body.get("merged_fix_packet") or (defect_packet.get("packet_id") if defect_packet else None), body.get("closure_recommendation"), json.dumps(metadata)]).fetchone()
+    conn.execute("update verification_cohorts set status=%s, updated_at=now() where cohort_id=%s", [verdict, cohort_id])
+    return {**dict(row), "defect_packet": defect_packet}
+
+
+def auto_fanin_verification_cohort(conn, cohort_id):
+    return fanin_verification_cohort_with_conn(conn, {"cohort_id": cohort_id, "metadata": {"auto_fanin": True}}, require_complete=True)
+
+
+def fanin_verification_cohort(body):
+    require_mutation_receipt(body)
     with connect() as conn:
-        cohort = conn.execute("select * from verification_cohorts where cohort_id=%s", [cohort_id]).fetchone()
-        if not cohort:
-            raise ValueError("verification cohort not found")
-        receipts = rows(conn.execute("select * from verifier_receipts where cohort_id=%s", [cohort_id]))
-        receipt_roles = {row["role"] for row in receipts}
-        required = to_json(cohort.get("required_verifiers")) or []
-        optional = to_json(cohort.get("optional_verifiers")) or to_json(cohort.get("conditional_verifiers")) or []
-        missing = [role for role in required if role not in receipt_roles]
-        required_receipts = [row for row in receipts if row["role"] in required]
-        optional_receipts = [row for row in receipts if row["role"] in optional]
-        required_verdicts = [row["verdict"] for row in required_receipts]
-        optional_high_blockers = [row for row in optional_receipts if row["verdict"] == "blocked" or has_high_severity_finding(to_json(row.get("findings")) or [])]
-        verdict = "blocked" if missing or any(v == "blocked" for v in required_verdicts) or optional_high_blockers else "changes_required" if any(v == "changes_required" for v in required_verdicts) else "pass"
-        source_task_transition_ready = verdict == "pass" and not missing
-        fanin_id = body.get("fanin_id") or f"fanin-{cohort_id}"
-        metadata = {**(body.get("metadata") or {}), "source_task_transition_ready": source_task_transition_ready}
-        blocking_findings = {"missing_required_verifiers": missing, "optional_high_severity_blockers": [row["receipt_id"] for row in optional_high_blockers]}
-        row = conn.execute("insert into verification_fanin_receipts(fanin_id, cohort_id, run_id, source_task_id, verdict, verifier_receipts, blocking_findings, merged_fix_packet, closure_recommendation, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb) on conflict (fanin_id) do update set verdict=excluded.verdict, verifier_receipts=excluded.verifier_receipts, blocking_findings=excluded.blocking_findings, metadata=verification_fanin_receipts.metadata || excluded.metadata returning *", [fanin_id, cohort_id, cohort["run_id"], cohort["source_task_id"], verdict, json.dumps([row["receipt_id"] for row in receipts]), json.dumps(blocking_findings), body.get("merged_fix_packet"), body.get("closure_recommendation"), json.dumps(metadata)]).fetchone()
-        conn.execute("update verification_cohorts set status=%s, updated_at=now() where cohort_id=%s", [verdict, cohort_id])
-        return dict(row)
+        return fanin_verification_cohort_with_conn(conn, body)
 
 
 def pii_status_index(run_id):
@@ -1308,6 +1557,7 @@ def pii_status_index(run_id):
 
 
 def activate_pii_gate(body):
+    require_mutation_receipt(body)
     for field in ("run_id", "pii_id"):
         if not body.get(field):
             raise ValueError(f"{field} is required")
@@ -1317,6 +1567,330 @@ def activate_pii_gate(body):
     with connect() as conn:
         row = conn.execute("insert into pii_status_index(run_id, pii_id, cohort_id, status, activation_state, dependency_state, activation_gate_artifact, metadata) values (%s,%s,%s,%s,%s,%s,%s,%s::jsonb) on conflict (run_id, pii_id, cohort_id) do update set status=excluded.status, activation_state=excluded.activation_state, dependency_state=excluded.dependency_state, activation_gate_artifact=excluded.activation_gate_artifact, metadata=pii_status_index.metadata || excluded.metadata, updated_at=now() returning *", [body["run_id"], body["pii_id"], cohort_id, status, activation_state, body.get("dependency_state") or "dependency_safe", body.get("activation_gate_artifact"), json.dumps(body.get("metadata") or {})]).fetchone()
         return dict(row)
+
+
+def create_context_packet(body):
+    require_mutation_receipt(body)
+    if not body.get("run_id"):
+        raise ValueError("run_id is required")
+    context_packet_id = body.get("context_packet_id") or f"context-{uuid.uuid4()}"
+    with connect() as conn:
+        row = conn.execute("insert into context_packets(context_packet_id, run_id, dag_id, work_unit_id, task_id, packet_type, payload, artifact_paths, metadata) values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb) on conflict (context_packet_id) do update set payload=excluded.payload, artifact_paths=excluded.artifact_paths, metadata=context_packets.metadata || excluded.metadata returning *", [context_packet_id, body["run_id"], body.get("dag_id"), body.get("work_unit_id"), body.get("task_id"), body.get("packet_type") or "work_unit_context", json.dumps(body.get("payload") or {}), json.dumps(body.get("artifact_paths") or []), json.dumps(body.get("metadata") or {})]).fetchone()
+        return dict(row)
+
+
+def create_work_unit_with_conn(conn, body):
+    require_mutation_receipt(body)
+    if not body.get("run_id") or not body.get("role"):
+        raise ValueError("run_id and role are required")
+    work_unit_id = body.get("work_unit_id") or f"work-{uuid.uuid4()}"
+    selected_folder = normalize_selected_folder(body.get("selected_folder"))
+    row = conn.execute("insert into work_units(work_unit_id, run_id, dag_id, node_id, task_id, role, status, selected_folder, required_action, read_scope, edit_scope, execute_scope, acceptance_criteria, context_packet_id, metadata) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb) on conflict (work_unit_id) do update set task_id=excluded.task_id, role=excluded.role, status=excluded.status, required_action=excluded.required_action, read_scope=excluded.read_scope, edit_scope=excluded.edit_scope, execute_scope=excluded.execute_scope, acceptance_criteria=excluded.acceptance_criteria, context_packet_id=excluded.context_packet_id, metadata=work_units.metadata || excluded.metadata, updated_at=now() returning *", [work_unit_id, body["run_id"], body.get("dag_id"), body.get("node_id"), body.get("task_id"), body["role"], body.get("status") or "planned", selected_folder, body.get("required_action") or "", json.dumps(body.get("read_scope") or []), json.dumps(body.get("edit_scope") or []), json.dumps(body.get("execute_scope") or []), json.dumps(body.get("acceptance_criteria") or []), body.get("context_packet_id"), json.dumps(body.get("metadata") or {})]).fetchone()
+    if body.get("node_id"):
+        node = conn.execute("update dag_nodes set task_id=coalesce(%s, task_id), work_unit_id=%s, status=coalesce(%s, status), updated_at=now() where node_id=%s returning *", [body.get("task_id"), work_unit_id, body.get("status"), body.get("node_id")]).fetchone()
+        if not node:
+            raise ValueError("dag node not found for work unit")
+    return dict(row)
+
+
+def node_work_unit_payload(node, selected_folder, orchestration_receipt, cohort_id=None):
+    metadata = to_json(node.get("metadata")) or {}
+    objective = node.get("objective") or metadata.get("objective") or metadata.get("required_action") or metadata.get("summary")
+    required_action = node.get("required_action") or objective
+    read_scope = to_json(node.get("read_scope")) or metadata.get("read_scope") or []
+    edit_scope = to_json(node.get("edit_scope")) or metadata.get("edit_scope") or []
+    execute_scope = to_json(node.get("execute_scope")) or metadata.get("execute_scope") or []
+    acceptance = to_json(node.get("acceptance_criteria")) or metadata.get("acceptance_criteria") or []
+    missing = []
+    if not node.get("role"):
+        missing.append("role")
+    if not required_action:
+        missing.append("objective_or_required_action")
+    for name, value in (("read_scope", read_scope), ("edit_scope", edit_scope), ("execute_scope", execute_scope), ("acceptance_criteria", acceptance)):
+        if value in (None, ""):
+            missing.append(name)
+    if missing:
+        reason = f"missing_work_units: DAG node {node.get('node_id')} has no prebuilt work_units and cannot derive minimal work unit; missing {', '.join(missing)}"
+        return None, reason
+    unit_id = metadata.get("work_unit_id") or node.get("work_unit_id") or f"work-{safe_name(node.get('node_id'))}"
+    payload = {
+        "run_id": node["run_id"],
+        "dag_id": node.get("dag_id"),
+        "node_id": node.get("node_id"),
+        "work_unit_id": unit_id,
+        "role": node.get("role"),
+        "status": "planned",
+        "selected_folder": selected_folder,
+        "required_action": required_action,
+        "read_scope": read_scope,
+        "edit_scope": edit_scope,
+        "execute_scope": execute_scope,
+        "acceptance_criteria": acceptance,
+        "context_packet_id": node.get("context_packet_id") or metadata.get("context_packet_id"),
+        "metadata": {**metadata, "dag_id": node.get("dag_id"), "node_id": node.get("node_id"), "cohort_id": cohort_id or metadata.get("cohort_id"), "auto_created_from_dag_node_metadata": True},
+        "orchestration_receipt": orchestration_receipt,
+    }
+    return payload, None
+
+
+def create_minimal_work_unit_from_node(conn, node, selected_folder, orchestration_receipt, cohort_id=None):
+    payload, reason = node_work_unit_payload(node, selected_folder, orchestration_receipt, cohort_id)
+    if reason:
+        conn.execute("update dag_nodes set status='blocked', dependency_state='blocked', metadata=metadata || %s::jsonb, updated_at=now() where node_id=%s", [json.dumps({"missing_work_units_reason": reason}), node.get("node_id")])
+        return None, reason
+    return create_work_unit_with_conn(conn, payload), None
+
+
+def create_work_unit(body):
+    with connect() as conn:
+        return create_work_unit_with_conn(conn, body)
+
+
+def deterministic_work_unit_task_id(work_unit):
+    if work_unit.get("task_id"):
+        return work_unit["task_id"]
+    basis = ":".join(str(work_unit.get(key) or "") for key in ("run_id", "dag_id", "node_id", "work_unit_id", "role"))
+    import hashlib
+    digest = hashlib.sha256(basis.encode("utf-8")).hexdigest()[:12]
+    return safe_artifact_stem(f"{work_unit.get('run_id')}-{work_unit.get('role')}-{digest}")
+
+
+def enqueue_work_unit_task(conn, work_unit, cohort_id=None):
+    task_id = deterministic_work_unit_task_id(work_unit)
+    metadata = to_json(work_unit.get("metadata")) or {}
+    metadata.update({
+        "source_of_truth": "postgres",
+        "work_unit_id": work_unit.get("work_unit_id"),
+        "unit_id": work_unit.get("work_unit_id"),
+        "dag_id": work_unit.get("dag_id"),
+        "node_id": work_unit.get("node_id"),
+        "cohort_id": cohort_id or metadata.get("cohort_id"),
+        "context_packet_id": work_unit.get("context_packet_id"),
+        "context_packet_path": metadata.get("context_packet_path"),
+        "work_unit_receipt_only": metadata.get("work_unit_receipt_only", True),
+    })
+    parent_task_id = metadata.get("parent_task_id") or work_unit.get("node_id") or work_unit.get("dag_id")
+    workflow_stage = metadata.get("workflow_stage") or "implementation"
+    next_workflow_stage = metadata.get("next_workflow_stage") or workflow_stage
+    task = conn.execute("insert into tasks(task_id, run_id, parent_task_id, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,true) on conflict (task_id) do update set status=case when tasks.status in ('planned','ready','retrying') then 'ready' else tasks.status end, role=excluded.role, selected_folder=excluded.selected_folder, required_action=excluded.required_action, read_scope=excluded.read_scope, edit_scope=excluded.edit_scope, execute_scope=excluded.execute_scope, acceptance_criteria=excluded.acceptance_criteria, metadata=tasks.metadata || excluded.metadata, updated_at=now() returning *", [task_id, work_unit["run_id"], parent_task_id, work_unit["role"], work_unit["selected_folder"], workflow_stage, next_workflow_stage, json.dumps(to_json(work_unit.get("read_scope")) or []), json.dumps(to_json(work_unit.get("edit_scope")) or []), json.dumps(to_json(work_unit.get("execute_scope")) or []), work_unit.get("required_action") or "Execute this DAG work unit and write a receipt-only worker-outbox result.", json.dumps(to_json(work_unit.get("acceptance_criteria")) or []), int(metadata.get("max_retries") or 10), json.dumps(metadata)]).fetchone()
+    conn.execute("update work_units set task_id=%s, status='ready', metadata=metadata || %s::jsonb, updated_at=now() where work_unit_id=%s", [task_id, json.dumps({"task_id": task_id, "cohort_id": cohort_id} if cohort_id else {"task_id": task_id}), work_unit["work_unit_id"]])
+    if work_unit.get("node_id"):
+        conn.execute("update dag_nodes set task_id=%s, work_unit_id=%s, status='ready', dependency_state='ready_parallel', updated_at=now() where node_id=%s", [task_id, work_unit["work_unit_id"], work_unit.get("node_id")])
+    conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'work_unit_task_enqueued',%s::jsonb) on conflict do nothing", [f"evt-{uuid.uuid4()}", work_unit["run_id"], task_id, json.dumps({"work_unit_id": work_unit["work_unit_id"], "node_id": work_unit.get("node_id"), "cohort_id": cohort_id})])
+    notify_scheduler(conn, "work_unit_task_enqueued", task_id, work_unit.get("role"))
+    return dict(task)
+
+
+def update_dag_work_unit_state_for_task(conn, task, task_status, summary=""):
+    metadata = to_json(task.get("metadata")) or {}
+    work_unit_id = metadata.get("work_unit_id") or metadata.get("unit_id")
+    node_id = metadata.get("node_id")
+    mapped_status = "done" if task_status == "done" else "blocked" if task_status == "blocked" else "failed" if task_status == "failed" else task_status
+    failure_payload = {"failure_task_id": task.get("task_id"), "failure_summary": summary, "failure_status": mapped_status}
+    if work_unit_id:
+        conn.execute("update work_units set status=%s, metadata=case when %s in ('blocked','failed') then metadata || %s::jsonb else metadata end, updated_at=now() where work_unit_id=%s", [mapped_status, mapped_status, json.dumps(failure_payload), work_unit_id])
+    else:
+        conn.execute("update work_units set status=%s, metadata=case when %s in ('blocked','failed') then metadata || %s::jsonb else metadata end, updated_at=now() where task_id=%s", [mapped_status, mapped_status, json.dumps(failure_payload), task.get("task_id")])
+    if node_id or work_unit_id:
+        conn.execute("update dag_nodes set status=%s, dependency_state=case when %s in ('blocked','failed') then 'blocked' else dependency_state end, metadata=case when %s in ('blocked','failed') then metadata || %s::jsonb else metadata end, updated_at=now() where node_id=coalesce(%s, node_id) and (node_id=%s or work_unit_id=%s or task_id=%s)", [mapped_status, mapped_status, mapped_status, json.dumps(failure_payload), node_id, node_id, work_unit_id, task.get("task_id")])
+    conn.execute("update active_cohorts ac set status=case when exists (select 1 from dag_nodes n where n.dag_id=ac.dag_id and ac.node_ids ? n.node_id and n.status in ('blocked','failed')) then 'blocked' when not exists (select 1 from dag_nodes n where n.dag_id=ac.dag_id and ac.node_ids ? n.node_id and n.status not in ('done','closed','skipped')) then 'closed' else ac.status end, completed_at=case when status <> 'closed' and not exists (select 1 from dag_nodes n where n.dag_id=ac.dag_id and ac.node_ids ? n.node_id and n.status not in ('done','closed','skipped')) then now() else completed_at end, updated_at=now() where ac.run_id=%s and (ac.node_ids ? coalesce(%s, '') or (coalesce(jsonb_array_length(ac.node_ids), 0)=0 and ac.metadata->>'cohort_id'=%s))", [task.get("run_id"), node_id, metadata.get("cohort_id")])
+
+
+def enqueue_delivery_dag(body):
+    require_mutation_receipt(body)
+    if not body.get("run_id") or not body.get("dag_id"):
+        raise ValueError("run_id and dag_id are required")
+    selected_folder = normalize_selected_folder(body.get("selected_folder"))
+    with connect() as conn:
+        conn.execute("insert into runs(run_id, selected_folder, status, metadata) values (%s,%s,'active',%s::jsonb) on conflict (run_id) do update set selected_folder=excluded.selected_folder, resumed_at=now(), metadata=runs.metadata || excluded.metadata", [body["run_id"], selected_folder, json.dumps({"source_of_truth": "postgres", "dag_enqueue": True})])
+        dag = conn.execute("insert into delivery_dags(dag_id, run_id, pii_id, status, selected_folder, created_by, metadata) values (%s,%s,%s,%s,%s,%s,%s::jsonb) on conflict (dag_id) do update set status=excluded.status, selected_folder=excluded.selected_folder, metadata=delivery_dags.metadata || excluded.metadata, updated_at=now() returning *", [body["dag_id"], body["run_id"], body.get("pii_id"), body.get("status") or "planned", selected_folder, body.get("created_by"), json.dumps(body.get("metadata") or {})]).fetchone()
+        saved_nodes = []
+        created_work_units = []
+        enqueued_tasks = []
+        for item in body.get("nodes") or []:
+            node_id = item.get("node_id") or f"node-{uuid.uuid4()}"
+            row = conn.execute("insert into dag_nodes(node_id, dag_id, run_id, task_id, work_unit_id, role, status, dependency_state, read_scope, edit_scope, execute_scope, acceptance_criteria, context_packet_id, metadata) values (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb) on conflict (node_id) do update set task_id=excluded.task_id, work_unit_id=excluded.work_unit_id, role=excluded.role, status=excluded.status, dependency_state=excluded.dependency_state, metadata=dag_nodes.metadata || excluded.metadata, updated_at=now() returning *", [node_id, body["dag_id"], body["run_id"], item.get("task_id"), item.get("work_unit_id"), item.get("role") or body.get("role") or "developer", item.get("status") or "planned", item.get("dependency_state") or "waiting_on_activation_gate", json.dumps(item.get("read_scope") or []), json.dumps(item.get("edit_scope") or []), json.dumps(item.get("execute_scope") or []), json.dumps(item.get("acceptance_criteria") or []), item.get("context_packet_id"), json.dumps(item.get("metadata") or {})]).fetchone()
+            saved_nodes.append(dict(row))
+            metadata = item.get("metadata") or {}
+            node_units = metadata.get("work_units") or ([] if not metadata.get("work_unit") else [metadata.get("work_unit")])
+            if isinstance(node_units, dict):
+                node_units = [node_units]
+            if not node_units:
+                work_unit, reason = create_minimal_work_unit_from_node(conn, dict(row), item.get("selected_folder") or selected_folder, body.get("orchestration_receipt"), metadata.get("cohort_id") or body.get("cohort_id"))
+                if reason:
+                    saved_nodes[-1] = {**dict(row), "status": "blocked", "dependency_state": "blocked", "missing_work_units_reason": reason}
+                else:
+                    created_work_units.append(work_unit)
+                    if item.get("enqueue", False):
+                        enqueued_tasks.append(enqueue_work_unit_task(conn, work_unit, metadata.get("cohort_id") or body.get("cohort_id")))
+            for unit in node_units:
+                if not isinstance(unit, dict):
+                    continue
+                merged = {**item, **unit, "run_id": body["run_id"], "dag_id": body["dag_id"], "node_id": node_id, "selected_folder": unit.get("selected_folder") or item.get("selected_folder") or selected_folder, "role": unit.get("role") or item.get("role") or body.get("role") or "developer", "metadata": {**(unit.get("metadata") or {}), "dag_id": body["dag_id"], "node_id": node_id, "auto_created_from_dag_enqueue": True}}
+                merged["orchestration_receipt"] = body.get("orchestration_receipt")
+                work_unit = create_work_unit_with_conn(conn, merged)
+                created_work_units.append(work_unit)
+                enqueued_tasks.append(enqueue_work_unit_task(conn, work_unit, unit.get("cohort_id") or metadata.get("cohort_id") or body.get("cohort_id")))
+        saved_edges = []
+        for item in body.get("edges") or []:
+            edge_id = item.get("edge_id") or f"edge-{uuid.uuid4()}"
+            row = conn.execute("insert into dag_edges(edge_id, dag_id, run_id, from_node_id, to_node_id, edge_type, metadata) values (%s,%s,%s,%s,%s,%s,%s::jsonb) on conflict (edge_id) do update set edge_type=excluded.edge_type, metadata=dag_edges.metadata || excluded.metadata returning *", [edge_id, body["dag_id"], body["run_id"], item["from_node_id"], item["to_node_id"], item.get("edge_type") or "blocks", json.dumps(item.get("metadata") or {})]).fetchone()
+            saved_edges.append(dict(row))
+        return {"dag": dict(dag), "nodes": saved_nodes, "edges": saved_edges, "work_units": created_work_units, "enqueued_tasks": enqueued_tasks}
+
+
+def start_dag_cohort(body):
+    require_mutation_receipt(body)
+    for field in ("run_id", "dag_id", "cohort_id"):
+        if not body.get(field):
+            raise ValueError(f"{field} is required")
+    node_ids = body.get("node_ids") or []
+    with connect() as conn:
+        max_parallel = max(1, int(body.get("max_parallel") or max(1, len(node_ids) or 1)))
+        row = conn.execute("insert into active_cohorts(cohort_id, dag_id, run_id, status, node_ids, max_parallel, metadata) values (%s,%s,%s,'active',%s::jsonb,%s,%s::jsonb) on conflict (cohort_id) do update set status='active', node_ids=excluded.node_ids, max_parallel=excluded.max_parallel, metadata=active_cohorts.metadata || excluded.metadata, updated_at=now() returning *", [body["cohort_id"], body["dag_id"], body["run_id"], json.dumps(node_ids), max_parallel, json.dumps({**(body.get("metadata") or {}), "cohort_id": body["cohort_id"]})]).fetchone()
+        if node_ids:
+            conn.execute("update dag_nodes set dependency_state='ready_parallel', updated_at=now() where dag_id=%s and node_id = any(%s) and status='planned' and coalesce(dependency_state,'') not in ('waiting_on_started_sibling','blocked')", [body["dag_id"], node_ids])
+        selected_folder = normalize_selected_folder(body.get("selected_folder") or (body.get("metadata") or {}).get("selected_folder"))
+        nodes_without_units = rows(conn.execute("""
+            select n.*
+            from dag_nodes n
+            where n.run_id=%s and n.dag_id=%s
+              and (%s::jsonb = '[]'::jsonb or %s::jsonb ? n.node_id)
+              and n.dependency_state='ready_parallel'
+              and not exists (select 1 from work_units wu where wu.node_id=n.node_id)
+        """, [body["run_id"], body["dag_id"], json.dumps(node_ids), json.dumps(node_ids)]))
+        missing_work_units = []
+        for node in nodes_without_units:
+            _, reason = create_minimal_work_unit_from_node(conn, node, selected_folder, body.get("orchestration_receipt"), body["cohort_id"])
+            if reason:
+                missing_work_units.append({"node_id": node.get("node_id"), "reason": reason})
+        if missing_work_units:
+            conn.execute("update active_cohorts set status='blocked', metadata=metadata || %s::jsonb, updated_at=now() where cohort_id=%s", [json.dumps({"missing_work_units": missing_work_units}), body["cohort_id"]])
+            return {**dict(row), "status": "blocked", "enqueued_tasks": [], "enqueued_count": 0, "missing_work_units": missing_work_units, "diagnostic": "start_cohort refused because one or more DAG nodes lack prebuilt work_units and required metadata for minimal work-unit generation"}
+        ready_units = rows(conn.execute("""
+            select wu.*
+            from work_units wu
+            join dag_nodes n on n.node_id=wu.node_id
+            where wu.run_id=%s and wu.dag_id=%s and n.dependency_state='ready_parallel'
+              and wu.status in ('planned','ready')
+              and (%s::jsonb = '[]'::jsonb or %s::jsonb ? wu.node_id)
+              and not exists (select 1 from dag_edges e join dag_nodes p on p.node_id=e.from_node_id where e.to_node_id=n.node_id and p.status not in ('done','skipped'))
+              and not exists (select 1 from tasks t where t.task_id=wu.task_id and t.status in ('ready','retrying','claimed','running','in_progress'))
+            order by wu.created_at
+            limit %s
+        """, [body["run_id"], body["dag_id"], json.dumps(node_ids), json.dumps(node_ids), max_parallel]))
+        enqueued = [enqueue_work_unit_task(conn, unit, body["cohort_id"]) for unit in ready_units]
+        mark_dashboard_sync_pending(conn)
+        return {**dict(row), "enqueued_tasks": enqueued, "enqueued_count": len(enqueued)}
+
+
+def next_ready_dag_nodes(body):
+    require_mutation_receipt(body)
+    dag_id = body.get("dag_id")
+    run_id = body.get("run_id")
+    if not dag_id and not run_id:
+        raise ValueError("dag_id or run_id is required")
+    params = []
+    where = ["n.status in ('planned','ready')", "n.dependency_state='ready_parallel'", "exists (select 1 from active_cohorts ac where ac.run_id=n.run_id and ac.dag_id=n.dag_id and ac.status='active' and ac.node_ids ? n.node_id)", "not exists (select 1 from dag_edges e join dag_nodes p on p.node_id=e.from_node_id where e.to_node_id=n.node_id and p.status not in ('done','skipped'))"]
+    if dag_id:
+        where.append("n.dag_id=%s")
+        params.append(dag_id)
+    if run_id:
+        where.append("n.run_id=%s")
+        params.append(run_id)
+    with connect() as conn:
+        ready = rows(conn.execute(f"""
+            update dag_nodes n set status='ready', dependency_state='ready_parallel', updated_at=now()
+            where {' and '.join(where)}
+              and not exists (
+                select 1 from active_cohorts ac
+                where ac.run_id=n.run_id and ac.dag_id=n.dag_id and ac.status='active' and ac.node_ids ? n.node_id
+                  and (select count(*) from dag_nodes cn join tasks ct on ct.task_id=cn.task_id where cn.dag_id=ac.dag_id and ac.node_ids ? cn.node_id and ct.status in ('claimed','running','in_progress')) >= ac.max_parallel
+              )
+            returning n.*
+        """, params))
+        enqueued = []
+        for node in ready:
+            unit = conn.execute("select wu.*, ac.cohort_id from work_units wu left join active_cohorts ac on ac.run_id=wu.run_id and ac.dag_id=wu.dag_id and ac.status='active' and ac.node_ids ? wu.node_id where wu.node_id=%s and wu.status in ('planned','ready') order by wu.created_at limit 1", [node["node_id"]]).fetchone()
+            if unit:
+                enqueued.append(enqueue_work_unit_task(conn, dict(unit), unit.get("cohort_id")))
+        return {"ready_nodes": ready, "enqueued_tasks": enqueued, "count": len(ready), "enqueued_count": len(enqueued)}
+
+
+def fanin_dag(body):
+    require_mutation_receipt(body)
+    if not body.get("run_id"):
+        raise ValueError("run_id is required")
+    rollup_id = body.get("rollup_id") or f"rollup-{uuid.uuid4()}"
+    blockers = body.get("blockers") or []
+    verdict = body.get("verdict") or ("blocked" if blockers else "pass")
+    with connect() as conn:
+        rollup = conn.execute("insert into swarm_rollups(rollup_id, run_id, dag_id, cohort_id, verdict, node_receipts, blockers, merged_output, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb) on conflict (rollup_id) do update set verdict=excluded.verdict, node_receipts=excluded.node_receipts, blockers=excluded.blockers, merged_output=excluded.merged_output, metadata=swarm_rollups.metadata || excluded.metadata returning *", [rollup_id, body["run_id"], body.get("dag_id"), body.get("cohort_id"), verdict, json.dumps(body.get("node_receipts") or []), json.dumps(blockers), json.dumps(body.get("merged_output") or {}), json.dumps(body.get("metadata") or {})]).fetchone()
+        defect_packet = None
+        if blockers or body.get("defects"):
+            packet_id = body.get("defect_packet_id") or f"defects-{uuid.uuid4()}"
+            defect_packet = conn.execute("insert into merged_defect_packets(packet_id, run_id, dag_id, source_rollup_id, status, defects, target_role, metadata) values (%s,%s,%s,%s,'open',%s::jsonb,%s,%s::jsonb) on conflict (packet_id) do update set defects=excluded.defects, status='open', metadata=merged_defect_packets.metadata || excluded.metadata returning *", [packet_id, body["run_id"], body.get("dag_id"), rollup_id, json.dumps(body.get("defects") or blockers), body.get("target_role"), json.dumps(body.get("metadata") or {})]).fetchone()
+        if body.get("cohort_id") and verdict == "pass":
+            conn.execute("update active_cohorts set status='closed', completed_at=now(), updated_at=now() where cohort_id=%s", [body.get("cohort_id")])
+        verification_fanout = None
+        metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+        merged_output = body.get("merged_output") if isinstance(body.get("merged_output"), dict) else {}
+        verification_plan = metadata.get("verification_plan") or merged_output.get("verification_plan")
+        source_task_id = metadata.get("source_task_id") or merged_output.get("source_task_id") or body.get("source_task_id")
+        if verdict == "pass" and verification_plan and source_task_id:
+            source_task = conn.execute("select * from tasks where task_id=%s and run_id=%s", [source_task_id, body["run_id"]]).fetchone()
+            if source_task:
+                verification_fanout = fanout_verification_from_completion(conn, source_task, {"status": "completed", "metadata": {**metadata, **merged_output, "verification_plan": verification_plan}})
+        return {"rollup": dict(rollup), "defect_packet": dict(defect_packet) if defect_packet else None, "verification_fanout": verification_fanout}
+
+
+def dag_status(query):
+    run_id = query.get("run_id", [None])[0]
+    dag_id = query.get("dag_id", [None])[0]
+    params = []
+    where = []
+    if run_id:
+        where.append("run_id=%s")
+        params.append(run_id)
+    if dag_id:
+        where.append("dag_id=%s")
+        params.append(dag_id)
+    clause = f"where {' and '.join(where)}" if where else ""
+    with connect() as conn:
+        return {"dags": rows(conn.execute(f"select * from delivery_dags {clause} order by updated_at desc limit 100", params)), "nodes": rows(conn.execute(f"select * from dag_nodes {clause} order by created_at limit 500", params)), "edges": rows(conn.execute(f"select * from dag_edges {clause} order by created_at limit 500", params)), "active_cohorts": rows(conn.execute(f"select * from active_cohorts {clause} order by started_at desc limit 100", params)), "work_units": rows(conn.execute(f"select * from work_units {clause} order by updated_at desc limit 500", params)), "context_packets": rows(conn.execute(f"select * from context_packets {clause} order by created_at desc limit 200", params)), "swarm_rollups": rows(conn.execute(f"select * from swarm_rollups {clause} order by created_at desc limit 100", params)), "merged_defect_packets": rows(conn.execute(f"select * from merged_defect_packets {clause} order by created_at desc limit 100", params))}
+
+
+def batch_enqueue_work_units(body):
+    require_mutation_receipt(body, "record_handoff" if body.get("from_agent") and body.get("to_agent") else None)
+    units = body.get("work_units") or body.get("units") or []
+    if not units:
+        raise ValueError("work_units is required")
+    created = []
+    enqueued = []
+    for item in units:
+        merged = {**body, **item}
+        merged.pop("work_units", None)
+        merged.pop("units", None)
+        work_unit = create_work_unit(merged)
+        created.append(work_unit)
+        node_status = merged.get("status") or work_unit.get("status")
+        if merged.get("task_id") and merged.get("from_agent") and merged.get("to_agent"):
+            enqueued_task = enqueue_task({**merged, "role": merged.get("role") or merged.get("to_agent")})
+            enqueued.append(enqueued_task)
+            node_status = enqueued_task.get("status") or node_status
+        else:
+            should_enqueue = merged.get("enqueue", True) is not False and node_status in {"planned", "ready", "ready_parallel"}
+            if should_enqueue:
+                with connect() as conn:
+                    enqueued_task = enqueue_work_unit_task(conn, work_unit, merged.get("cohort_id"))
+                    enqueued.append(enqueued_task)
+                    node_status = enqueued_task.get("status") or "ready"
+        if merged.get("node_id"):
+            with connect() as conn:
+                node = conn.execute("update dag_nodes set task_id=coalesce(%s, task_id), work_unit_id=%s, status=coalesce(%s, status), updated_at=now() where node_id=%s returning *", [enqueued[-1].get("task_id") if enqueued else merged.get("task_id"), work_unit.get("work_unit_id"), node_status, merged.get("node_id")]).fetchone()
+                if not node:
+                    raise ValueError("dag node not found for work unit")
+    return {"created": created, "enqueued_tasks": enqueued, "created_count": len(created), "enqueued_count": len(enqueued)}
 
 
 def reap_stale(body):
@@ -1383,6 +1957,7 @@ def scheduler_view():
         archives = rows(conn.execute("select * from run_archives order by created_at desc limit 200"))
         tasks = load_task_queue(conn)
         pii_lanes, parallel_pii_summary = build_parallel_pii_state(tasks)
+        metrics = scheduler_metrics(conn)
         return {
             "ok": True,
             "source_of_truth": "postgres",
@@ -1398,6 +1973,8 @@ def scheduler_view():
             "tasks": tasks,
             "pii_lanes": pii_lanes,
             "parallel_pii_summary": parallel_pii_summary,
+            "scheduler_metrics": metrics,
+            "model_pool_utilization": metrics.get("model_pool_utilization", {}),
             "handoffs": rows(conn.execute("select * from handoffs order by created_at desc limit 500")),
             "attempts": rows(conn.execute("select * from task_attempts order by started_at desc limit 500")),
             "workers": workers,
@@ -1421,6 +1998,7 @@ def dashboard_summary():
             decorate_runtime_row(task)
         retry_rows = rows(conn.execute("select failure_class, count(*)::int as count from task_failures group by failure_class"))
         scheduler_rows = rows(conn.execute("select * from scheduler_state order by updated_at desc limit 20"))
+        metrics = scheduler_metrics(conn)
         return {
             "ok": True,
             "source_of_truth": "postgres",
@@ -1431,6 +2009,8 @@ def dashboard_summary():
             "active_workers": active_workers,
             "blocked_tasks": blocked_tasks,
             "retry_summary": {"by_failure_class": {row["failure_class"]: row["count"] for row in retry_rows}, "total_retries": sum(row["count"] for row in retry_rows)},
+            "scheduler_metrics": metrics,
+            "model_pool_utilization": metrics.get("model_pool_utilization", {}),
             "daemon_health": daemons_from_scheduler_state(scheduler_rows),
         }
 
@@ -1575,7 +2155,7 @@ def cleanup_selected_folder(body):
                 delete_skipped.extend(rmtree_best_effort(target))
                 deleted.append(selected_relative(target, selected))
         conn.execute("update runs set status='completed', outcome=coalesce(outcome,'failure'), completed_at=coalesce(completed_at, now()), metadata=metadata || %s::jsonb where run_id=%s", [json.dumps({"cleanup_selected_folder": True, "backup": backup, "preserve_postgres": True, "delete_skipped": delete_skipped}), run_id])
-        conn.execute("insert into task_events(event_id, run_id, event_type, payload) values (%s,%s,'selected_folder_cleanup',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, json.dumps({"deleted": deleted, "backup": backup, "preserve_postgres": True, "delete_skipped": delete_skipped})])
+        conn.execute("insert into runtime_outbox_events(event_id, run_id, event_type, payload, status) values (%s,%s,'selected_folder_cleanup',%s::jsonb,'persisted')", [f"evt-{uuid.uuid4()}", run_id, json.dumps({"deleted": deleted, "backup": backup, "preserve_postgres": True, "delete_skipped": delete_skipped})])
         mark_dashboard_sync_pending(conn)
         return {"run_id": run_id, "deleted": deleted, "backup": backup, "delete_skipped": delete_skipped, "source_of_truth": "postgres_preserved"}
 
@@ -1769,7 +2349,8 @@ def task_logs(query):
     if not row:
         return {"ok": True, "task_id": task_id, "attempt": attempt, "log": "", "path": None, "empty": True, "empty_reason": "task attempt not found"}
     selected_folder = row.get("selected_folder")
-    path = runtime_path_for_run(row.get("run_id"), "scheduler", "logs", f"{row.get('worker_id')}.{stream}.log") if row.get("worker_id") and row.get("run_id") else (runtime_path_for(selected_folder, "scheduler", "logs", f"{row.get('worker_id')}.{stream}.log") if row.get("worker_id") else None)
+    log_stem = safe_artifact_stem(row.get("worker_id")) if row.get("worker_id") else None
+    path = runtime_path_for_run(row.get("run_id"), "scheduler", "logs", f"{log_stem}.{stream}.log") if log_stem and row.get("run_id") else (runtime_path_for(selected_folder, "scheduler", "logs", f"{log_stem}.{stream}.log") if log_stem else None)
     log = tail_text(path) if path else ""
     fallback = row.get("bounded_logs") or ""
     display = log or fallback
@@ -1819,9 +2400,9 @@ class Handler(BaseHTTPRequestHandler):
             role = parse_qs(parsed.query).get("role", [None])[0]
             with connect() as conn:
                 if role:
-                    tasks = rows(conn.execute("select * from tasks where status in ('ready','retrying') and role=%s order by created_at", [role]))
+                    tasks = rows(conn.execute("select * from tasks where status in ('ready','retrying') and role=%s and spawn_required=true order by created_at", [role]))
                 else:
-                    tasks = rows(conn.execute("select * from tasks where status in ('ready','retrying') order by created_at"))
+                    tasks = rows(conn.execute("select * from tasks where status in ('ready','retrying') and spawn_required=true order by created_at"))
             self._send(200, {"ok": True, "tasks": tasks})
             return
         if parsed.path == "/pii/status-index":
@@ -1831,6 +2412,15 @@ class Handler(BaseHTTPRequestHandler):
             run_id = parse_qs(parsed.query).get("run_id", [""])[0]
             try:
                 self._send(200, {"ok": True, "pii_status_index": pii_status_index(run_id)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/api/dag/status":
+            if not self._authorized():
+                self._send(401, {"ok": False, "error": "unauthorized"})
+                return
+            try:
+                self._send(200, {"ok": True, "source_of_truth": "postgres", "dag": dag_status(parse_qs(parsed.query))})
             except ValueError as exc:
                 self._send(400, {"ok": False, "error": str(exc)})
             return
@@ -1864,10 +2454,16 @@ class Handler(BaseHTTPRequestHandler):
             if stream not in {"stdout", "stderr"} or not worker_id:
                 self._send(400, {"ok": False, "error": "worker_id and stream=stdout|stderr are required"})
                 return
+            safe_worker = safe_artifact_stem(worker_id)
             with connect() as conn:
                 worker_rows = rows(conn.execute("select * from worker_processes where worker_id=%s limit 1", [worker_id]))
+                if not worker_rows:
+                    candidates = rows(conn.execute("select * from worker_processes order by started_at desc limit 500"))
+                    worker_rows = [row for row in candidates if safe_artifact_stem(row.get("worker_id")) == safe_worker][:1]
             worker = worker_rows[0] if worker_rows else {}
-            path = runtime_path_for_run(worker.get("run_id"), "scheduler", "logs", f"{worker_id}.{stream}.log") if worker.get("run_id") else runtime_path_for(worker.get("selected_folder"), "scheduler", "logs", f"{worker_id}.{stream}.log")
+            if worker.get("worker_id"):
+                safe_worker = safe_artifact_stem(worker.get("worker_id"))
+            path = runtime_path_for_run(worker.get("run_id"), "scheduler", "logs", f"{safe_worker}.{stream}.log") if worker.get("run_id") else runtime_path_for(worker.get("selected_folder"), "scheduler", "logs", f"{safe_worker}.{stream}.log")
             raw = query.get("raw", ["0"])[0] == "1"
             log, payload = log_payload_text(path)
             reason = log_empty_reason(worker_rows[0] if worker_rows else None, stream, payload)
@@ -1961,6 +2557,48 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/pii/activation-gate":
             try:
                 self._send(200, {"ok": True, "pii": activate_pii_gate(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/api/dag/enqueue":
+            try:
+                self._send(202, {"ok": True, "source_of_truth": "postgres", "dag": enqueue_delivery_dag(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/api/dag/next-ready":
+            try:
+                self._send(200, {"ok": True, "source_of_truth": "postgres", "ready": next_ready_dag_nodes(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/api/dag/start-cohort":
+            try:
+                self._send(200, {"ok": True, "source_of_truth": "postgres", "cohort": start_dag_cohort(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/api/dag/fanin":
+            try:
+                self._send(200, {"ok": True, "source_of_truth": "postgres", "fanin": fanin_dag(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/api/work-units/create":
+            try:
+                self._send(200, {"ok": True, "source_of_truth": "postgres", "work_unit": create_work_unit(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/api/work-units/batch-enqueue":
+            try:
+                self._send(202, {"ok": True, "source_of_truth": "postgres", "result": batch_enqueue_work_units(body)})
+            except ValueError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+            return
+        if parsed.path == "/api/context-packets/create":
+            try:
+                self._send(200, {"ok": True, "source_of_truth": "postgres", "context_packet": create_context_packet(body)})
             except ValueError as exc:
                 self._send(400, {"ok": False, "error": str(exc)})
             return

@@ -1,0 +1,11 @@
+{
+  "unit_id": "unit-a",
+  "role": "developer",
+  "objective": "Implement one bounded behavior with isolated evidence",
+  "read_scope": ["code/backend/a", "tests/backend/a"],
+  "edit_scope": ["code/backend/a"],
+  "execute_scope": ["npm test"],
+  "dependencies": ["node-a"],
+  "receipt_path": ".agent-runtime/runs/run-synthetic-dag/current/shards/task-a/unit-a/receipt.json",
+  "stop_condition": "receipt_written"
+}

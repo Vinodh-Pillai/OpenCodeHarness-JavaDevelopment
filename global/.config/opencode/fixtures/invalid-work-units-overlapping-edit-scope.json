@@ -1,0 +1,8 @@
+{
+  "run_id": "run-synthetic-dag",
+  "slice_id": "slice-a",
+  "work_units": [
+    { "unit_id": "unit-one", "objective": "Edit backend A", "read_scope": ["code/backend/a"], "edit_scope": ["code/backend/a"], "execute_scope": [], "acceptance_criteria": [], "dependencies": [], "validation": [], "receipt_path": ".agent-runtime/runs/run-synthetic-dag/current/developer/unit-one/implementation-receipt.json", "stop_condition": "receipt_written" },
+    { "unit_id": "unit-two", "objective": "Also edit backend A", "read_scope": ["code/backend/a"], "edit_scope": ["code/backend/a/routes"], "execute_scope": [], "acceptance_criteria": [], "dependencies": [], "validation": [], "receipt_path": ".agent-runtime/runs/run-synthetic-dag/current/developer/unit-two/implementation-receipt.json", "stop_condition": "receipt_written" }
+  ]
+}

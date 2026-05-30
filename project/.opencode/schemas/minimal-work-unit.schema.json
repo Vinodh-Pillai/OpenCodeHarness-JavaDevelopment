@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Minimal Work Unit",
+  "type": "object",
+  "required": ["unit_id", "role", "objective", "read_scope", "edit_scope", "execute_scope", "dependencies", "receipt_path", "stop_condition"],
+  "properties": {
+    "unit_id": { "type": "string", "minLength": 1 },
+    "role": { "type": "string", "minLength": 1 },
+    "objective": { "type": "string", "minLength": 1 },
+    "read_scope": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "edit_scope": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "execute_scope": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "dependencies": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "receipt_path": { "type": "string", "minLength": 1 },
+    "stop_condition": { "const": "receipt_written" }
+  },
+  "additionalProperties": true
+}

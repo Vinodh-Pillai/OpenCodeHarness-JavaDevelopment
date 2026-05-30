@@ -10,7 +10,7 @@
     "agent": {"type": "string", "minLength": 1, "description": "Must equal handoff_contract.from_agent."},
     "immediate_parent_agent": {"type": "string", "minLength": 1},
     "objective": {"type": "string", "minLength": 1},
-    "delivery_mode": {"enum": ["incremental_pii", "parallel_pii_cohorts"]},
+    "delivery_mode": {"enum": ["incremental_pii", "parallel_pii_cohorts", "throughput_parallel"]},
     "active_pii_id": {"type": "string", "minLength": 1},
     "active_pii_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true},
     "future_pii_policy": {"enum": ["provisional_refresh_after_closure", "parallel_dependency_safe_activation"]},
@@ -27,6 +27,23 @@
         "no_shared_mutable_runtime_state": {"const": true},
         "safety_proof_artifact": {"type": "string", "minLength": 1},
         "shared_dependency_policy": {"enum": ["none", "read_only_shared", "waiting_on_completed_dependency"]}
+      },
+      "additionalProperties": false
+    },
+    "dag_throughput_policy": {
+      "type": "object",
+      "required": ["cohort_id", "dag_node_ids", "dag_node_status", "manager_fanin_owner", "conditional_verifiers", "same_role_worker_units", "no_dependency_conflict", "no_overlapping_edit_scope", "isolated_validation_evidence", "no_shared_mutable_runtime_state"],
+      "properties": {
+        "cohort_id": {"type": "string", "minLength": 1},
+        "dag_node_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true},
+        "dag_node_status": {"const": "ready_parallel"},
+        "manager_fanin_owner": {"type": "string", "minLength": 1},
+        "conditional_verifiers": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "same_role_worker_units": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true},
+        "no_dependency_conflict": {"const": true},
+        "no_overlapping_edit_scope": {"const": true},
+        "isolated_validation_evidence": {"const": true},
+        "no_shared_mutable_runtime_state": {"const": true}
       },
       "additionalProperties": false
     },
@@ -121,6 +138,10 @@
     {
       "if": {"properties": {"delivery_mode": {"const": "parallel_pii_cohorts"}}, "required": ["delivery_mode"]},
       "then": {"required": ["active_pii_ids", "max_active_piis", "parallel_pii_policy"]}
+    },
+    {
+      "if": {"properties": {"delivery_mode": {"const": "throughput_parallel"}}, "required": ["delivery_mode"]},
+      "then": {"required": ["dag_throughput_policy"]}
     },
     {
       "if": {"properties": {"handoff_contract": {"properties": {"spawn_required": {"const": false}}, "required": ["spawn_required"]}}, "required": ["handoff_contract"]},

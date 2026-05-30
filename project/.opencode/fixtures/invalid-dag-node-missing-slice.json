@@ -1,0 +1,8 @@
+{
+  "run_id": "run-synthetic-dag",
+  "nodes": [
+    { "node_id": "node-missing", "slice_id": "slice-missing", "type": "vertical_slice", "depends_on": [], "blocks": [], "status": "ready_parallel", "edit_scope": ["code/missing"], "validation_scope": ["tests/missing"], "shared_runtime_state": false }
+  ],
+  "edges": [],
+  "active_cohort": ["node-missing"]
+}

@@ -1,0 +1,14 @@
+{
+  "run_id": "run-synthetic-dag",
+  "slice_id": "slice-a",
+  "required_verifiers": ["code-reviewer", "tester"],
+  "conditional_verifiers": ["ui-tester", "database-reviewer", "integration-agent", "security-reviewer", "release-agent"],
+  "review_units": [{ "role": "code-reviewer", "receipt_path": "code-review-receipt.json" }],
+  "test_units": [{ "role": "tester", "receipt_path": "test-receipt.json" }],
+  "ui_units": [],
+  "integration_units": [],
+  "database_units": [],
+  "security_units": [],
+  "release_units": [],
+  "closure_requirements": ["all required verifier receipts pass"]
+}

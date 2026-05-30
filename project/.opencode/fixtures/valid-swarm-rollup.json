@@ -1,0 +1,12 @@
+{
+  "run_id": "run-synthetic-dag",
+  "parent_task_id": "task-developer-manager",
+  "swarm_id": "cohort-one-dev",
+  "unit_receipts": [".agent-runtime/runs/run-synthetic-dag/current/developer/unit-a-backend/implementation-receipt.json"],
+  "completed_units": ["unit-a-backend"],
+  "blocked_units": [],
+  "failed_units": [],
+  "changed_files": ["code/backend/a/handler.ts"],
+  "validation_evidence": ["npm test passed"],
+  "next_action": "verify"
+}

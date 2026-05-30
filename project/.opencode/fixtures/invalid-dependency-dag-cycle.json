@@ -1,0 +1,9 @@
+{
+  "run_id": "run-synthetic-dag",
+  "nodes": [
+    { "node_id": "node-a", "slice_id": "slice-a", "type": "vertical_slice", "depends_on": ["node-c"], "blocks": ["node-c"], "status": "ready_parallel", "edit_scope": ["code/a"], "validation_scope": ["tests/a"], "shared_runtime_state": false },
+    { "node_id": "node-c", "slice_id": "slice-c", "type": "vertical_slice", "depends_on": ["node-a"], "blocks": ["node-a"], "status": "waiting_on_completed_dependency", "edit_scope": ["code/c"], "validation_scope": ["tests/c"], "shared_runtime_state": false }
+  ],
+  "edges": [{ "from": "node-a", "to": "node-c", "type": "depends_on" }, { "from": "node-c", "to": "node-a", "type": "depends_on" }],
+  "active_cohort": ["node-a"]
+}

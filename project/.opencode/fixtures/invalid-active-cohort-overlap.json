@@ -1,0 +1,10 @@
+{
+  "run_id": "run-synthetic-dag",
+  "delivery_mode": "throughput_parallel",
+  "active_slice_ids": ["slice-a", "slice-c"],
+  "why_safe_parallel": [],
+  "edit_scope_conflicts": ["code/backend/a"],
+  "validation_isolation": [],
+  "shared_runtime_state_risks": [],
+  "fan_in_owner": "staff-engineer"
+}

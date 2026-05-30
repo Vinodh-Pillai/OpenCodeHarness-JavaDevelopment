@@ -44,7 +44,7 @@ Stop only the affected task branch when the new instruction invalidates its acce
 ## Ambiguity Handling
 
 - For any ambiguity or missing context, inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
-- Record a safe reversible assumption under `.agent-runtime/current/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path. Then hand off forward through the valid chain.
+- Record a safe reversible assumption under `selected_run_runtime_root/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path. Then hand off forward through the valid chain.
 - Do not block or stop for ordinary ambiguity. Only block when: selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict with any safe continuation.
 ## Same-Role Sharding
 
@@ -53,4 +53,3 @@ Stop only the affected task branch when the new instruction invalidates its acce
 
 - Use only tools visible in the current tool list. Do not call an unavailable `list` tool; use `glob` for file discovery, `read` for directory/file reads, and `grep` for content search.
 - If an invalid-tool error occurs, record one recovery note and retry with the supported replacement tool. Do not repeat the same unavailable tool call.
-

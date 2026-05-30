@@ -1,0 +1,14 @@
+{
+  "run_id": "run-synthetic-dag",
+  "slice_id": "slice-a",
+  "required_verifiers": ["unknown-reviewer"],
+  "conditional_verifiers": [],
+  "review_units": [],
+  "test_units": [],
+  "ui_units": [],
+  "integration_units": [],
+  "database_units": [],
+  "security_units": [],
+  "release_units": [],
+  "closure_requirements": []
+}

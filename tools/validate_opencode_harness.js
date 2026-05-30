@@ -24,6 +24,18 @@ function exists(relativePath) {
   return fs.existsSync(filePath) || fs.existsSync(`${filePath}.txt`)
 }
 
+function listFiles(relativeDir, predicate = () => true) {
+  const dir = path.join(root, relativeDir)
+  if (!fs.existsSync(dir)) return []
+  const out = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const child = `${relativeDir}/${entry.name}`
+    if (entry.isDirectory()) out.push(...listFiles(child, predicate))
+    else if (entry.isFile() && predicate(child)) out.push(child)
+  }
+  return out.sort()
+}
+
 function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
@@ -34,9 +46,27 @@ function normalizeText(text) {
   return text.replace(/\r\n/g, "\n")
 }
 
+function assertNoStaleImplementationModelWording(relativePath) {
+  const text = readText(relativePath)
+  const stalePatterns = [
+    /local-implementation\/Ram/,
+    /gpt-5\.5 actual model/i,
+    /compatibility label only/i,
+    /Ram\/local implementation model/i,
+    /Ram local implementation model/i,
+    /Ram implementation/i,
+    /local Ram model/i,
+  ]
+  for (const pattern of stalePatterns) {
+    assert(!pattern.test(text), `${relativePath}: stale Ram/local-implementation/Ram or gpt-5.5 actual-model compatibility wording is forbidden`)
+  }
+}
+
 function validateHarnessMirrors() {
   const manifest = readJson("tools/harness_mirrors.json")
   assert(Array.isArray(manifest), "tools/harness_mirrors.json: manifest must be an array")
+  assert(!exists(".opencode/config/chain-of-command.json"), ".opencode/config/chain-of-command.json: root chain config is intentionally absent; use project/.opencode/config/chain-of-command.json as the source and global/.config/opencode/config/chain-of-command.json as its mirror")
+  assert(manifest.some((entry) => entry.source === "project/.opencode/config/chain-of-command.json" && entry.mirrors.includes("global/.config/opencode/config/chain-of-command.json")), "tools/harness_mirrors.json: project chain-of-command config must mirror to global config; root .opencode/config/chain-of-command.json is intentionally absent")
   for (const entry of manifest) {
     assert(entry.source && Array.isArray(entry.mirrors), "tools/harness_mirrors.json: each entry requires source and mirrors")
     assert(!path.isAbsolute(entry.source) && !entry.source.includes(".."), `${entry.source}: mirror source must be project-relative`)
@@ -45,6 +75,168 @@ function validateHarnessMirrors() {
       assert(!path.isAbsolute(mirror) && !mirror.includes(".."), `${mirror}: mirror path must be project-relative`)
       assert(exists(mirror), `${mirror}: missing harness mirror for ${entry.source}; run node tools/sync_harness_mirrors.js`)
       assert(normalizeText(readText(mirror)) === source, `${mirror}: stale harness mirror for ${entry.source}; run node tools/sync_harness_mirrors.js`)
+    }
+  }
+}
+
+function validateSchemaMirrorManifestLight() {
+  const manifest = readJson("tools/harness_mirrors.json")
+  const sources = new Set(manifest.map((entry) => entry.source))
+  const mirrored = new Set()
+  for (const entry of manifest) {
+    mirrored.add(entry.source)
+    for (const mirror of entry.mirrors || []) mirrored.add(mirror)
+  }
+  const localOnlySchemaSources = new Set([
+    "project/.opencode/schemas/codegraph.schema.json",
+    "project/.opencode/schemas/dashboard-task-matrix.schema.json",
+    "project/.opencode/schemas/edge-case-test-matrix.schema.json",
+    "project/.opencode/schemas/evidence-receipt.schema.json",
+    "project/.opencode/schemas/intervention.schema.json",
+    "project/.opencode/schemas/lock-record.schema.json",
+    "project/.opencode/schemas/policy-event.schema.json",
+    "project/.opencode/schemas/recovery-receipt.schema.json",
+  ])
+  const localOnlyToolSources = new Set([
+    "project/.opencode/tools/cf_artifact.ts",
+    "project/.opencode/tools/cf_context.ts",
+    "project/.opencode/tools/cf_docker.ts",
+    "project/.opencode/tools/cf_git_ro.ts",
+    "project/.opencode/tools/cf_github_ro.ts",
+    "project/.opencode/tools/cf_gradle.ts",
+    "project/.opencode/tools/cf_kafka.ts",
+    "project/.opencode/tools/cf_kubernetes.ts",
+    "project/.opencode/tools/cf_kubernetes_ro.ts",
+    "project/.opencode/tools/cf_message.ts",
+    "project/.opencode/tools/cf_openapi.ts",
+    "project/.opencode/tools/cf_policy.ts",
+    "project/.opencode/tools/cf_postgres.ts",
+    "project/.opencode/tools/cf_product.ts",
+    "project/.opencode/tools/cf_runtime_push.ts",
+    "project/.opencode/tools/cf_scope_audit.ts",
+    "project/.opencode/tools/cf_security_scan.ts",
+    "project/.opencode/tools/cf_spring_inspector.ts",
+    "project/.opencode/tools/cf_test.ts",
+    "project/.opencode/tools/cf_tool_guard.ts",
+    "project/.opencode/tools/cf_vision_ui.ts",
+    "project/.opencode/tools/cf_write.ts",
+    "project/.opencode/tools/lib/cf_path.ts",
+    "project/.opencode/tools/lib/cf_process.ts",
+  ])
+  for (const source of [...listFiles("project/.opencode/schemas", (file) => file.endsWith(".json")), ...listFiles("project/.opencode/fixtures", (file) => file.endsWith(".json"))]) {
+    assert(sources.has(source) || localOnlySchemaSources.has(source), `${source}: missing mirror manifest entry or explicit local-only schema/fixture policy`)
+    assert(exists(source), `${source}: mirror manifest source missing`)
+  }
+  for (const source of localOnlySchemaSources) {
+    assert(!sources.has(source), `${source}: local-only schema must not be in mirror manifest without a global mirror`)
+    assert(exists(source), `${source}: local-only schema source missing`)
+  }
+  for (const source of listFiles("project/.opencode/tools", (file) => file.endsWith(".ts") && (/\/cf_[^/]+\.ts$/.test(file) || /\/lib\/cf_[^/]+\.ts$/.test(file)))) {
+    assert(mirrored.has(source) || localOnlyToolSources.has(source), `${source}: missing mirror manifest entry or explicit local-only tool policy`)
+    assert(exists(source), `${source}: tool source missing`)
+  }
+  for (const source of localOnlyToolSources) {
+    assert(!mirrored.has(source), `${source}: local-only tool must not be in mirror manifest without a global mirror`)
+    assert(exists(source), `${source}: local-only tool source missing`)
+  }
+}
+
+function validateMirroredChangedPaths() {
+  const changed = (process.env.CODEFACTORY_CHANGED_PATHS || "")
+    .split(/[\n,;]/)
+    .map((item) => item.trim().replace(/\\/g, "/"))
+    .filter(Boolean)
+  if (changed.length === 0) return
+  const manifest = readJson("tools/harness_mirrors.json")
+  const mirrored = new Set()
+  for (const entry of manifest) {
+    mirrored.add(entry.source)
+    for (const mirror of entry.mirrors || []) mirrored.add(mirror)
+  }
+  for (const changedPath of changed) {
+    if (/^(\.opencode|project\/\.opencode|project\/opencode\.jsonc|global\/\.config\/opencode)\//.test(changedPath) || changedPath === ".opencode/opencode.jsonc") {
+      const localOnlyChangedPath = new Set([
+        "project/.opencode/schemas/codegraph.schema.json",
+        "project/.opencode/schemas/dashboard-task-matrix.schema.json",
+        "project/.opencode/schemas/edge-case-test-matrix.schema.json",
+        "project/.opencode/schemas/evidence-receipt.schema.json",
+        "project/.opencode/schemas/intervention.schema.json",
+        "project/.opencode/schemas/lock-record.schema.json",
+        "project/.opencode/schemas/policy-event.schema.json",
+        "project/.opencode/schemas/recovery-receipt.schema.json",
+        ".opencode/tools/cf_artifact.ts",
+        ".opencode/tools/cf_context.ts",
+        ".opencode/tools/cf_docker.ts",
+        ".opencode/tools/cf_git_ro.ts",
+        ".opencode/tools/cf_github_ro.ts",
+        ".opencode/tools/cf_gradle.ts",
+        ".opencode/tools/cf_kafka.ts",
+        ".opencode/tools/cf_kubernetes.ts",
+        ".opencode/tools/cf_kubernetes_ro.ts",
+        ".opencode/tools/cf_message.ts",
+        ".opencode/tools/cf_openapi.ts",
+        ".opencode/tools/cf_policy.ts",
+        ".opencode/tools/cf_postgres.ts",
+        ".opencode/tools/cf_product.ts",
+        ".opencode/tools/cf_runtime_push.ts",
+        ".opencode/tools/cf_scope_audit.ts",
+        ".opencode/tools/cf_security_scan.ts",
+        ".opencode/tools/cf_spring_inspector.ts",
+        ".opencode/tools/cf_test.ts",
+        ".opencode/tools/cf_tool_guard.ts",
+        ".opencode/tools/cf_vision_ui.ts",
+        ".opencode/tools/cf_write.ts",
+        ".opencode/tools/lib/cf_path.ts",
+        ".opencode/tools/lib/cf_process.ts",
+        "global/.config/opencode/tools/cf_artifact.ts",
+        "global/.config/opencode/tools/cf_context.ts",
+        "global/.config/opencode/tools/cf_docker.ts",
+        "global/.config/opencode/tools/cf_git_ro.ts",
+        "global/.config/opencode/tools/cf_github_ro.ts",
+        "global/.config/opencode/tools/cf_gradle.ts",
+        "global/.config/opencode/tools/cf_kafka.ts",
+        "global/.config/opencode/tools/cf_kubernetes.ts",
+        "global/.config/opencode/tools/cf_kubernetes_ro.ts",
+        "global/.config/opencode/tools/cf_message.ts",
+        "global/.config/opencode/tools/cf_openapi.ts",
+        "global/.config/opencode/tools/cf_policy.ts",
+        "global/.config/opencode/tools/cf_postgres.ts",
+        "global/.config/opencode/tools/cf_product.ts",
+        "global/.config/opencode/tools/cf_runtime_push.ts",
+        "global/.config/opencode/tools/cf_scope_audit.ts",
+        "global/.config/opencode/tools/cf_security_scan.ts",
+        "global/.config/opencode/tools/cf_spring_inspector.ts",
+        "global/.config/opencode/tools/cf_test.ts",
+        "global/.config/opencode/tools/cf_vision_ui.ts",
+        "global/.config/opencode/tools/cf_write.ts",
+        "global/.config/opencode/tools/lib/cf_path.ts",
+        "global/.config/opencode/tools/lib/cf_process.ts",
+        "project/.opencode/tools/cf_artifact.ts",
+        "project/.opencode/tools/cf_context.ts",
+        "project/.opencode/tools/cf_docker.ts",
+        "project/.opencode/tools/cf_git_ro.ts",
+        "project/.opencode/tools/cf_github_ro.ts",
+        "project/.opencode/tools/cf_gradle.ts",
+        "project/.opencode/tools/cf_kafka.ts",
+        "project/.opencode/tools/cf_kubernetes.ts",
+        "project/.opencode/tools/cf_kubernetes_ro.ts",
+        "project/.opencode/tools/cf_message.ts",
+        "project/.opencode/tools/cf_openapi.ts",
+        "project/.opencode/tools/cf_policy.ts",
+        "project/.opencode/tools/cf_postgres.ts",
+        "project/.opencode/tools/cf_product.ts",
+        "project/.opencode/tools/cf_runtime_push.ts",
+        "project/.opencode/tools/cf_scope_audit.ts",
+        "project/.opencode/tools/cf_security_scan.ts",
+        "project/.opencode/tools/cf_spring_inspector.ts",
+        "project/.opencode/tools/cf_test.ts",
+        "project/.opencode/tools/cf_tool_guard.ts",
+        "project/.opencode/tools/cf_vision_ui.ts",
+        "project/.opencode/tools/cf_write.ts",
+        "project/.opencode/tools/lib/cf_path.ts",
+        "project/.opencode/tools/lib/cf_process.ts",
+      ]).has(changedPath)
+      assert(mirrored.has(changedPath) || localOnlyChangedPath, `${changedPath}: changed mirrored harness path is not covered by tools/harness_mirrors.json or explicit local-only policy`)
     }
   }
 }
@@ -77,6 +269,104 @@ function validateRunScopedWorkerRuntimeGuidance() {
   ]) {
     const text = readText(catalogPath)
     assert(!/under `?\.agent-runtime\/current\/(assumptions|sessions|shards|handoffs|planning|product|engineering|developer)/.test(text), `${catalogPath}: must not present .agent-runtime/current as native write target`)
+  }
+}
+
+function validateReauditHarnessGuidance() {
+  for (const rulePath of [
+    ".opencode/rules/chain-of-command.md",
+    "project/.opencode/rules/chain-of-command.md",
+    "global/.config/opencode/rules/chain-of-command.md",
+  ]) {
+    assertNoStaleImplementationModelWording(rulePath)
+    const text = readText(rulePath)
+    assert(text.includes("First-attempt CodeFactory planning, review, test, release, and runtime roles use `local-llm/Qwen/Qwen3.6-27B-FP8`"), `${rulePath}: chain rule must document local role first-attempt routing`)
+    assert(text.includes("first-attempt developer implementation uses `local-implementation/Qwen/Qwen3.6-27B-FP8`"), `${rulePath}: chain rule must document local implementation first-attempt routing`)
+    assert(text.includes("implementation_model: local-implementation/Qwen/Qwen3.6-27B-FP8"), `${rulePath}: developer packets must require local implementation model`)
+    assert(text.includes("verification_model: openai/gpt-5.5"), `${rulePath}: developer packets must require GPT-5.5 verification`)
+    assert(!text.includes("implementation_model: openai/gpt-5.5"), `${rulePath}: stale GPT-only implementation routing remains`)
+    assert(!text.includes("GPT-5.5-only model routing"), `${rulePath}: stale GPT-only compatibility language remains`)
+  }
+
+  for (const agentPath of [
+    ".opencode/agents/developer.md",
+    "project/.opencode/agents/developer.md",
+    "global/.config/opencode/agents/developer.md",
+  ]) {
+    assertNoStaleImplementationModelWording(agentPath)
+    const text = readText(agentPath)
+    assert(/^model: local-implementation\/Qwen\/Qwen3\.6-27B-FP8$/m.test(text), `${agentPath}: developer first-attempt implementation model must be local-implementation/Qwen/Qwen3.6-27B-FP8`)
+    assert(text.includes("retries and final verification use `openai/gpt-5.5`"), `${agentPath}: developer must document openai/gpt-5.5 retry/final verification`)
+  }
+
+  for (const rulePath of [
+    ".opencode/rules/background-daemon-operations.md",
+    "project/.opencode/rules/background-daemon-operations.md",
+    "global/.config/opencode/rules/background-daemon-operations.md",
+  ]) {
+    const text = readText(rulePath)
+    assert(text.includes('Start-Process -FilePath "conhost.exe"'), `${rulePath}: Windows daemon start/restart must use headless conhost`)
+    assert(text.includes("runtime_daemons.ps1"), `${rulePath}: Windows daemon start/restart must use runtime_daemons.ps1 wrapper`)
+    assert(text.includes("Running `python codefactory-platform/backend/runtime_daemons.py start`"), `${rulePath}: direct foreground runtime_daemons.py start must be forbidden`)
+    assert(!text.includes('Start-Process -FilePath "python"'), `${rulePath}: stale python Start-Process daemon launcher remains`)
+    assert(!text.includes("helper_pid"), `${rulePath}: stale helper_pid launcher guidance remains`)
+    assert(!text.includes("prefer a headless `Start-Process` wrapper"), `${rulePath}: daemon wrapper guidance must be mandatory, not preferred`)
+  }
+
+  for (const rulePath of [
+    ".opencode/rules/platform-agnostic-tools.md",
+    "project/.opencode/rules/platform-agnostic-tools.md",
+    "global/.config/opencode/rules/platform-agnostic-tools.md",
+    ".opencode/rules/autonomous-selected-folder.md",
+    "project/.opencode/rules/autonomous-selected-folder.md",
+    "global/.config/opencode/rules/autonomous-selected-folder.md",
+  ]) {
+    const text = readText(rulePath)
+    assert(text.includes("selected_folder"), `${rulePath}: selected-folder path guidance missing`)
+    assert(text.includes("project-relative"), `${rulePath}: project-relative path guidance missing`)
+  }
+
+  const commandCatalog = readText("docs/codefactory-command-catalog.md")
+  assert(/### `cf-slice`[\s\S]*?- Default agent: `principal-planner`/.test(commandCatalog), "docs/codefactory-command-catalog.md: cf-slice must route to principal-planner")
+  assert(/### `cf-slices`[\s\S]*?- Default agent: `interactive-agent`/.test(commandCatalog), "docs/codefactory-command-catalog.md: cf-slices must remain runtime display route")
+  assert(/### `cf-plan-slices`[\s\S]*?- Default agent: `principal-planner`/.test(commandCatalog), "docs/codefactory-command-catalog.md: cf-plan-slices must route to principal-planner")
+  for (const filePath of [
+    ".opencode/opencode.jsonc",
+    "project/opencode.jsonc",
+    "global/.config/opencode/opencode.jsonc",
+    "docs/codefactory-vertical-slice-dag-engine.md",
+    "docs/codefactory-command-catalog.md",
+    "docs/codefactory-harness-complete-guide.md",
+    "docs/scheduler-runtime.md",
+  ]) {
+    const text = readText(filePath)
+    assert(!text.includes("vertical_slice_dag_throughput"), `${filePath}: deprecated delivery mode vertical_slice_dag_throughput remains; use throughput_parallel`)
+  }
+
+  const completeGuide = readText("docs/codefactory-harness-complete-guide.md")
+  assert(completeGuide.includes("selected_run_runtime_root/assumptions/**"), "docs/codefactory-harness-complete-guide.md: assumption docs must use selected_run_runtime_root")
+  assert(completeGuide.includes("parent_return_to_owning_planner_branch"), "docs/codefactory-harness-complete-guide.md: role flow must not return to Visioner")
+  assert(completeGuide.includes("product_owner_closure -> parent_return_resume"), "docs/codefactory-harness-complete-guide.md: workflow stage docs must use parent_return_resume")
+  assert(completeGuide.includes('Start-Process -FilePath "conhost.exe"'), "docs/codefactory-harness-complete-guide.md: daemon docs must use headless conhost")
+  assert(!completeGuide.includes('Start-Process -FilePath "python"'), "docs/codefactory-harness-complete-guide.md: stale python daemon launcher remains")
+
+  for (const agentPath of [
+    ...fs.readdirSync(path.join(root, ".opencode/agents")).filter((name) => name.endsWith(".md")).map((name) => `.opencode/agents/${name}`),
+    ...fs.readdirSync(path.join(root, "project/.opencode/agents")).filter((name) => name.endsWith(".md")).map((name) => `project/.opencode/agents/${name}`),
+    ...fs.readdirSync(path.join(root, "global/.config/opencode/agents")).filter((name) => name.endsWith(".md")).map((name) => `global/.config/opencode/agents/${name}`),
+  ]) {
+    const text = readText(agentPath)
+    assert(!/under `?\.agent-runtime\/current\/assumptions\/?`?/.test(text), `${agentPath}: stale legacy assumptions write instruction remains`)
+  }
+
+  for (const agent of [
+    "build-error-resolver", "consensus-agent", "cpp-build-resolver", "cpp-reviewer", "doc-updater", "docs-lookup", "e2e-runner", "feature-extractor", "go-build-resolver", "go-reviewer", "harness-optimizer", "interactive-agent", "java-build-resolver", "java-reviewer", "loop-operator", "planner", "priority-council", "product-strategist", "python-reviewer", "python-reviewer-alt", "refactor-cleaner", "release-agent", "runtime-maintainer", "rust-reviewer", "tdd-guide", "test-lead", "tester", "ui-tester",
+  ]) {
+    const projectAgent = `project/.opencode/agents/${agent}.md`
+    const globalAgent = `global/.config/opencode/agents/${agent}.md`
+    assert(exists(projectAgent), `${projectAgent}: missing specialist agent mirror source`)
+    assert(exists(globalAgent), `${globalAgent}: missing specialist agent mirror`)
+    assert(normalizeText(readText(projectAgent)) === normalizeText(readText(globalAgent)), `${globalAgent}: stale specialist agent mirror for ${projectAgent}`)
   }
 }
 
@@ -157,6 +447,7 @@ function collectValues(value, out = []) {
 }
 
 function validateConfig(relativePath) {
+  assertNoStaleImplementationModelWording(relativePath)
   const config = readJson(relativePath)
   for (const key of Object.keys(config.permission || {})) {
     assert(!/^cf_|^filesystem_|^git_|^github_|^playwright_|^context7_/.test(key), `${relativePath}: custom tool permission ${key} must not be a top-level permission key`)
@@ -186,7 +477,7 @@ function validateConfig(relativePath) {
   for (const agentName of ["monitor-manager", "monitor-checker"]) {
     const agentConfig = config.agent?.[agentName]
     assert(agentConfig?.mode === "subagent", `${relativePath}: ${agentName} must be a subagent-only monitor`)
-    assert(agentConfig.model === "openai/gpt-5.3-codex-spark", `${relativePath}: ${agentName} must use GPT-5.3 Codex Spark for read-only monitoring`)
+    assert(agentConfig.model === "openai/gpt-5.5", `${relativePath}: ${agentName} must use GPT-5.5 for native/non-role monitoring`)
     assert(agentConfig.reasoningEffort === "low", `${relativePath}: ${agentName} must use low reasoning effort`)
     assert(agentConfig.textVerbosity === "low", `${relativePath}: ${agentName} must use low text verbosity`)
     assert(agentConfig.permission?.edit === "deny", `${relativePath}: ${agentName} must deny edits`)
@@ -221,9 +512,7 @@ function validateConfig(relativePath) {
   assert(localModel.tool_call === true, `${relativePath}: local implementation model must advertise tool calls`)
   assert(localModel.reasoning === true, `${relativePath}: local implementation model must advertise reasoning support`)
   assert(config.provider?.["local-implementation"]?.models?.["Qwen/Qwen3.6-27B-FP8"], `${relativePath}: Qwen3.6 text model must be registered under local-implementation provider`)
-  // assert(config.modelRouting?.intelligence === "openai/gpt-5.5", `${relativePath}: intelligence routing must use GPT-5.5`)
-  // assert(config.modelRouting?.implementation === "local-implementation/Qwen/Qwen3.6-27B-FP8", `${relativePath}: implementation routing must use local model`)
-  // assert(config.modelRouting?.verification === "openai/gpt-5.5", `${relativePath}: verification routing must use GPT-5.5`)
+  assert(config.model === "openai/gpt-5.5" && config.small_model === "openai/gpt-5.5", `${relativePath}: retry/final verification routing must use openai/gpt-5.5`)
   assert(config.mcp?.playwright?.enabled === false, `${relativePath}: playwright MCP must be opt-in, not enabled by default`)
   assert(config.mcp?.["github-local"]?.enabled === false, `${relativePath}: github-local MCP must be opt-in, not enabled by default`)
   assert(config.mcp?.["postgres-ops"]?.enabled === false, `${relativePath}: postgres-ops MCP must be opt-in, not enabled by default`)
@@ -323,6 +612,55 @@ function validateNoRuntimeHardcodedDefaults(relativePath) {
   assert(text.includes('write_mode: "async"'), `${relativePath}: runtime writes must declare async write mode`)
   assert(text.includes("requireOrchestrationReceipt"), `${relativePath}: runtime result/review/approval/failure writes must require orchestrator receipt`)
   assert(text.includes("cf_orchestrator receipt is required"), `${relativePath}: missing orchestrator receipt failure message`)
+}
+
+function validateRuntimeAuditGaps() {
+  const app = readText("codefactory-platform/backend/app.py")
+  const supervisor = readText("codefactory-platform/backend/worker_supervisor_python.py")
+  const runtime = readText(".opencode/tools/cf_runtime.ts")
+  for (const endpoint of ["/verification/cohorts", "/verification/receipts", "/verification/cohorts/fanin", "/pii/activation-gate", "/api/dag/enqueue", "/api/dag/next-ready", "/api/dag/start-cohort", "/api/dag/fanin", "/api/work-units/create", "/api/work-units/batch-enqueue", "/api/context-packets/create"]) {
+    assert(app.includes(endpoint), `app.py: missing mutation endpoint ${endpoint}`)
+  }
+  for (const token of ["require_mutation_receipt(body)", "require_mutation_receipt(body, \"record_handoff\"", "validate_allowed_receipt", "orchestration_receipt must be parsed JSON"]) {
+    assert(app.includes(token), `app.py: missing backend receipt enforcement ${token}`)
+  }
+  for (const token of ["n.dependency_state='ready_parallel'", "active_cohorts ac", "ac.node_ids ? n.node_id", "coalesce(dependency_state,'') not in ('waiting_on_started_sibling','blocked')"]) {
+    assert(app.includes(token), `app.py: missing active-cohort DAG readiness guard ${token}`)
+  }
+  for (const token of ["update dag_nodes set task_id=coalesce", "work_unit_id=%s", "dag node not found for work unit"]) {
+    assert(app.includes(token), `app.py: missing work-unit to DAG-node linkage ${token}`)
+  }
+  for (const token of ["require_developer_handoff_verification_plan", "developer implementation terminal handoff requires verification_plan"]) {
+    assert(app.includes(token), `app.py: missing developer terminal handoff verification-plan gate ${token}`)
+  }
+  for (const token of ["verifier_roles_from_plan", "review_units", "developer verification_plan must include run_id/cohort_id context and at least one verifier role"]) {
+    assert(supervisor.includes(token), `worker_supervisor_python.py: missing verification-plan role inference ${token}`)
+  }
+  for (const agentPath of [
+    ".opencode/agents/pir-initiator.md",
+    "project/.opencode/agents/pir-initiator.md",
+    "global/.config/opencode/agents/pir-initiator.md",
+  ]) {
+    const text = readText(agentPath)
+    for (const phrase of ["planning compiler outputs", "context packets", "work units", "swarm rollups", "DAG status", "verification fanin artifact", "without planning, designing, or sharding"]) {
+      assert(text.includes(phrase), `${agentPath}: PIR initiator must carry artifact context without planning/sharding: ${phrase}`)
+    }
+  }
+  for (const wrapper of ["verification_cohorts_create", "verifier_receipts_record", "verification_cohorts_fanin", "pii_activation_gate", "dag_enqueue", "dag_next_ready", "dag_start_cohort", "dag_fanin", "work_units_create", "work_units_batch_enqueue", "context_packets_create"]) {
+    const index = runtime.indexOf(`export const ${wrapper}`)
+    assert(index >= 0, `.opencode/tools/cf_runtime.ts: missing wrapper ${wrapper}`)
+    const nextIndex = runtime.indexOf("export const ", index + 1)
+    const snippet = runtime.slice(index, nextIndex >= 0 ? nextIndex : undefined)
+    assert(snippet.includes("orchestration_receipt"), `.opencode/tools/cf_runtime.ts: ${wrapper} must expose orchestration_receipt`)
+    assert(snippet.includes("requireOrchestrationReceipt(args"), `.opencode/tools/cf_runtime.ts: ${wrapper} must validate orchestration_receipt`)
+  }
+  for (const readOnlyWrapper of ["pii_status_index", "dag_status"]) {
+    const index = runtime.indexOf(`export const ${readOnlyWrapper}`)
+    assert(index >= 0, `.opencode/tools/cf_runtime.ts: missing read-only wrapper ${readOnlyWrapper}`)
+    const nextIndex = runtime.indexOf("export const ", index + 1)
+    const snippet = runtime.slice(index, nextIndex >= 0 ? nextIndex : undefined)
+    assert(!snippet.includes("orchestration_receipt"), `.opencode/tools/cf_runtime.ts: read-only ${readOnlyWrapper} must remain receipt-free`)
+  }
 }
 
 function validatePolicyTool(relativePath) {
@@ -448,7 +786,7 @@ function validateOrchestratorTool(relativePath) {
     "stageTransitions",
     "evaluate_transition",
     "visioner may only delegate to primary-planner",
-    "developer implementation must use Ram local implementation model",
+    "local-implementation/Qwen/Qwen3.6-27B-FP8",
     "retry decision must be made by immediate parent role",
     "developer cannot close its own implementation",
     "runtime-maintainer cannot make review or closure decisions",
@@ -606,6 +944,14 @@ function validateBackendEnforcement() {
   for (const required of ["validate_substantive_outbox", "provision_selected_folder_catalog", "CodeFactory catalog missing required role agent", "worker-outbox role mismatch", "substantive worker-outbox missing role_decisions", "developer worker-outbox missing implementation_target", "substantive role output cannot be generated by worker_supervisor_python", "terminal_artifact must be a substantive artifact, not the worker-outbox file", "artifacts_created must include a substantive role artifact outside worker-outbox", "route_only is allowed only for initial visioner -> primary-planner intake routing", "worker_outbox_rejected", "invalid_handoff_artifact"]) {
     assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing substantive artifact gate ${required}`)
   }
+  for (const required of ["require_developer_handoff_verification_plan", "developer handoff to staff-engineer requires verification_plan", "def should_fanout_developer_verification", "fanout_verification_from_worker_completion(conn, args, claim_info, payload) if should_fanout_developer_verification", "metadata[\"verification_fanout\"]"]) {
+    assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing developer handoff verification fanout gate ${required}`)
+  }
+  const backendReadme = readText("codefactory-platform/backend/README.md")
+  assert(backendReadme.includes('Start-Process -FilePath "conhost.exe"'), "codefactory-platform/backend/README.md: Windows daemon docs must use headless conhost wrapper")
+  assert(backendReadme.includes("runtime_daemons.ps1") && backendReadme.includes('"-Action", "start"') && backendReadme.includes('"-Action", "restart"'), "codefactory-platform/backend/README.md: Windows daemon docs must route start/restart through runtime_daemons.ps1")
+  assert(!backendReadme.includes('Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "start")'), "codefactory-platform/backend/README.md: must not document Start-Process python runtime_daemons.py start")
+  assert(!backendReadme.includes('Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "restart")'), "codefactory-platform/backend/README.md: must not document Start-Process python runtime_daemons.py restart")
   for (const required of ["authoritative_runtime_value", "require_authoritative_runtime_artifacts", "authoritative run-scoped artifact missing after migration", "pending_payload = {**authoritative_runtime_value(args, payload)"]) {
     assert(supervisorPython.includes(required), `worker_supervisor_python.py: missing run-scoped handoff migration guard ${required}`)
   }
@@ -653,6 +999,7 @@ function validateRuntimeContractExpectations() {
   assert(app.includes('metadata["route_only"] = route_only_from(body, metadata_input)'), "app.py: enqueue must persist explicit route_only true/false")
   assert(!app.includes('metadata.setdefault("route_only", True)'), "app.py: route_only must not default true globally")
   assert(!supervisor.includes("metadata.route_only === true"), "worker_supervisor.js: route-only fast path must not use route_only metadata")
+  assert(!supervisor.includes("product-owner->visioner") && !supervisor.includes("mission_loop_review"), "worker_supervisor.js: must not normalize product-owner closure back to visioner")
 
   assert(app.includes("def declared_artifact_paths"), "app.py: missing declared artifact path extraction for enqueue gate")
   assert(app.includes("def missing_declared_artifacts"), "app.py: missing artifact existence gate for enqueue")
@@ -698,7 +1045,7 @@ function validateContextManifest() {
 
 function validateChainOfCommand() {
   const rule = readText("project/.opencode/rules/chain-of-command.md")
-  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_runtime_enqueue_task", "cf_run_matrix_record_handoff_and_start", "scheduler/router must claim and launch", "deterministic worker bootstrap prompt", "receiver claim/session startup", "durable DB tasks are the continuation mechanism", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "Developer(Ram local implementation)", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
+  for (const required of ["Role Hierarchy", "Required Loop", "Agent Startup Contract", "required inputs", "expected outputs", "downstream next_role", "stop condition", "Context Budget And Parallelization", "A handoff artifact alone is not delegation", "cf_runtime_enqueue_task", "cf_run_matrix_record_handoff_and_start", "scheduler/router must claim and launch", "deterministic worker bootstrap prompt", "receiver claim/session startup", "durable DB tasks are the continuation mechanism", "Agents must never start roles outside their direct command", "Retries are parent-owned", "Replacement subagents must factor previous work", "Existing PII artifacts take precedence", "bounded same-role shards", "Shards produce receipts only", "Same-role sharding is mandatory", "orchestrator/merge-owner", "Scope size is not the trigger; safe non-overlap and independence are the trigger", "SSE disconnect", "Analysis-only exits are forbidden", "last valid artifact owner", "no_downstream_handoff: true", "Allowed Handoffs", "Forbidden Handoffs", "Workflow Stage Machine", "Completion Rule", "cf_orchestrator_*", "Visioner must not", "local-implementation/Qwen/Qwen3.6-27B-FP8", "This artifact replaces user-facing clarification questions", "evidence inspected", "rejected alternatives"]) {
     assert(rule.includes(required), `chain-of-command.md: missing ${required}`)
   }
   for (const required of ["delivery_mode: incremental_pii", "delivery_mode: parallel_pii_cohorts", "active_pii_ids", "max_active_piis", "dependency-safe parallel cohort", "Future PIIs outside the active cohort remain provisional", "mission loop review refreshes and reprioritizes remaining provisional PII backlog"]) {
@@ -742,11 +1089,31 @@ function validateChainOfCommand() {
     assert(agent.includes("do not claim handoff success") || agent.includes("receiver claim"), `${agentPath}: missing failed-spawn/receiver-claim requirement`)
   }
 
-  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "same_role_sharding", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"])
+  const config = validateJsonFile("project/.opencode/config/chain-of-command.json", ["roles", "delivery_modes", "dag_node_statuses", "role_modes", "conditional_verifiers", "throughput_parallel_requires", "same_role_worker_units", "allowed_handoffs", "workflow_stages", "stage_transitions", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "same_role_sharding", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"])
   for (const role of ["visioner", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer", "developer", "code-reviewer", "tester", "ui-tester"]) {
     assert(config.roles.includes(role), `chain-of-command.json: missing role ${role}`)
   }
   assert(!config.roles.includes("architect"), "chain-of-command.json: architect must not be in strict role graph")
+  for (const mode of ["incremental_pii", "parallel_pii_cohorts", "throughput_parallel"]) {
+    assert(config.delivery_modes?.[mode], `chain-of-command.json: delivery_modes missing ${mode}`)
+  }
+  assert(!config.delivery_modes?.vertical_slice_dag_throughput, "chain-of-command.json: delivery mode must be throughput_parallel, not vertical_slice_dag_throughput")
+  for (const status of ["provisional", "blocked", "waiting_on_completed_dependency", "waiting_on_started_sibling", "ready_parallel", "queued", "claimed", "running", "fan_in_pending", "verifier_pending", "done", "rejected", "cancelled"]) {
+    assert(config.dag_node_statuses.includes(status), `chain-of-command.json: dag_node_statuses missing ${status}`)
+  }
+  for (const mode of ["manager", "worker", "conditional_verifier"]) {
+    assert(Array.isArray(config.role_modes?.[mode]?.required_outputs), `chain-of-command.json: role_modes.${mode}.required_outputs missing`)
+  }
+  for (const role of ["security-reviewer", "database-reviewer", "integration-agent", "release-agent", "ui-tester"]) {
+    assert(Array.isArray(config.conditional_verifiers?.[role]) && config.conditional_verifiers[role].length > 0, `chain-of-command.json: conditional_verifiers missing ${role}`)
+  }
+  for (const requirement of ["same_run_id_and_selected_folder", "explicit_delivery_mode_throughput_parallel_or_parallel_pii_cohorts", "ready_parallel_dag_node_status", "bounded_worker_unit_packet", "manager_fanin_owner", "conditional_verifier_policy_applied", "postgres_enqueue_and_claim_authority"]) {
+    assert(config.throughput_parallel_requires.includes(requirement), `chain-of-command.json: throughput_parallel_requires missing ${requirement}`)
+  }
+  for (const field of ["run_id", "cohort_id", "dag_node_id", "dag_node_status", "parent_task_id", "worker_unit_id", "agent", "role_mode", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "conditional_verifiers", "merge_owner", "no_downstream_handoff", "stop_condition"]) {
+    assert(config.same_role_worker_units.required_fields.includes(field), `chain-of-command.json: same_role_worker_units.required_fields missing ${field}`)
+  }
+  assert(config.same_role_worker_units.stop_condition === "receipt_written", "chain-of-command.json: same_role_worker_units.stop_condition must be receipt_written")
   assert(config.allowed_handoffs.visioner.includes("primary-planner"), "chain-of-command.json: visioner must hand off to primary-planner")
   assert(!config.allowed_handoffs["product-owner"].includes("visioner"), "chain-of-command.json: product-owner must not route recurring closure to visioner")
   assert(config.allowed_handoffs["product-owner"].includes("pir-initiator") || config.allowed_handoffs["product-owner"].includes("principal-planner"), "chain-of-command.json: product-owner must be able to return closure to owning parent branch")
@@ -758,8 +1125,11 @@ function validateChainOfCommand() {
   assert(config.stage_transitions.parent_return_resume.includes("delegated_to_primary_planner"), "chain-of-command.json: parent return resume must allow next primary-planner scope")
   assert(config.stage_transitions.parent_return_resume.includes("mission_completed"), "chain-of-command.json: parent return resume must allow mission completion")
   assert(config.stage_transitions.implementation.includes("staff_implementation_review"), "chain-of-command.json: implementation must return to staff review")
-  assert(config.model_responsibilities.planning_and_validation === "gpt-5.5", "chain-of-command.json: planning/validation must be GPT-5.5")
-  assert(config.model_responsibilities.implementation.includes("local-implementation"), "chain-of-command.json: implementation must use local Ram model")
+  assertNoStaleImplementationModelWording("project/.opencode/config/chain-of-command.json")
+  assert(!exists(".opencode/config/chain-of-command.json"), "chain-of-command.json: root .opencode/config copy is intentionally absent; project config is source and global config is mirror")
+  assert(config.model_responsibilities.planning_and_validation === "openai/gpt-5.5", "chain-of-command.json: planning/validation must be openai/gpt-5.5")
+  assert(config.model_responsibilities.implementation === "local-implementation/Qwen/Qwen3.6-27B-FP8", "chain-of-command.json: first-attempt implementation must use local-implementation/Qwen/Qwen3.6-27B-FP8")
+  assert(config.model_responsibilities.retry_and_final_verification === "openai/gpt-5.5", "chain-of-command.json: retry/final verification must use openai/gpt-5.5")
   for (const action of ["task_spawn", "handoff", "handoff_claim", "retry", "review", "closure", "task_result", "same_role_shard_create", "same_role_shard_result", "same_role_shard_rollup"]) {
     assert(config.enforcement.orchestration_receipt_required_for.includes(action), `chain-of-command.json: enforcement must require orchestration receipt for ${action}`)
   }
@@ -773,13 +1143,12 @@ function validateChainOfCommand() {
   assert(config.enforcement.execution_transport === "scheduler", "chain-of-command.json: execution_transport must be scheduler")
   assert(config.enforcement.direct_parent_spawn_required === false, "chain-of-command.json: direct_parent_spawn_required must be false in scheduler mode")
   assert(config.enforcement.receiver_claim_required_for_started === true, "chain-of-command.json: receiver_claim_required_for_started must be true")
-  for (const field of ["workflow_stage", "next_workflow_stage", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "spawn_required"]) {
+  const requiredHandoffFieldLiterals = ["selected_folder", "task_id", "from_agent", "to_agent", "summary", "required_action", "spawn_required", "workflow_stage", "next_workflow_stage", "team_id", "scope", "expectations", "artifact_paths", "acceptance_criteria", "contracts", "happy_paths", "edge_cases", "reinitiation_reason", "evidence", "blockers", "validation_evidence", "retry_metadata"]
+  for (const field of requiredHandoffFieldLiterals) {
     assert(config.required_handoff_fields.includes(field), `chain-of-command.json: missing required handoff field ${field}`)
   }
-  for (const field of ["contracts", "happy_paths", "edge_cases", "reinitiation_reason", "evidence", "blockers", "validation_evidence", "retry_metadata"]) {
-    assert(config.suggested_handoff_fields.includes(field), `chain-of-command.json: missing suggested handoff field ${field}`)
-    assert(!config.required_handoff_fields.includes(field), `chain-of-command.json: ${field} must remain suggested, not required`)
-  }
+  assert(JSON.stringify(config.required_handoff_fields) === JSON.stringify(requiredHandoffFieldLiterals), "chain-of-command.json: required_handoff_fields must exactly match runtime handoff contract literals")
+  assert(Array.isArray(config.suggested_handoff_fields) && config.suggested_handoff_fields.length === 0, "chain-of-command.json: full handoff contract fields must be required, not suggested")
   const shardAllowed = ["primary-planner","principal-product-owner","principal-planner","principal-engineer","product-owner","staff-engineer","developer","code-reviewer","tester","ui-tester","test-lead","security-reviewer","database-reviewer","integration-agent","runtime-maintainer","release-agent"]
   const shardDenied = ["visioner", "pir-initiator", "interactive-agent"]
   for (const role of shardAllowed) assert(config.same_role_sharding.shard_capable_roles.includes(role), `chain-of-command.json: missing shard-capable role ${role}`)
@@ -895,8 +1264,8 @@ function validateSchemaCatalog() {
     "project/.opencode/schemas/recovery-receipt.schema.json": ["receipt_id", "run_id", "task_id", "failure_class", "retry_count", "max_retries", "immediate_parent_owner", "escalation_owner", "restart_required", "restart_reason", "summary", "created_at"],
     "project/.opencode/schemas/lock-record.schema.json": ["lock_id", "run_id", "task_id", "agent_role", "session_id", "selected_folder", "canonical_scope", "lease_expires_at", "heartbeat_at", "recovery_owner", "status"],
     "project/.opencode/schemas/edge-case-test-matrix.schema.json": ["matrix_id", "updated_at", "cases"],
-    "project/.opencode/schemas/chain-of-command.schema.json": ["roles", "allowed_handoffs", "route_contracts", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "same_role_sharding", "forbidden_actions", "completion_requirements", "enforcement"],
-    "project/.opencode/schemas/shard-task.schema.json": ["selected_folder", "task_id", "parent_task_id", "shard_id", "parent_agent", "agent", "same_role_shard", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "merge_owner", "no_downstream_handoff", "spawn_required", "stop_condition", "orchestration_receipt"],
+    "project/.opencode/schemas/chain-of-command.schema.json": ["roles", "delivery_modes", "dag_node_statuses", "role_modes", "conditional_verifiers", "throughput_parallel_requires", "same_role_worker_units", "allowed_handoffs", "route_contracts", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "same_role_sharding", "forbidden_actions", "completion_requirements", "enforcement"],
+    "project/.opencode/schemas/shard-task.schema.json": ["selected_folder", "task_id", "run_id", "cohort_id", "dag_node_id", "dag_node_status", "parent_task_id", "shard_id", "worker_unit_id", "parent_agent", "agent", "role_mode", "same_role_shard", "objective", "read_scope", "edit_scope", "execute_scope", "dependency_inputs", "expected_outputs", "conditional_verifiers", "merge_owner", "no_downstream_handoff", "spawn_required", "stop_condition", "orchestration_receipt"],
     "project/.opencode/schemas/shard-receipt.schema.json": ["task_id", "parent_task_id", "shard_id", "agent", "status", "summary", "evidence", "validation_evidence", "findings", "dependencies_discovered", "blockers", "retry_metadata", "recommended_parent_action", "no_downstream_handoff", "receipt_written", "created_at"],
     "project/.opencode/schemas/shard-rollup.schema.json": ["parent_task_id", "agent", "shard_count", "shard_ids", "receipt_paths", "all_shards_terminal", "accepted_findings", "rejected_findings", "conflicts", "dependencies_discovered", "blocked_shards", "workflow_stage", "next_role", "next_workflow_stage", "handoff_payload", "parent_handoff_allowed"],
     "project/.opencode/schemas/risk-route.schema.json": ["risk_class", "change_type", "blast_radius", "required_verifiers", "rollback_required"],
@@ -904,6 +1273,17 @@ function validateSchemaCatalog() {
     "project/.opencode/schemas/verifier-receipt.schema.json": ["role", "verdict", "evidence", "findings"],
     "project/.opencode/schemas/verification-fanin.schema.json": ["cohort_id", "source_task_id", "verdict", "verifier_receipts"],
     "project/.opencode/schemas/pii-status-index.schema.json": ["run_id", "pii_id", "cohort_id", "status", "activation_state", "dependency_state", "updated_at"],
+    "project/.opencode/schemas/capability-map.schema.json": ["run_id", "capabilities"],
+    "project/.opencode/schemas/vertical-slice-map.schema.json": ["run_id", "capability_map_ref", "slices"],
+    "project/.opencode/schemas/dependency-dag.schema.json": ["run_id", "nodes", "edges", "active_cohort"],
+    "project/.opencode/schemas/active-cohort-plan.schema.json": ["run_id", "delivery_mode", "active_slice_ids", "why_safe_parallel", "edit_scope_conflicts", "validation_isolation", "shared_runtime_state_risks", "fan_in_owner"],
+    "project/.opencode/schemas/context-packet.schema.json": ["packet_id", "run_id", "task_id", "role", "slice_id", "objective", "required_context", "excluded_context", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "dependencies", "expected_receipts"],
+    "project/.opencode/schemas/developer-work-units.schema.json": ["run_id", "slice_id", "work_units"],
+    "project/.opencode/schemas/minimal-work-unit.schema.json": ["unit_id", "role", "objective", "read_scope", "edit_scope", "execute_scope", "dependencies", "receipt_path", "stop_condition"],
+    "project/.opencode/schemas/verification-plan.schema.json": ["run_id", "slice_id", "required_verifiers", "conditional_verifiers", "review_units", "test_units", "ui_units", "integration_units", "database_units", "security_units", "release_units", "closure_requirements"],
+    "project/.opencode/schemas/merged-defect-packet.schema.json": ["run_id", "source_fanin", "defects", "fix_scope", "validation_required"],
+    "project/.opencode/schemas/swarm-rollup.schema.json": ["run_id", "parent_task_id", "swarm_id", "unit_receipts", "completed_units", "blocked_units", "failed_units", "changed_files", "validation_evidence", "next_action"],
+    "project/.opencode/schemas/technical-boundary-map.schema.json": ["run_id", "bounded_contexts", "services", "modules", "contracts", "data_boundaries", "ownership", "cross_cutting_concerns", "edit_scope_partitions", "validation_partitions"],
   }
   for (const [schemaPath, required] of Object.entries(schemas)) {
     const schema = validateJsonFile(schemaPath, ["$schema", "title", "type", "required", "properties"])
@@ -931,6 +1311,9 @@ function validateSchemaCatalog() {
       assert(schema.properties?.next_workflow_stage?.description?.includes("handoff_contract.next_workflow_stage"), `${schemaPath}: next_workflow_stage must document equality with handoff_contract.next_workflow_stage`)
       assert(schema.properties?.delivery_mode?.enum?.includes("incremental_pii"), `${schemaPath}: delivery_mode must support incremental_pii`)
       assert(schema.properties?.delivery_mode?.enum?.includes("parallel_pii_cohorts"), `${schemaPath}: delivery_mode must support parallel_pii_cohorts`)
+      assert(schema.properties?.delivery_mode?.enum?.includes("throughput_parallel"), `${schemaPath}: delivery_mode must support throughput_parallel`)
+      assert(schema.properties?.dag_throughput_policy?.required?.includes("same_role_worker_units"), `${schemaPath}: dag_throughput_policy must require same_role_worker_units`)
+      assert(schema.properties?.dag_throughput_policy?.required?.includes("conditional_verifiers"), `${schemaPath}: dag_throughput_policy must require conditional_verifiers`)
       assert(schema.properties?.active_pii_id?.type === "string", `${schemaPath}: active_pii_id must be supported`)
       assert(schema.properties?.active_pii_ids?.items?.type === "string", `${schemaPath}: active_pii_ids must be supported`)
       assert(schema.properties?.future_pii_policy?.enum?.includes("provisional_refresh_after_closure"), `${schemaPath}: future_pii_policy must support provisional_refresh_after_closure`)
@@ -938,6 +1321,40 @@ function validateSchemaCatalog() {
       assert(schema.properties?.max_active_piis?.minimum === 1, `${schemaPath}: max_active_piis must support bounded parallel active PIIs`)
       assert(schema.properties?.parallel_pii_policy?.required?.includes("dependency_safe"), `${schemaPath}: parallel_pii_policy must require dependency_safe`)
       assert(schema.properties?.parallel_pii_policy?.required?.includes("non_overlapping_edit_scope"), `${schemaPath}: parallel_pii_policy must require non_overlapping_edit_scope`)
+    }
+    if (schemaPath.endsWith("dependency-dag.schema.json")) {
+      const chain = readJson("project/.opencode/config/chain-of-command.json")
+      const dagStatuses = schema.properties?.nodes?.items?.properties?.status?.enum || []
+      for (const status of chain.dag_node_statuses || []) assert(dagStatuses.includes(status), `${schemaPath}: dag status enum missing chain status ${status}`)
+      const edge = schema.properties?.edges?.items
+      assert(edge?.required?.includes("from"), `${schemaPath}: edges items must require from`)
+      assert(edge?.required?.includes("to"), `${schemaPath}: edges items must require to`)
+      assert(edge?.required?.includes("type"), `${schemaPath}: edges items must require type`)
+      assert(edge?.properties?.from?.type === "string", `${schemaPath}: edges.from must be string`)
+      assert(edge?.properties?.to?.type === "string", `${schemaPath}: edges.to must be string`)
+      assert(Array.isArray(edge?.properties?.type?.enum), `${schemaPath}: edges.type must be enum`)
+      assert(edge?.properties?.reason?.type === "string", `${schemaPath}: edges.reason must be optional string`)
+    }
+    if (schemaPath.endsWith("capability-map.schema.json")) {
+      assert(schema.properties?.actors?.items?.type === "string", `${schemaPath}: actors must define item schema`)
+      assert(schema.properties?.capabilities?.items?.properties?.users?.items?.type === "string", `${schemaPath}: capability users must define item schema`)
+      assert(schema.properties?.capabilities?.items?.properties?.outcomes?.items?.type === "string", `${schemaPath}: capability outcomes must define item schema`)
+      assert(schema.properties?.capabilities?.items?.properties?.acceptance_themes?.items?.type === "string", `${schemaPath}: acceptance_themes must define item schema`)
+    }
+    if (schemaPath.endsWith("vertical-slice-map.schema.json")) {
+      for (const field of ["frontend_scope", "backend_scope", "data_scope", "integration_scope", "validation_scope", "dependencies"]) {
+        assert(schema.properties?.slices?.items?.properties?.[field]?.items?.type === "string", `${schemaPath}: ${field} must define item schema`)
+      }
+    }
+    if (schemaPath.endsWith("minimal-work-unit.schema.json")) {
+      for (const field of ["read_scope", "edit_scope", "execute_scope", "dependencies"]) {
+        assert(schema.properties?.[field]?.items?.type === "string", `${schemaPath}: ${field} must define item schema`)
+      }
+    }
+    if (schemaPath.endsWith("shard-task.schema.json")) {
+      assert(schema.properties?.role_mode?.enum?.includes("worker"), `${schemaPath}: role_mode must support worker`)
+      assert(schema.properties?.dag_node_status?.enum?.includes("ready_parallel"), `${schemaPath}: dag_node_status must support ready_parallel`)
+      assert(schema.properties?.conditional_verifiers?.type === "array", `${schemaPath}: conditional_verifiers must be array metadata`)
     }
     if (schemaPath.endsWith("implementation-receipt.schema.json")) {
       assert(schema.properties?.agent?.const === "developer", `${schemaPath}: implementation receipts must be developer-owned`)
@@ -1071,7 +1488,7 @@ function validateSchedulerRuntime() {
   assert(startDaemonPs1.includes("powershell.exe"), "start_runtime_daemons.ps1: must launch the PowerShell wrapper")
   assert(!startDaemonPs1.includes("python codefactory-platform/backend/runtime_daemons.py start"), "start_runtime_daemons.ps1: must not invoke runtime_daemons.py start directly")
   const backendReadme = readText("codefactory-platform/backend/README.md")
-  for (const required of ["Backend Runtime", "CODEFACTORY_RUNTIME_HOME", "common inbox", "runs/<run_id>", "Task Scheduler is not used", "bootstrap"] ) {
+  for (const required of ["Backend Runtime", "CODEFACTORY_RUNTIME_HOME", "common inbox", "runs/<run_id>", "legacy Windows Task Scheduler integration is disabled", "PostgreSQL scheduler", "worker supervisor", "watchdog", "bootstrap"] ) {
     assert(backendReadme.includes(required), `backend README missing scheduled-task guidance ${required}`)
   }
   const watchdog = readText("codefactory-platform/backend/runtime_watchdog.js")
@@ -1144,7 +1561,7 @@ function validateSchedulerRuntime() {
   assert(globalRuntime.postgres?.default_url === "postgresql://codefactory@192.168.4.102:30432/codefactory", "global runtime-config.json must include Kubernetes default Postgres URL")
   assert(globalRuntime.scheduler?.worker_supervisor_script === "scheduler/worker_supervisor_python.py", "global runtime-config.json must include Python worker supervisor script")
   const schedulerRuntimeDoc = readText("docs/scheduler-runtime.md")
-  for (const required of ["Each research-and-repair loop", "delete files under the selected project folder", "clear local runtime mirror state", "PostgreSQL remains the source of truth"]) {
+  for (const required of ["Each research-and-repair loop", "scoped cleanup only", "must not imply or perform broad selected-folder deletion", "clear local runtime mirror state", "PostgreSQL remains the source of truth"]) {
     assert(schedulerRuntimeDoc.includes(required), `docs/scheduler-runtime.md: missing per-loop cleanup rule ${required}`)
   }
   assert(globalRuntime.scheduler?.continuous_start_command === "node ~/.config/opencode/scheduler/handoff_router.js", "global runtime-config.json must include continuous router start command")
@@ -1217,28 +1634,18 @@ function validateRouteEqualityFixtures() {
 function validateHostGlobalReplication() {
   if (!validateHostGlobal) return
   if (!hostGlobalRoot || !fs.existsSync(hostGlobalRoot)) return
-  for (const relativePath of [
-    "config/chain-of-command.json",
-    "schemas/task-packet.schema.json",
-    "schemas/shard-rollup.schema.json",
-    "schemas/chain-of-command.schema.json",
-    "fixtures/valid-task-packet.json",
-    "fixtures/invalid-task-packet-route-mismatch.json",
-    "fixtures/invalid-task-packet-illegal-route.json",
-    "fixtures/invalid-task-packet-illegal-route-tuple.json",
-    "fixtures/valid-shard-rollup.json",
-    "fixtures/invalid-shard-rollup-route-mismatch.json",
-    "fixtures/invalid-shard-rollup-illegal-route.json",
-  ]) {
-    const projectPath = path.join(root, "project/.opencode", relativePath)
-    const globalPath = path.join(root, "global/.config/opencode", relativePath)
-    const hostPath = path.join(hostGlobalRoot, relativePath)
-    assert(fs.existsSync(projectPath), `project/.opencode/${relativePath}: replicated source missing`)
-    assert(fs.existsSync(globalPath), `global/.config/opencode/${relativePath}: replicated mirror missing`)
-    assert(fs.existsSync(hostPath), `${hostPath}: host global replica missing`)
-    const projectText = normalizeText(fs.readFileSync(projectPath, "utf8"))
-    assert(normalizeText(fs.readFileSync(globalPath, "utf8")) === projectText, `${relativePath}: in-repo global replica differs from project`)
-    assert(normalizeText(fs.readFileSync(hostPath, "utf8")) === projectText, `${relativePath}: host global replica differs from project`)
+  const manifest = readJson("tools/harness_mirrors.json")
+  for (const entry of manifest) {
+    const sourceText = normalizeText(readText(entry.source))
+    for (const mirror of entry.mirrors || []) {
+      if (!mirror.startsWith("global/.config/opencode/")) continue
+      const relativePath = mirror.slice("global/.config/opencode/".length)
+      const hostPath = path.join(hostGlobalRoot, relativePath)
+      assert(exists(mirror), `${mirror}: in-repo global replica missing`)
+      assert(fs.existsSync(hostPath), `${hostPath}: host global replica missing`)
+      assert(normalizeText(readText(mirror)) === sourceText, `${mirror}: in-repo global replica differs from ${entry.source}`)
+      assert(normalizeText(fs.readFileSync(hostPath, "utf8")) === sourceText, `${relativePath}: host global replica differs from ${entry.source}`)
+    }
   }
 }
 
@@ -1270,6 +1677,150 @@ function assertRouteLegality(fromAgent, toAgent, workflowStage, nextWorkflowStag
   assert(chain.allowed_handoffs?.[fromAgent]?.includes(toAgent), `${label}: ${fromAgent} may not hand off to ${toAgent}`)
   assert(chain.stage_transitions?.[workflowStage]?.includes(nextWorkflowStage), `${label}: ${workflowStage} may not transition to ${nextWorkflowStage}`)
   assert(chain.route_contracts?.some((route) => route.from_role === fromAgent && route.to_role === toAgent && route.from_workflow_stage === workflowStage && route.to_workflow_stage === nextWorkflowStage), `${label}: ${fromAgent} ${workflowStage} may not hand off to ${toAgent} ${nextWorkflowStage}`)
+}
+
+function pathsOverlap(left, right) {
+  const a = left.replace(/[\\/]+$/, "")
+  const b = right.replace(/[\\/]+$/, "")
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+}
+
+function assertNoEditScopeOverlap(items, getScope, label) {
+  for (let i = 0; i < items.length; i += 1) {
+    for (let j = i + 1; j < items.length; j += 1) {
+      for (const left of getScope(items[i])) {
+        for (const right of getScope(items[j])) {
+          assert(!pathsOverlap(left, right), `${label}: edit scope overlaps between ${items[i].unit_id || items[i].node_id || i} and ${items[j].unit_id || items[j].node_id || j}`)
+        }
+      }
+    }
+  }
+}
+
+function assertDagHasNoCycle(dag, label) {
+  const nodes = new Map(dag.nodes.map((node) => [node.node_id, node]))
+  const visiting = new Set()
+  const visited = new Set()
+  function visit(nodeId) {
+    assert(nodes.has(nodeId), `${label}: missing dependency node ${nodeId}`)
+    assert(!visiting.has(nodeId), `${label}: dependency cycle includes ${nodeId}`)
+    if (visited.has(nodeId)) return
+    visiting.add(nodeId)
+    for (const dep of nodes.get(nodeId).depends_on || []) visit(dep)
+    visiting.delete(nodeId)
+    visited.add(nodeId)
+  }
+  for (const node of dag.nodes) visit(node.node_id)
+}
+
+function assertDagReferencesSlices(dag, sliceMap, label) {
+  const nodeIds = new Set(dag.nodes.map((node) => node.node_id))
+  const sliceIds = new Set(sliceMap.slices.map((slice) => slice.slice_id))
+  for (const node of dag.nodes) {
+    assert(sliceIds.has(node.slice_id), `${label}: node ${node.node_id} references missing slice ${node.slice_id}`)
+    for (const dep of node.depends_on || []) assert(nodeIds.has(dep), `${label}: node ${node.node_id} depends on missing node ${dep}`)
+    for (const blocked of node.blocks || []) assert(nodeIds.has(blocked), `${label}: node ${node.node_id} blocks missing node ${blocked}`)
+  }
+  for (const edge of dag.edges || []) {
+    assert(nodeIds.has(edge.from), `${label}: edge.from missing ${edge.from}`)
+    assert(nodeIds.has(edge.to), `${label}: edge.to missing ${edge.to}`)
+  }
+}
+
+function assertActiveCohortReadyParallel(dag, label) {
+  const nodes = new Map(dag.nodes.map((node) => [node.node_id, node]))
+  const active = dag.active_cohort.map((nodeId) => {
+    assert(nodes.has(nodeId), `${label}: active cohort node missing ${nodeId}`)
+    const node = nodes.get(nodeId)
+    assert(node.status === "ready_parallel", `${label}: active cohort node ${nodeId} must be ready_parallel`)
+    assert(node.shared_runtime_state === false, `${label}: active cohort node ${nodeId} must not share runtime state`)
+    return node
+  })
+  assertNoEditScopeOverlap(active, (node) => node.edit_scope || [], label)
+}
+
+function assertContextPacketLinksWorkUnit(packet, workUnits, label) {
+  const unit = workUnits.work_units.find((item) => item.unit_id === packet.packet_id.replace(/^packet-/, ""))
+  assert(unit, `${label}: context packet must link to a work unit by packet_id`)
+  assert(packet.slice_id === workUnits.slice_id, `${label}: context packet slice_id must match work units slice_id`)
+  assert(packet.objective === unit.objective, `${label}: context packet objective must match linked work unit`)
+}
+
+function assertVerificationRoles(plan, label) {
+  const validRoles = new Set(["code-reviewer", "tester", "ui-tester", "integration-agent", "database-reviewer", "security-reviewer", "release-agent"])
+  for (const role of [...(plan.required_verifiers || []), ...(plan.conditional_verifiers || [])]) {
+    assert(validRoles.has(role), `${label}: invalid verifier role ${role}`)
+  }
+  for (const units of [plan.review_units, plan.test_units, plan.ui_units, plan.integration_units, plan.database_units, plan.security_units, plan.release_units]) {
+    for (const unit of units || []) assert(validRoles.has(unit.role), `${label}: invalid verifier unit role ${unit.role}`)
+  }
+}
+
+function validateVerticalSliceDagFixtures() {
+  const capabilitySchema = readJson("project/.opencode/schemas/capability-map.schema.json")
+  const sliceMapSchema = readJson("project/.opencode/schemas/vertical-slice-map.schema.json")
+  const dagSchema = readJson("project/.opencode/schemas/dependency-dag.schema.json")
+  const cohortSchema = readJson("project/.opencode/schemas/active-cohort-plan.schema.json")
+  const workUnitsSchema = readJson("project/.opencode/schemas/developer-work-units.schema.json")
+  const contextSchema = readJson("project/.opencode/schemas/context-packet.schema.json")
+  const verificationSchema = readJson("project/.opencode/schemas/verification-plan.schema.json")
+  const mergedDefectSchema = readJson("project/.opencode/schemas/merged-defect-packet.schema.json")
+  const swarmRollupSchema = readJson("project/.opencode/schemas/swarm-rollup.schema.json")
+  const technicalBoundarySchema = readJson("project/.opencode/schemas/technical-boundary-map.schema.json")
+  const minimalWorkUnitSchema = readJson("project/.opencode/schemas/minimal-work-unit.schema.json")
+
+  const capabilityMap = readJson("project/.opencode/fixtures/valid-capability-map.json")
+  const sliceMap = readJson("project/.opencode/fixtures/valid-vertical-slice-map.json")
+  const dag = readJson("project/.opencode/fixtures/valid-dependency-dag.json")
+  const cohort = readJson("project/.opencode/fixtures/valid-active-cohort-plan.json")
+  const workUnits = readJson("project/.opencode/fixtures/valid-developer-work-units.json")
+  const contextPacket = readJson("project/.opencode/fixtures/valid-context-packet.json")
+  const verification = readJson("project/.opencode/fixtures/valid-verification-plan.json")
+  const mergedDefect = readJson("project/.opencode/fixtures/valid-merged-defect-packet.json")
+  const swarmRollup = readJson("project/.opencode/fixtures/valid-swarm-rollup.json")
+  const technicalBoundary = readJson("project/.opencode/fixtures/valid-technical-boundary-map.json")
+  const minimalWorkUnit = readJson("project/.opencode/fixtures/valid-minimal-work-unit.json")
+
+  validateJsonSchema(capabilityMap, capabilitySchema, "valid-capability-map.json")
+  validateJsonSchema(sliceMap, sliceMapSchema, "valid-vertical-slice-map.json")
+  validateJsonSchema(dag, dagSchema, "valid-dependency-dag.json")
+  validateJsonSchema(cohort, cohortSchema, "valid-active-cohort-plan.json")
+  validateJsonSchema(workUnits, workUnitsSchema, "valid-developer-work-units.json")
+  validateJsonSchema(contextPacket, contextSchema, "valid-context-packet.json")
+  validateJsonSchema(verification, verificationSchema, "valid-verification-plan.json")
+  validateJsonSchema(mergedDefect, mergedDefectSchema, "valid-merged-defect-packet.json")
+  validateJsonSchema(swarmRollup, swarmRollupSchema, "valid-swarm-rollup.json")
+  validateJsonSchema(technicalBoundary, technicalBoundarySchema, "valid-technical-boundary-map.json")
+  validateJsonSchema(minimalWorkUnit, minimalWorkUnitSchema, "valid-minimal-work-unit.json")
+  const capabilityIds = new Set(capabilityMap.capabilities.map((capability) => capability.capability_id))
+  for (const slice of sliceMap.slices) assert(capabilityIds.has(slice.capability_id), `valid-vertical-slice-map.json: slice ${slice.slice_id} references missing capability ${slice.capability_id}`)
+  assertDagHasNoCycle(dag, "valid-dependency-dag.json")
+  assertDagReferencesSlices(dag, sliceMap, "valid-dependency-dag.json")
+  assertActiveCohortReadyParallel(dag, "valid-dependency-dag.json")
+  assert(cohort.active_slice_ids.every((sliceId) => dag.active_cohort.some((nodeId) => dag.nodes.find((node) => node.node_id === nodeId)?.slice_id === sliceId)), "valid-active-cohort-plan.json: active slices must map to active DAG cohort")
+  assertNoEditScopeOverlap(workUnits.work_units, (unit) => unit.edit_scope || [], "valid-developer-work-units.json")
+  assertContextPacketLinksWorkUnit(contextPacket, workUnits, "valid-context-packet.json")
+  assertVerificationRoles(verification, "valid-verification-plan.json")
+
+  const cycleDag = readJson("project/.opencode/fixtures/invalid-dependency-dag-cycle.json")
+  validateJsonSchema(cycleDag, dagSchema, "invalid-dependency-dag-cycle.json")
+  assertThrows(() => assertDagHasNoCycle(cycleDag, "invalid-dependency-dag-cycle.json"), "invalid dependency DAG cycle")
+
+  const missingSliceDag = readJson("project/.opencode/fixtures/invalid-dag-node-missing-slice.json")
+  validateJsonSchema(missingSliceDag, dagSchema, "invalid-dag-node-missing-slice.json")
+  assertThrows(() => assertDagReferencesSlices(missingSliceDag, sliceMap, "invalid-dag-node-missing-slice.json"), "invalid DAG missing slice")
+
+  const overlappingCohort = readJson("project/.opencode/fixtures/invalid-active-cohort-overlap.json")
+  validateJsonSchema(overlappingCohort, cohortSchema, "invalid-active-cohort-overlap.json")
+  assert(overlappingCohort.edit_scope_conflicts.length > 0, "invalid-active-cohort-overlap.json: must declare edit scope conflicts")
+
+  const overlappingWorkUnits = readJson("project/.opencode/fixtures/invalid-work-units-overlapping-edit-scope.json")
+  validateJsonSchema(overlappingWorkUnits, workUnitsSchema, "invalid-work-units-overlapping-edit-scope.json")
+  assertThrows(() => assertNoEditScopeOverlap(overlappingWorkUnits.work_units, (unit) => unit.edit_scope || [], "invalid-work-units-overlapping-edit-scope.json"), "invalid work units overlapping edit scope")
+
+  const invalidVerification = readJson("project/.opencode/fixtures/invalid-verification-plan-unknown-role.json")
+  validateJsonSchema(invalidVerification, verificationSchema, "invalid-verification-plan-unknown-role.json")
+  assertThrows(() => assertVerificationRoles(invalidVerification, "invalid-verification-plan-unknown-role.json"), "invalid verification unknown role")
 }
 
 function assertThrows(fn, label) {
@@ -1510,7 +2061,103 @@ function validateToolAvailabilityPrompts() {
   }
 }
 
-for (const config of ["project/opencode.jsonc", "global/.config/opencode/opencode.jsonc"]) {
+function runSchemaValidationTier() {
+  validateSchemaMirrorManifestLight()
+  validateMirroredChangedPaths()
+  validateSchemaCatalog()
+  validateVerticalSliceDagFixtures()
+  validateRouteEqualityFixtures()
+}
+
+function runFastValidationTier() {
+  validateSchemaMirrorManifestLight()
+  validateMirroredChangedPaths()
+  validateSchemaCatalog()
+  validateVerticalSliceDagFixtures()
+  validateRouteEqualityFixtures()
+  validateNoShellMkdirInTools()
+  validatePlatformAgnosticTools()
+}
+
+function runToolsValidationTier() {
+  validateMirroredChangedPaths()
+  validateNoShellMkdirInTools()
+  validatePlatformAgnosticTools()
+  validatePolicyTool("project/.opencode/tools/cf_policy.ts")
+  validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
+  validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
+  validateOrchestratorTool("project/.opencode/tools/cf_orchestrator.ts")
+  validateRunMatrixOrchestratorWiring("project/.opencode/tools/cf_run_matrix.ts")
+  validateMessageTool("project/.opencode/tools/cf_message.ts")
+  validateMessageTool("global/.config/opencode/tools/cf_message.ts")
+  for (const toolPath of [".opencode/tools/cf_kubernetes.ts", "project/.opencode/tools/cf_kubernetes.ts", "global/.config/opencode/tools/cf_kubernetes.ts"]) {
+    validateKubernetesToolSafety(toolPath)
+  }
+}
+
+function runRuntimeValidationTier() {
+  validateNoRuntimeHardcodedDefaults("project/.opencode/tools/cf_runtime.ts")
+  validateNoRuntimeHardcodedDefaults("global/.config/opencode/tools/cf_runtime.ts")
+  validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
+  validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
+  validateRunScopedWorkerRuntimeGuidance()
+  validateSchedulerRuntime()
+  validateBackendEnforcement()
+  validateRuntimeContractExpectations()
+  validateRuntimeScalingScaffolds()
+  validateRuntimeAuditGaps()
+  validateReauditHarnessGuidance()
+}
+
+function runAgentsValidationTier() {
+  validateAgentMetadataCompleteness()
+  validateOperationalAndBoundaryRules()
+  validateSandboxAutonomyNoSecretHardStop()
+  validateSelectedFolderPathRules()
+  validateParentOwnedRetryRules()
+  validateParallelFirstRules()
+  validateNativeSubagentRules()
+  validateNoUserClarificationPrompts()
+  validateSameRoleShardingPrompts()
+  validateToolAvailabilityPrompts()
+  validateReauditHarnessGuidance()
+  for (const agent of ["visioner", "developer", "primary-planner", "principal-product-owner", "principal-planner", "principal-engineer", "pir-initiator", "product-owner", "staff-engineer"]) {
+    validateAgent(`project/.opencode/agents/${agent}.md`)
+    validateAgent(`global/.config/opencode/agents/${agent}.md`)
+  }
+}
+
+if (validationTier === "schemas") {
+  runSchemaValidationTier()
+  console.log(`opencode harness validation ok (${validationTier})`)
+  process.exit(0)
+}
+
+if (validationTier === "fast") {
+  runFastValidationTier()
+  console.log(`opencode harness validation ok (${validationTier})`)
+  process.exit(0)
+}
+
+if (validationTier === "tools") {
+  runToolsValidationTier()
+  console.log(`opencode harness validation ok (${validationTier})`)
+  process.exit(0)
+}
+
+if (validationTier === "runtime") {
+  runRuntimeValidationTier()
+  console.log(`opencode harness validation ok (${validationTier})`)
+  process.exit(0)
+}
+
+if (validationTier === "agents") {
+  runAgentsValidationTier()
+  console.log(`opencode harness validation ok (${validationTier})`)
+  process.exit(0)
+}
+
+for (const config of [".opencode/opencode.jsonc", "project/opencode.jsonc", "global/.config/opencode/opencode.jsonc"]) {
   validateConfig(config)
 }
 
@@ -1583,6 +2230,7 @@ validateRuntimePushTool("project/.opencode/tools/cf_runtime_push.ts")
 validateRuntimePushTool("global/.config/opencode/tools/cf_runtime_push.ts")
 validateHarnessMirrors()
 validateRunScopedWorkerRuntimeGuidance()
+validateReauditHarnessGuidance()
 validateSchedulerRuntime()
 validateNoShellMkdirInTools()
 validatePlatformAgnosticTools()
@@ -1602,12 +2250,14 @@ validateMessageTool("project/.opencode/tools/cf_message.ts")
 validateMessageTool("global/.config/opencode/tools/cf_message.ts")
 validateBackendEnforcement()
 validateRuntimeContractExpectations()
+validateRuntimeAuditGaps()
 validateContextManifest()
 validateChainOfCommand()
 validateEdgeCaseContract("project/.opencode/rules/edge-case-ready-harness.md")
 validateDashboardMirror("project/.agent-runtime/current/dashboard/task-matrix.json")
 validateDashboardStatus("project/.agent-runtime/current/dashboard/status.md")
 validateSchemaCatalog()
+validateVerticalSliceDagFixtures()
 validateRuntimeScalingScaffolds()
 validateRouteEqualityFixtures()
 validateHostGlobalReplication()
@@ -1726,8 +2376,15 @@ for (const rulePath of ["project/.opencode/rules/multi-llm-support.md", "global/
   const rule = readText(rulePath)
   assert(rule.includes("Default interactive/native OpenCode Pilot sessions and all non-CodeFactory-role work use `openai/gpt-5.5`"), `${rulePath}: missing GPT-5.5 native/non-role ownership rule`)
   assert(rule.includes("Every CodeFactory role retry uses `openai/gpt-5.5`"), `${rulePath}: missing GPT-5.5 retry ownership rule`)
+  assert(rule.includes("Native/non-role planning, review, security intelligence decisions, retries, final acceptance, and post-implementation verification stay on `openai/gpt-5.5`"), `${rulePath}: missing resolved native/non-role GPT-5.5 intelligence boundary`)
+  assert(rule.includes("First-attempt CodeFactory role workers use `local-llm/Qwen/Qwen3.6-27B-FP8` for planning/review/security/test/release/runtime roles"), `${rulePath}: missing first-attempt CodeFactory local role routing boundary`)
   assert(rule.includes("Qwen/Qwen3.6-27B-FP8"), `${rulePath}: missing local implementation model rule`)
   assert(rule.includes("post-implementation verification"), `${rulePath}: missing GPT-5.5 verification return rule`)
+}
+
+for (const agentPath of ["project/.opencode/agents/code-reviewer.md", "global/.config/opencode/agents/code-reviewer.md", "project/.opencode/agents/database-reviewer.md", "global/.config/opencode/agents/database-reviewer.md"]) {
+  const text = readText(agentPath)
+  assert(/^model: local-llm\/Qwen\/Qwen3\.6-27B-FP8$/m.test(text), `${agentPath}: CodeFactory review-role first-attempt model must use local-llm/Qwen/Qwen3.6-27B-FP8`)
 }
 
 console.log(`opencode harness validation ok (${validationTier})`)

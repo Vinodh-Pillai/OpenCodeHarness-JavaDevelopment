@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Developer Work Units",
+  "type": "object",
+  "required": ["run_id", "slice_id", "work_units"],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1 },
+    "slice_id": { "type": "string", "minLength": 1 },
+    "work_units": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["unit_id", "objective", "read_scope", "edit_scope", "execute_scope", "acceptance_criteria", "dependencies", "validation", "receipt_path", "stop_condition"],
+        "properties": {
+          "unit_id": { "type": "string", "minLength": 1 },
+          "objective": { "type": "string", "minLength": 1 },
+          "read_scope": { "type": "array", "items": { "type": "string" } },
+          "edit_scope": { "type": "array", "items": { "type": "string" } },
+          "execute_scope": { "type": "array", "items": { "type": "string" } },
+          "acceptance_criteria": { "type": "array" },
+          "dependencies": { "type": "array" },
+          "validation": { "type": "array" },
+          "receipt_path": { "type": "string", "minLength": 1 },
+          "stop_condition": { "const": "receipt_written" }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

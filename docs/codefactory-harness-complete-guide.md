@@ -25,6 +25,7 @@ The harness is biased toward action in a local/dev sandbox, but it does not rely
 - Local/dev Docker, Kubernetes, Gradle, OpenAPI, Kafka, PostgreSQL, security, test, and browser validation through scoped tools.
 - Host/project/global harness replication checks for critical config and schema files.
 - Final harness validation with `node tools/validate_opencode_harness.js`.
+- Vertical slice DAG throughput mode with manager/worker fan-out, conditional verifiers, and fan-in receipts.
 
 ## High-Level Architecture
 
@@ -114,7 +115,7 @@ Mirror/evidence state:
 - `.agent-runtime/current/scheduler/logs/*.log`
 - `.agent-runtime/current/worker-outbox/<task_id>.json`
 - `.agent-runtime/current/shards/**`
-- `.agent-runtime/current/assumptions/**`
+- `selected_run_runtime_root/assumptions/**`
 
 If PostgreSQL and files disagree, PostgreSQL wins. The local mirror may temporarily show `sync_pending` after hot-path state changes until `/runtime/state` refreshes it.
 
@@ -150,7 +151,7 @@ Main roles:
 The primary workflow is:
 
 ```text
-visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> visioner
+visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> parent_return_to_owning_planner_branch -> next_scope_or_mission_completed
 ```
 
 Allowed loops exist for planning/engineering feedback, implementation review, code review fixes, functional defects, UI defects, and scope changes. The exact allowed role routes and stage transitions live in `chain-of-command.json`.
@@ -160,10 +161,36 @@ Allowed loops exist for planning/engineering feedback, implementation review, co
 The main workflow stages are:
 
 ```text
-intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> mission_loop_review -> delegated_to_primary_planner | mission_completed
+intake -> delegated_to_primary_planner -> requirement_enrichment -> pii_planning -> team_and_scope_design -> pir_initiation -> story_enrichment -> team_lld -> principal_technical_review -> developer_ready_story -> implementation -> staff_implementation_review -> code_review -> functional_test -> ui_ux_test -> product_owner_closure -> parent_return_resume -> delegated_to_primary_planner | mission_completed
 ```
 
 The runtime status and workflow stage are separate concepts. Runtime status tells whether a task is ready, claimed, running, blocked, done, etc. Workflow stage tells where the work sits in the business/process chain.
+
+## Vertical Slice DAG Throughput
+
+The harness supports three delivery modes in `project/.opencode/config/chain-of-command.json`:
+
+- `incremental_pii`: one active vertical slice or PII at a time.
+- `parallel_pii_cohorts`: multiple active PIIs only when a dependency-safe cohort policy proves isolation.
+- `throughput_parallel`: a bounded cohort of independent DAG nodes fans out to same-role worker units and fans in through a manager.
+
+Throughput mode is not a shortcut around the chain. Managers still use orchestrator validation and PostgreSQL scheduler enqueue. Workers still claim their own tasks and write terminal receipts. Product closure still requires all implementation, review, test, UI, and conditional verifier evidence.
+
+Manager responsibilities:
+
+- Select active cohort and `ready_parallel` nodes.
+- Prove `throughput_parallel_requires` before fan-out.
+- Create bounded `same_role_worker_units` with project-relative scopes.
+- Track running, `fan_in_pending`, and `verifier_pending` nodes.
+- Merge receipts and produce exactly one downstream handoff, retry, or blocker.
+
+Worker responsibilities:
+
+- Execute one assigned `dag_node_id`/worker unit.
+- Stay inside read/edit/execute scope and avoid sibling nodes.
+- Write receipt-only evidence with files changed or reviewed, validation or review result, risks, blockers, and recommended manager action.
+
+Conditional verifiers run only when triggered by touched surfaces: security, database, integration, release, or UI behavior. A manager must not mark fan-in complete while a required verifier is pending.
 
 ## Runtime Status Machine
 
@@ -636,22 +663,21 @@ Bootstrap runtime schema:
 python codefactory-platform/backend/runtime_bootstrap.py
 ```
 
-Start scheduler:
+Start or restart scheduler daemons in the background on Windows:
 
 ```text
-python codefactory-platform/backend/scheduler_python.py
+Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "start") -WorkingDirectory "<repo-root>" -WindowStyle Hidden
+Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "restart") -WorkingDirectory "<repo-root>" -WindowStyle Hidden
 ```
 
-Manage daemons:
+Verify or stop daemons with bounded foreground commands:
 
 ```text
 python codefactory-platform/backend/runtime_daemons.py status
-Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "start") -WorkingDirectory "<repo-root>" -WindowStyle Hidden
-Start-Process -FilePath "python" -ArgumentList @("codefactory-platform/backend/runtime_daemons.py", "restart") -WorkingDirectory "<repo-root>" -WindowStyle Hidden
 python codefactory-platform/backend/runtime_daemons.py stop
 ```
 
-On Windows, never run daemon `start` or `restart` in the foreground and never concatenate scheduler environment assignments with daemon restart. Use the background `Start-Process` form, then verify with `status` and `/api/scheduler`.
+On Windows, never run `scheduler_python.py` or daemon `start`/`restart` in the foreground and never concatenate scheduler environment assignments with daemon restart. Use the headless conhost `runtime_daemons.ps1` wrapper, then verify with `status` and `/api/scheduler`.
 
 Generate dashboard status markdown:
 
@@ -671,6 +697,16 @@ Validate harness:
 node tools/validate_opencode_harness.js
 ```
 
+Target a validation tier:
+
+```text
+node tools/validate_opencode_harness.js --tier=fast
+node tools/validate_opencode_harness.js --tier=schemas
+node tools/validate_opencode_harness.js --tier=tools
+node tools/validate_opencode_harness.js --tier=agents
+node tools/validate_opencode_harness.js --tier=runtime
+```
+
 ## Validation And Quality Gates
 
 `tools/validate_opencode_harness.js` is the primary harness validation script. It checks:
@@ -687,7 +723,9 @@ node tools/validate_opencode_harness.js
 - Scheduler-only task packet and shard rollup contracts.
 - Safety/path/process hardening.
 
-Run it after any harness change.
+Tier behavior is explicit: `schemas`, `fast`, `tools`, `agents`, and `runtime` run their scoped checks and exit early; only `full` or no `--tier` runs the complete suite.
+
+Run it after any harness change. Host-global validation is opt-in: `node tools/validate_opencode_harness.js --host-global` checks files under the user's OpenCode config. If that fails because host-global mirrors are stale, either run `node tools/sync_harness_mirrors.js --host-global` intentionally or fix only the in-repo mirror policy if the project should not sync host-global. Do not mutate `C:/Users/.../.config/opencode` implicitly.
 
 ## Current Optimizations
 

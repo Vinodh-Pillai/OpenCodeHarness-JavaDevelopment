@@ -1,0 +1,40 @@
+{
+  "run_id": "run-synthetic-dag",
+  "nodes": [
+    {
+      "node_id": "node-a",
+      "slice_id": "slice-a",
+      "type": "vertical_slice",
+      "depends_on": [],
+      "blocks": ["node-c"],
+      "status": "ready_parallel",
+      "edit_scope": ["code/backend/a"],
+      "validation_scope": ["tests/backend/a"],
+      "shared_runtime_state": false
+    },
+    {
+      "node_id": "node-b",
+      "slice_id": "slice-b",
+      "type": "vertical_slice",
+      "depends_on": [],
+      "blocks": [],
+      "status": "ready_parallel",
+      "edit_scope": ["code/ui/b"],
+      "validation_scope": ["tests/ui/b"],
+      "shared_runtime_state": false
+    },
+    {
+      "node_id": "node-c",
+      "slice_id": "slice-c",
+      "type": "vertical_slice",
+      "depends_on": ["node-a"],
+      "blocks": [],
+      "status": "waiting_on_completed_dependency",
+      "edit_scope": ["code/ui/c"],
+      "validation_scope": ["tests/integration/c"],
+      "shared_runtime_state": false
+    }
+  ],
+  "edges": [{ "from": "node-a", "to": "node-c", "type": "depends_on", "reason": "node-c needs node-a behavior first" }],
+  "active_cohort": ["node-a", "node-b"]
+}

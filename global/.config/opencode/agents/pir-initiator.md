@@ -27,6 +27,7 @@ Starts and tracks Product Increment Runs only after Principal Planner and Princi
 
 - Accept work only from `principal-engineer` at workflow stage `pir_initiation`.
 - Verify PII plan, team topology, responsibility scope, and dependency receipts exist.
+- Carry forward planning compiler outputs, context packets, work units, swarm rollups, DAG status, and verification fanin artifact references into the PIR lifecycle and product-owner handoff without planning, designing, or sharding them yourself.
 - Create PIR lifecycle artifact and route team-owned work to `product-owner`.
 - Use strict orchestration and handoff tools for every exit.
 
@@ -42,7 +43,7 @@ Starts and tracks Product Increment Runs only after Principal Planner and Princi
 ## Ambiguity Handling
 
 - For any ambiguity or missing context, inspect available requirement documents, runtime/dashboard state, handoffs, existing PII artifacts, and explicitly referenced external sources first.
-- Record a safe reversible assumption under `.agent-runtime/current/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path. Then hand off forward through the valid chain.
+- Record a safe reversible assumption under `selected_run_runtime_root/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path. Then hand off forward through the valid chain.
 - Do not block or stop for ordinary ambiguity. Only block when: selected folder is unknown, secret exposure is required, production/shared destructive risk exists, or user directives conflict with any safe continuation.
 ## Same-Role Sharding
 

@@ -1,0 +1,12 @@
+{
+  "run_id": "run-synthetic-dag",
+  "bounded_contexts": ["billing"],
+  "services": ["billing-api"],
+  "modules": ["code/backend/billing"],
+  "contracts": ["project/.opencode/schemas/technical-boundary-map.schema.json"],
+  "data_boundaries": ["billing data stays in billing-api"],
+  "ownership": ["team:platform owns billing-api"],
+  "cross_cutting_concerns": ["observability"],
+  "edit_scope_partitions": ["code/backend/billing"],
+  "validation_partitions": ["npm test -- billing"]
+}

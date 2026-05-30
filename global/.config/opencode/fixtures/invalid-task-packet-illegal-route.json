@@ -20,7 +20,8 @@
     "to_agent": "release-agent",
     "workflow_stage": "team_lld",
     "next_workflow_stage": "developer_ready_story",
-    "required_tool": "cf_run_matrix_record_handoff_and_start",
+    "required_tool": "cf_runtime_enqueue_task",
+    "execution_transport": "scheduler",
     "orchestrator_action": "record_handoff",
     "spawn_required": true,
     "team_id": "harness",
@@ -32,7 +33,7 @@
     "happy_paths": [],
     "edge_cases": ["Forbidden direct release route."],
     "validation_evidence": [],
-    "retry_metadata": { "immediate_parent_owner": "product-owner" },
+    "retry_metadata": { "retry_count": 0, "max_retries": 2, "immediate_parent_owner": "product-owner" },
     "reinitiation_reason": ""
   },
   "review_owner": "staff-engineer",

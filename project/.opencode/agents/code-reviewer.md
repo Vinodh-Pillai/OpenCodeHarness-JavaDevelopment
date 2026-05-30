@@ -1,7 +1,7 @@
 ---
 description: Reviews implementation quality with findings-first, file-cited verdicts.
 mode: primary
-model: openai/gpt-5.5
+model: local-llm/Qwen/Qwen3.6-27B-FP8
 permission:
   read: allow
   edit: deny
@@ -72,14 +72,23 @@ Produce `code_review_receipt.json` or an equivalent run-scoped receipt containin
 
 ## Same-Role Sharding
 
-- Split independent review surfaces into same-role shards with `cf_run_matrix_create_shard_and_start` when they do not overlap and can produce receipt-only findings.
-- Parent reads shard receipts, resolves conflicts, uses `cf_run_matrix_rollup_shards`, and records exactly one valid downstream handoff or review result.
+- Validator anchor: Any task that can be split into two or more safe, independent, non-overlapping branches must be sharded. Use parallel-first execution and actively identify independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches; do not personally serialize independent work in one context.
+- Become the orchestrator/merge-owner and prefer first-class DAG/cohort APIs: create bounded work units from context packets, update DAG node status, collect work-unit receipts, and fan in with swarm rollups plus verification fan-in before exactly one valid downstream handoff. Deprecated compatibility fallback only after those APIs are unavailable: create bounded same-role secondary agents with `cf_run_matrix_create_shard_and_start`, include `no_downstream_handoff: true`, collect `cf_run_matrix_record_shard_result` receipts, and use `cf_run_matrix_rollup_shards`.
+- Continue as the parent orchestrator while shards run; start the next non-overlapping related shard when safe. Shard receipts must recommend `split_more`, `block`, `handoff`, or `continue`. Sharding is not limited to PIIs, DAG nodes, implementation work, or large tasks; split by files/directories to inspect, review surfaces, validation commands, contracts, evidence, context packets, work units, or DAG nodes. Scope size is not the trigger; safe non-overlap and independence are the trigger.
+
+- Split independent review surfaces into bounded review work units or receipt-only same-role shards when they do not overlap and can produce receipt-only findings.
+- Parent reads receipts, resolves conflicts, updates DAG node status, produces a swarm rollup, and records exactly one valid downstream handoff or review result.
 - Any task that can be split into two or more safe, independent, non-overlapping branches must be sharded. Sharding is not limited to PIIs, DAG nodes, implementation work, or large tasks.
 - Use parallel-first execution and actively identify independent requirement, discovery, exploration, analysis, planning, design, review, test, validation, contract, evidence, or implementation branches; do not personally serialize independent work in one context.
 - Become orchestrator/merge-owner for independent branches. Scope size is not the trigger; safe non-overlap and independence are the trigger.
 - Continue as the parent orchestrator while shards run; start the next non-overlapping related shard when prior shard results make that safe.
-- Split by independent files/directories to inspect, review surfaces, validation commands, contracts, test areas, and evidence branches; create bounded same-role secondary agents.
-- Shard children stop after `cf_run_matrix_record_shard_result` and must not hand off downstream.
+- Split by independent files/directories to inspect, review surfaces, validation commands, contracts, test areas, and evidence branches; create bounded same-role work units or shards.
+- Same-role children stop after a receipt and must not hand off downstream.
+## Vertical Slice DAG Throughput
+
+- Manager mode: fan out independent review surfaces only when files/contracts do not overlap and fan in review receipts before routing fixes or approval.
+- Worker mode: review one bounded node or file group and return findings-first receipt with severity, file/line citations, tested assumptions, and approval or rejection.
+- Required outputs: review receipt, blocking findings, non-blocking risks, files reviewed, context packets/work units reviewed, DAG node status recommendation, verification fan-in impact, and recommended manager action.
 
 ## Tool Availability
 

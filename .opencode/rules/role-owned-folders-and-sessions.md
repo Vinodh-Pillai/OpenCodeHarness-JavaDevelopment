@@ -36,7 +36,7 @@ Agents must never rely on chat context for continuity. Store state in task matri
 
 ## Handoff Rule
 
-Every scheduler-mode handoff must enqueue durable DB-backed work with `cf_runtime_enqueue_task` or a compatible scheduler enqueue API and include from agent, to agent, task id, summary, required action, evidence, blockers, and exact artifact paths. Direct mode may still use `cf_run_matrix_record_handoff_and_start` for compatibility.
+Every scheduler-mode handoff must enqueue durable DB-backed work with `cf_runtime_enqueue_task` or a compatible scheduler enqueue API and include from agent, to agent, task id, summary, required action, evidence, blockers, and exact artifact paths. Direct mode may still use `cf_run_matrix_record_handoff_and_start` for compatibility only; PostgreSQL/runtime APIs are primary for runtime mutation.
 
 Every handoff must use project-relative paths only. `selected_folder` must be `"."` for the active project root or a project-relative subfolder. Do not put Windows drive paths, POSIX absolute paths, UNC paths, home-relative paths, or copied absolute paths from search/file tools into handoff fields, task packets, or subagent prompts.
 
@@ -56,7 +56,7 @@ The dashboard reads PostgreSQL-backed runtime state through the CodeFactory back
 
 Agents must enqueue dashboard transitions on planned, ready, claimed, running, handoff, blocked, failed, retrying, review, done, and cancelled states. The backend persists the transition asynchronously and refreshes the dashboard mirror.
 
-Agents must not manually edit `.agent-runtime/current/dashboard/task-matrix.json` with text replacement, oldString matching, or ad hoc file edits. Dashboard updates must go through `cf_run_matrix_upsert_task`, `cf_run_matrix_record_handoff_and_start`, `cf_run_matrix_claim_handoff`, or runtime/backend sync tools so concurrent changes and line endings do not corrupt the mirror.
+Agents must not manually edit `.agent-runtime/current/dashboard/task-matrix.json` with text replacement, oldString matching, or ad hoc file edits. Dashboard updates must go through PostgreSQL-backed runtime/backend sync tools first; `cf_run_matrix_upsert_task`, `cf_run_matrix_record_handoff_and_start`, and `cf_run_matrix_claim_handoff` are compatibility fallback helpers only and must not bypass PostgreSQL authority, scheduler claims, or runtime sync.
 
 The task matrix must include run id, task id, parent task id, status, owner role, session id, selected folder, read/edit/execute scope summaries, risk level, retry count, blocker id, validation receipt paths, review decision paths, last event id, last updated time, and sync status.
 

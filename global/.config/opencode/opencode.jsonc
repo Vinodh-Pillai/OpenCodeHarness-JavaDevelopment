@@ -91,7 +91,7 @@
     },
     "monitor-manager": {
       "mode": "subagent",
-      "model": "openai/gpt-5.3-codex-spark",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "low",
       "textVerbosity": "low",
       "description": "Read-only 15-minute CodeFactory run monitoring manager that delegates polling and reports concise receipts.",
@@ -103,7 +103,7 @@
     },
     "monitor-checker": {
       "mode": "subagent",
-      "model": "openai/gpt-5.3-codex-spark",
+      "model": "openai/gpt-5.5",
       "reasoningEffort": "low",
       "textVerbosity": "low",
       "description": "Read-only CodeFactory run status checker for one polling interval with terse receipts.",
@@ -306,6 +306,56 @@
       "template": "Use runtime-maintainer role. Call cf_runtime_push_push_outbox. Report PostgreSQL runtime mode, selected folder, and that runtime writes go directly to PostgreSQL through the backend /runtime/outbox endpoint. Do not read, push, or archive file-backed outbox events.",
       "agent": "runtime-maintainer"
     },
+    "cf-plan-slices": {
+      "description": "Plan vertical slices and select incremental or throughput delivery mode",
+      "template": "Use principal-planner. Read enriched requirements and existing PII/slice artifacts, classify delivery_mode as incremental_pii, parallel_pii_cohorts, or throughput_parallel, and output active/provisional slices with acceptance criteria, dependencies, risks, and evidence paths. Do not implement code.",
+      "agent": "principal-planner"
+    },
+    "cf-plan-dag": {
+      "description": "Build a dependency-aware vertical slice DAG",
+      "template": "Use principal-planner. Convert active slices into DAG nodes with dag_node_status, dependency edges, read/edit/execute scopes, conditional verifier triggers, and ready_parallel classification. Hand off broad technical validation to principal-engineer when required. Do not enqueue implementation without a valid manager fan-out decision.",
+      "agent": "principal-planner"
+    },
+    "cf-start-cohort": {
+      "description": "Start a dependency-safe vertical slice DAG cohort",
+      "template": "Use principal-planner as manager. Select only ready_parallel DAG nodes that satisfy throughput_parallel_requires, write the cohort policy and worker unit packets, then enqueue scheduler-backed work with spawn_required: true. If safety proof is incomplete, record a blocker instead of starting the cohort.",
+      "agent": "principal-planner"
+    },
+    "cf-implement-cohort": {
+      "description": "Fan out implementation worker units for a started cohort",
+      "template": "Use staff-engineer as manager. For each ready developer node, verify developer-ready context, non-overlapping edit scope, validation path isolation, and conditional verifier needs. Enqueue bounded developer worker units and require receipt-only outputs. Do not close fan-in until required verifiers are done.",
+      "agent": "staff-engineer"
+    },
+    "cf-dag-status": {
+      "description": "Show vertical slice DAG cohort and node status",
+      "template": "Use runtime-maintainer. Read PostgreSQL runtime state plus local dashboard mirror and summarize delivery_mode, cohort_id, dag_node_status counts, ready_parallel nodes, running workers, fan_in_pending nodes, verifier_pending nodes, blockers, and next manager action.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-next-ready": {
+      "description": "List next ready parallel DAG nodes without claiming them",
+      "template": "Use runtime-maintainer. List DAG nodes with status ready_parallel that satisfy dependency, edit-scope, validation, and runtime-state isolation requirements. Do not claim or enqueue work unless the user explicitly asks for cf-start-cohort or cf-implement-cohort.",
+      "agent": "runtime-maintainer"
+    },
+    "cf-fanin": {
+      "description": "Merge worker receipts for a cohort or DAG node",
+      "template": "Use the manager role named by the task packet, usually staff-engineer for implementation fan-in or principal-planner for planning fan-in. Read worker receipts, conditional verifier receipts, validation evidence, conflicts, and blockers. Produce fanin_rollup and exactly one downstream handoff, retry, or blocker.",
+      "agent": "staff-engineer"
+    },
+    "cf-dev": {
+      "description": "Developer fast lane alias for bounded direct implementation",
+      "template": "Use developer agent in current-session fast lane mode. Create a minimal direct task packet, make the smallest bounded change, run scoped validation when safe, and return changed files, validation, risks, and next action. If this needs the Vision factory or DAG throughput mode, stop and direct the user to /cf-vision or /cf-start-cohort.",
+      "agent": "developer"
+    },
+    "cf-parallel": {
+      "description": "Plan and start safe throughput-mode parallel work",
+      "template": "Use principal-planner as manager. Treat the prompt as a request for throughput_parallel. Prove throughput_parallel_requires, write cohort and DAG-node metadata, enqueue only ready_parallel worker units through PostgreSQL, and report queued nodes plus blockers. Do not bypass role handoffs or conditional verifiers.",
+      "agent": "principal-planner"
+    },
+    "cf-ship": {
+      "description": "Run final fan-in, verification, and product closure routing for a cohort",
+      "template": "Use product-owner when closure evidence exists; otherwise route to the manager role owning fan-in. Verify developer, staff, code-review, functional, UI, and conditional verifier receipts. Record product closure or route required fixes through the allowed chain. Do not ship without evidence.",
+      "agent": "product-owner"
+    },
     "cf-next": {
       "description": "Claim next ready task for the current role",
       "template": "Use codefactory-runtime skill. List ready tasks, claim the highest-priority task matching your role, then execute only that task packet.",
@@ -338,7 +388,7 @@
     },
     "cf-factory": {
       "description": "Run the autonomous harness factory loop for requirements or harness improvements",
-      "template": "Use factory-orchestration, requirement-slicing, path-safety, and local-sandbox-validation skills. Enforce the strict chain Visioner -> Primary Planner -> Principal Product Owner -> Principal Planner -> Principal Engineer -> PIR Initiator -> Product Owner -> Staff Engineer -> Developer(Ram local implementation) -> Staff Engineer -> Code Reviewer -> Tester -> UI Tester -> Product Owner closure. Do not implement application features unless a complete developer task packet explicitly assigns Ram local implementation.",
+      "template": "Use factory-orchestration, requirement-slicing, path-safety, and local-sandbox-validation skills. Enforce the strict chain Visioner -> Primary Planner -> Principal Product Owner -> Principal Planner -> Principal Engineer -> PIR Initiator -> Product Owner -> Staff Engineer -> Developer(local-implementation/Qwen/Qwen3.6-27B-FP8 first attempt, openai/gpt-5.5 retry/final verification) -> Staff Engineer -> Code Reviewer -> Tester -> UI Tester -> Product Owner closure. Do not implement application features unless a complete developer task packet explicitly assigns local-implementation/Qwen/Qwen3.6-27B-FP8 for first-attempt implementation and openai/gpt-5.5 for retry/final verification.",
       "agent": "primary-planner"
     },
     "cf-slice": {

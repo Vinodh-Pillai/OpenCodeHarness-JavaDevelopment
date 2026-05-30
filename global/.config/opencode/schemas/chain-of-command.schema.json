@@ -2,12 +2,36 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CodeFactory Chain Of Command",
   "type": "object",
-  "required": ["roles", "allowed_handoffs", "workflow_stages", "stage_transitions", "route_contracts", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "same_role_sharding", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"],
+  "required": ["roles", "delivery_modes", "dag_node_statuses", "role_modes", "conditional_verifiers", "throughput_parallel_requires", "same_role_worker_units", "allowed_handoffs", "workflow_stages", "stage_transitions", "route_contracts", "state_transitions", "required_handoff_fields", "suggested_handoff_fields", "same_role_sharding", "forbidden_actions", "completion_requirements", "model_responsibilities", "enforcement"],
   "properties": {
     "roles": {
       "type": "array",
       "items": {"type": "string"},
-      "minItems": 1
+      "minItems": 1,
+      "allOf": [
+        {"contains": {"const": "selected_folder"}},
+        {"contains": {"const": "task_id"}},
+        {"contains": {"const": "from_agent"}},
+        {"contains": {"const": "to_agent"}},
+        {"contains": {"const": "summary"}},
+        {"contains": {"const": "required_action"}},
+        {"contains": {"const": "spawn_required"}},
+        {"contains": {"const": "workflow_stage"}},
+        {"contains": {"const": "next_workflow_stage"}},
+        {"contains": {"const": "team_id"}},
+        {"contains": {"const": "scope"}},
+        {"contains": {"const": "expectations"}},
+        {"contains": {"const": "artifact_paths"}},
+        {"contains": {"const": "acceptance_criteria"}},
+        {"contains": {"const": "contracts"}},
+        {"contains": {"const": "happy_paths"}},
+        {"contains": {"const": "edge_cases"}},
+        {"contains": {"const": "reinitiation_reason"}},
+        {"contains": {"const": "evidence"}},
+        {"contains": {"const": "blockers"}},
+        {"contains": {"const": "validation_evidence"}},
+        {"contains": {"const": "retry_metadata"}}
+      ]
     },
     "allowed_handoffs": {
       "type": "object",
@@ -15,6 +39,66 @@
         "type": "array",
         "items": {"type": "string"}
       }
+    },
+    "delivery_modes": {
+      "type": "object",
+      "required": ["incremental_pii", "parallel_pii_cohorts", "throughput_parallel"],
+      "additionalProperties": {
+        "type": "object",
+        "required": ["description"],
+        "properties": {
+          "description": {"type": "string", "minLength": 1},
+          "max_active_piis": {},
+          "requires_product_closure_before_next_activation": {"type": "boolean"},
+          "requires_parallel_pii_policy": {"type": "boolean"},
+          "requires_isolated_validation_evidence": {"type": "boolean"},
+          "requires_ready_parallel_nodes": {"type": "boolean"},
+          "requires_manager_fanin": {"type": "boolean"},
+          "requires_conditional_verifiers": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "dag_node_statuses": {
+      "type": "array",
+      "items": {"type": "string"},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "role_modes": {
+      "type": "object",
+      "required": ["manager", "worker", "conditional_verifier"],
+      "additionalProperties": {
+        "type": "object",
+        "required": ["description", "required_outputs"],
+        "properties": {
+          "description": {"type": "string", "minLength": 1},
+          "required_outputs": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+        },
+        "additionalProperties": false
+      }
+    },
+    "conditional_verifiers": {
+      "type": "object",
+      "additionalProperties": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+    },
+    "throughput_parallel_requires": {
+      "type": "array",
+      "items": {"type": "string"},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "same_role_worker_units": {
+      "type": "object",
+      "required": ["description", "allowed_roles", "forbidden_roles", "required_fields", "stop_condition"],
+      "properties": {
+        "description": {"type": "string", "minLength": 1},
+        "allowed_roles": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "forbidden_roles": {"type": "array", "items": {"type": "string"}},
+        "required_fields": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "stop_condition": {"const": "receipt_written"}
+      },
+      "additionalProperties": false
     },
     "workflow_stages": {
       "type": "array",

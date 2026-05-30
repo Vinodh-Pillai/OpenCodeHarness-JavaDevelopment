@@ -18,7 +18,7 @@ Enable the harness to work with multiple LLM providers through endpoint abstract
 
 1. **Endpoint Schema**: Define API endpoint, auth type, model name in config
 2. **SDK Abstraction**: Wrap provider SDKs behind generic client interface
-3. **Delegation Boundary**: Only concrete implementation work may use the local implementation model; planning, review, security decisions, and acceptance stay on GPT-5.5.
+3. **Delegation Boundary**: Native/non-role planning, review, security intelligence decisions, retries, final acceptance, and post-implementation verification stay on `openai/gpt-5.5`. First-attempt CodeFactory role workers use `local-llm/Qwen/Qwen3.6-27B-FP8` for planning/review/security/test/release/runtime roles, while developer implementation uses `local-implementation/Qwen/Qwen3.6-27B-FP8`.
 4. **Retry Routing**: First attempts do not silently move CodeFactory role work to another model. A classified retry must set `retry_model_override: openai/gpt-5.5`; the override is attempt-scoped and must preserve the original CodeFactory role, task scope, route, artifacts, and acceptance criteria.
 5. **Rate Limiting**: Track per-endpoint rate limits
 

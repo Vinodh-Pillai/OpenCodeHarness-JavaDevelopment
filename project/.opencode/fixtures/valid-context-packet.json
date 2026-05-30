@@ -1,0 +1,16 @@
+{
+  "packet_id": "packet-unit-a-backend",
+  "run_id": "run-synthetic-dag",
+  "task_id": "task-unit-a-backend",
+  "role": "developer",
+  "slice_id": "slice-a",
+  "objective": "Implement backend behavior for slice-a",
+  "required_context": [".agent-runtime/runs/run-synthetic-dag/current/planning/active-cohort-plan.json"],
+  "excluded_context": ["full mission transcript"],
+  "read_scope": ["code/backend/a", "tests/backend/a"],
+  "edit_scope": ["code/backend/a"],
+  "execute_scope": ["npm test"],
+  "acceptance_criteria": ["Given synthetic input, When endpoint is called, Then result is returned"],
+  "dependencies": [],
+  "expected_receipts": ["implementation-receipt.json"]
+}

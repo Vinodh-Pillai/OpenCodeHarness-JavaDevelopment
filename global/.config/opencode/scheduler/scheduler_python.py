@@ -39,6 +39,7 @@ MAX_SPAWN_PER_POLL = constrained_int_env("CODEFACTORY_SCHEDULER_MAX_SPAWN_PER_PO
 DEFAULT_MAX_RETRIES = int(os.environ.get("CODEFACTORY_SCHEDULER_DEFAULT_MAX_RETRIES") or "10")
 SUPERVISOR_START_LEASE_SECONDS = int(os.environ.get("CODEFACTORY_SUPERVISOR_START_LEASE_SECONDS") or "180")
 MAX_LAUNCH_FAILURES = int(os.environ.get("CODEFACTORY_SCHEDULER_MAX_LAUNCH_FAILURES") or "3")
+RUN_SLOT_QUOTA = constrained_int_env("CODEFACTORY_SCHEDULER_RUN_SLOT_QUOTA", max(1, min(3, GLOBAL_CONCURRENCY)), 32)
 
 ROLE_CONCURRENCY = {
     "primary-planner": 2,
@@ -67,6 +68,42 @@ try:
 except Exception:
     pass
 ROLE_CONCURRENCY["principal-product-owner"] = min(int(ROLE_CONCURRENCY.get("principal-product-owner", 2)), 32)
+
+WORK_UNIT_METADATA_FIELDS = (
+    "cohort_id",
+    "unit_id",
+    "slice_id",
+    "node_id",
+    "dag_id",
+    "dag_node_id",
+    "pii_id",
+    "active_pii_id",
+    "priority_lane",
+    "model_pool",
+    "context_packet_path",
+    "worker_mode",
+    "work_unit_receipt_only",
+)
+EXPLICIT_WORKER_MODES = {"developer_worker", "review_worker", "test_worker"}
+PRIORITY_LANES = {"implementation", "verification", "repair", "runtime"}
+PRIORITY_LANE_RANK = {"repair": 0, "runtime": 1, "implementation": 2, "verification": 3}
+MODEL_POOL_CAPACITY = {
+    "local-implementation": constrained_int_env("CODEFACTORY_MODEL_POOL_LOCAL_IMPLEMENTATION", ROLE_CONCURRENCY.get("developer", 1), 32),
+    "local-llm/planning-review": constrained_int_env("CODEFACTORY_MODEL_POOL_LOCAL_LLM", max(1, GLOBAL_CONCURRENCY - ROLE_CONCURRENCY.get("developer", 1)), 32),
+    "openai/gpt-5.5": constrained_int_env("CODEFACTORY_MODEL_POOL_OPENAI_GPT55", max(1, min(4, GLOBAL_CONCURRENCY)), 32),
+}
+MODEL_POOL_CAPACITY_METADATA = {
+    "metadata_version": 1,
+    "recognized_work_unit_fields": list(WORK_UNIT_METADATA_FIELDS),
+    "explicit_worker_modes": sorted(EXPLICIT_WORKER_MODES),
+    "priority_lanes": {
+        "developer_worker": "implementation",
+        "review_worker": "verification",
+        "test_worker": "verification",
+        "runtime-maintainer": "runtime",
+    },
+    "model_pool_capacity": MODEL_POOL_CAPACITY,
+}
 
 ROUTE_HINT_BY_ROLE_AND_STAGE = {
     "staff-engineer": {
@@ -165,6 +202,52 @@ def next_role_hint(task):
     stage = task.get("workflow_stage") or ""
     next_stage = task.get("next_workflow_stage") or stage
     return ROUTE_HINT_BY_ROLE_AND_STAGE.get(role, {}).get(stage) or ROUTE_HINT_BY_ROLE_AND_STAGE.get(role, {}).get(next_stage) or NEXT_ROLE_BY_ROLE.get(role) or "the next role allowed by chain-of-command.json"
+
+
+def work_unit_metadata(task):
+    metadata = task.get("metadata") or {}
+    result = {field: metadata.get(field) for field in WORK_UNIT_METADATA_FIELDS if metadata.get(field) not in (None, "", [])}
+    worker_mode = result.get("worker_mode")
+    if worker_mode and worker_mode not in EXPLICIT_WORKER_MODES:
+        result["worker_mode_warning"] = f"unrecognized worker_mode {worker_mode}; expected one of {', '.join(sorted(EXPLICIT_WORKER_MODES))}"
+    return result
+
+
+def worker_mode_for(task):
+    mode = work_unit_metadata(task).get("worker_mode")
+    return mode if mode in EXPLICIT_WORKER_MODES else ""
+
+
+def priority_lane_for(task):
+    metadata = task.get("metadata") or {}
+    lane = metadata.get("priority_lane") or metadata.get("lane")
+    if lane in PRIORITY_LANES:
+        return lane
+    if metadata.get("retry_context") or metadata.get("blocked_context"):
+        return "repair"
+    mode = worker_mode_for(task)
+    if mode == "developer_worker" or task.get("role") == "developer":
+        return "implementation"
+    if mode in {"review_worker", "test_worker"} or task.get("role") in {"code-reviewer", "tester", "ui-tester", "test-lead", "security-reviewer", "database-reviewer", "integration-agent", "staff-engineer", "principal-engineer"}:
+        return "verification"
+    if task.get("role") == "runtime-maintainer":
+        return "runtime"
+    return "runtime"
+
+
+def model_pool_for(task):
+    metadata = task.get("metadata") or {}
+    retry_context = metadata.get("retry_context") if isinstance(metadata.get("retry_context"), dict) else {}
+    model = retry_context.get("model_override") or metadata.get("model_override") or metadata.get("implementation_model") or metadata.get("verification_model") or metadata.get("model_pool")
+    if model and str(model).startswith("local-implementation"):
+        return "local-implementation"
+    if model and str(model).startswith("openai/gpt-5.5"):
+        return "openai/gpt-5.5"
+    if retry_context.get("model_override") == "openai/gpt-5.5" or int(task.get("attempt") or task.get("retry_count") or 0) > 0:
+        return "openai/gpt-5.5"
+    if task.get("role") == "developer":
+        return "local-implementation"
+    return "local-llm/planning-review"
 
 
 CANONICAL_TERMINAL_ARTIFACTS = {
@@ -337,6 +420,16 @@ def worker_outbox_skeleton(task):
         skeleton["failure_class"] = "<specific failure class>"
         skeleton["failure_subclass"] = "<specific cause>"
         skeleton["required_next_owner"] = "<role that can unblock>"
+    work_unit = work_unit_metadata(task)
+    if work_unit.get("work_unit_receipt_only") is True:
+        skeleton["type"] = "result"
+        skeleton.pop("next_role", None)
+        skeleton["spawn_required"] = False
+        skeleton["status"] = "done"
+        skeleton["summary"] = "<receipt-only work-unit result; no downstream handoff>"
+        skeleton["required_action"] = "<omit; receipt-only work-unit does not spawn downstream work>"
+    if work_unit:
+        skeleton["metadata"] = {key: value for key, value in work_unit.items() if key != "worker_mode_warning"}
     return json.dumps(skeleton, indent=2)
 
 
@@ -374,6 +467,8 @@ def build_prompt(task, resolved_selected_folder):
     startup_receipt_path = selected_run_runtime_rel(task["run_id"], f"sessions/{safe_task_id}/{task['role']}.startup.json")
     metadata = task.get("metadata") or {}
     metadata = prompt_runtime_refs(task, selected_root, metadata)
+    work_unit = work_unit_metadata({**task, "metadata": metadata})
+    worker_mode = worker_mode_for({**task, "metadata": metadata})
     retry_context = metadata.get("retry_context") if isinstance(metadata.get("retry_context"), dict) else {}
     retry_model_override = retry_model_override_for(task)
     retry_summary = str(retry_context.get("summary") or "")
@@ -395,6 +490,7 @@ def build_prompt(task, resolved_selected_folder):
         "retry_context": retry_context,
         "retry_model_override": retry_model_override,
         "model_routing_policy": "codefactory_retry_gpt_5_5" if retry_model_override else "codefactory_first_attempt_role_local_model",
+        "work_unit": work_unit,
     }
     if category in {"route_only", "planning_route"}:
         return "\n".join([
@@ -406,6 +502,8 @@ def build_prompt(task, resolved_selected_folder):
             f"run_id: {task['run_id']}",
             f"selected_run_runtime_root: {selected_run_runtime_rel(task['run_id'])}",
             f"worker_outbox_path: {outbox_path}",
+            f"context_packet_path: {work_unit.get('context_packet_path') or '<none>'}",
+            f"worker_mode: {worker_mode or '<default-role-worker>'}",
             f"next_role_hint: {next_role_hint(task)}",
             f"task_packet: {json.dumps(task_packet)}",
             f"Run-scoped hard rule: write new lifecycle artifacts only under selected_run_runtime_root={selected_run_runtime_rel(task['run_id'])}. Legacy .agent-runtime/current is read-only compatibility evidence and must not appear in worker-outbox fields unless explicitly prefixed legacy-read:evidence:",
@@ -439,8 +537,11 @@ def build_prompt(task, resolved_selected_folder):
         f"role: {task['role']}",
         f"worker_runner_agent: {task['role']}",
         f"delegate_role: {task['role']}",
+        f"worker_mode: {worker_mode or '<default-role-worker>'}",
+        f"work_unit_metadata: {json.dumps(work_unit)}",
+        f"context_packet_path: {work_unit.get('context_packet_path') or '<none>'}",
         f"retry_model_override: {retry_model_override or '<none>'}",
-        "launch_contract: OpenCode is launched with --agent equal to role. The selected folder is provisioned with the CodeFactory OpenCode catalog before launch; do not act as a generic/default agent.",
+        "launch_contract: OpenCode is launched with --agent build as the runner wrapper; the bootstrap prompt, provisioned CodeFactory catalog, delegate_role, and worker_runner_agent define the exact CodeFactory role. Do not act as a generic/default agent.",
         f"selected_folder: {task.get('selected_folder')}",
         f"resolved_selected_folder: {resolved_selected_folder}",
         f"run_id: {task['run_id']}",
@@ -461,6 +562,9 @@ def build_prompt(task, resolved_selected_folder):
         f"next_role_hint: {next_role_hint(task)}",
         f"task_packet: {json.dumps(prompt_runtime_refs(task, selected_root, task_packet))}",
         *developer_retry_instructions,
+        "If context_packet_path is present, read that exact project-relative context packet immediately after the startup receipt and before broader context reads.",
+        "When worker_mode is developer_worker, review_worker, or test_worker, follow that explicit lane: developer_worker implements bounded code work, review_worker produces review evidence only, and test_worker produces validation/test evidence only.",
+        "If metadata.work_unit_receipt_only is true, this is a receipt-only work unit: write type=result, spawn_required:false, do not include next_role, do not create a downstream handoff, and stop after the receipt artifact and worker-outbox exist.",
         "Mandatory first action after reading this prompt: confirm the active persona equals role/delegate_role in startup_receipt_path JSON before any directory reads, source reads, analysis, planning, or tool calls.",
         "Materialize inputs_read as the project-relative files actually opened or inspected during this worker attempt, including handoff_packet_path and terminal_artifact_from_parent when present. Do not leave inputs_read empty; if the required input is missing, write a blocker with the missing path in inputs_read and source_citations.",
         "If handoff_packet_path is present, read that exact project-relative file next. Then read terminal_artifact_from_parent. If either file is missing or inconsistent, write a type=blocker worker-outbox and stop; do not continue from memory or search guesses.",
@@ -468,6 +572,7 @@ def build_prompt(task, resolved_selected_folder):
         "Run-scoped hard rule: .agent-runtime/current is read-only legacy fallback. It must not appear in worker-outbox fields terminal_artifact, artifacts, artifacts_created, required_action, read_scope, edit_scope, handoff_packet_path, runtime_handoff_packet_path, or source_citations except source_citations/inputs_read entries explicitly prefixed legacy-read:evidence:.",
         "The worker-outbox JSON must include role, type=handoff to continue to the next role, type=result only for true terminal product/mission closure evidence, or type=blocker for a safe stop.",
         "For type=handoff include next_role, workflow_stage, next_workflow_stage, summary, required_action, acceptance_criteria, read_scope, edit_scope, execute_scope, artifacts, and spawn_required:true unless this is a parent-return handoff.",
+        "For metadata.work_unit_receipt_only=true do not use type=handoff; use type=result with status=done or blocked and include the work-unit metadata fields cohort_id, unit_id, slice_id, node_id, context_packet_path, and worker_mode when supplied.",
         "If role=staff-engineer and next_role=developer, the worker-outbox JSON itself must include implementation_model, validation, edit_scope, and expected developer artifacts/required outputs; do not rely only on the terminal artifact for those words.",
         "Exact worker-outbox JSON skeleton to copy and fill. Keep every key unless explicitly marked omit; replace placeholders with cited facts only:",
         worker_outbox_skeleton(task),
@@ -483,24 +588,104 @@ def build_prompt(task, resolved_selected_folder):
 
 
 def active_counts(conn):
-    rows = conn.execute("select role, count(*) as count from tasks where status in ('claimed','running') group by role").fetchall()
-    role_counts = {row["role"]: int(row["count"]) for row in rows}
-    total = sum(role_counts.values())
-    return total, role_counts
+    rows = conn.execute(
+        """
+        select t.run_id,
+               t.role,
+               t.metadata as task_metadata,
+               wp.metadata as worker_metadata,
+               count(*) as count
+          from tasks t
+          left join worker_processes wp
+            on wp.task_id=t.task_id
+           and wp.worker_id=t.worker_id
+           and wp.status in ('supervisor_spawned','running')
+         where t.status in ('claimed','running','in_progress')
+          group by t.run_id, t.role, t.metadata, wp.metadata
+        """
+    ).fetchall()
+    role_counts = {}
+    lane_counts = {}
+    model_counts = {}
+    run_counts = {}
+    for row in rows:
+        worker_metadata = row.get("worker_metadata") or {}
+        task = {"role": row["role"], "metadata": row.get("task_metadata") or {}}
+        count = int(row["count"])
+        run_counts[row["run_id"]] = run_counts.get(row["run_id"], 0) + count
+        role_counts[row["role"]] = role_counts.get(row["role"], 0) + count
+        lane = priority_lane_for(task)
+        model = worker_metadata.get("model_pool") or model_pool_for(task)
+        lane_counts[lane] = lane_counts.get(lane, 0) + count
+        model_counts[model] = model_counts.get(model, 0) + count
+    total = sum(int(row["count"]) for row in rows)
+    return total, role_counts, lane_counts, model_counts, run_counts
+
+
+def utilization_snapshot(role_counts, lane_counts, model_counts, run_counts):
+    active_total = sum(int(value) for value in run_counts.values())
+    model_pools = {}
+    for pool, capacity in MODEL_POOL_CAPACITY.items():
+        active = int(model_counts.get(pool, 0))
+        capacity = int(capacity)
+        model_pools[pool] = {"active": active, "capacity": capacity, "available": max(0, capacity - active), "saturation": (active / capacity) if capacity else 0}
+    return {
+        "global": {"active": active_total, "capacity": GLOBAL_CONCURRENCY, "available": max(0, GLOBAL_CONCURRENCY - active_total)},
+        "roles": {role: {"active": int(role_counts.get(role, 0)), "capacity": int(capacity), "available": max(0, int(capacity) - int(role_counts.get(role, 0)))} for role, capacity in ROLE_CONCURRENCY.items()},
+        "lanes": lane_counts,
+        "model_pools": model_pools,
+        "runs": {run_id: {"active": int(count), "capacity": RUN_SLOT_QUOTA, "available": max(0, RUN_SLOT_QUOTA - int(count))} for run_id, count in run_counts.items()},
+        "run_slot_quota": RUN_SLOT_QUOTA,
+    }
 
 
 def fair_ready_tasks(conn, capacity):
     return conn.execute("""
         with ranked as (
-          select *, row_number() over (partition by role order by created_at) as role_rank
-          from tasks
-          where status in ('ready','retrying')
-            and spawn_required=true
-            and coalesce((metadata->>'launch_not_before')::timestamptz, '-infinity'::timestamptz) <= now()
-            and coalesce(metadata->'blocked_context'->>'failure_class','') <> 'invalid_handoff_artifact'
+          select tasks.*,
+                  coalesce(cohort_capacity.active_count, 0) as cohort_active_count,
+                  cohort_capacity.max_parallel as cohort_max_parallel,
+                  cohort_capacity.cohort_id as scheduler_cohort_id,
+                  (select count(*)::int from tasks active where active.run_id=tasks.run_id and active.status in ('claimed','running','in_progress')) as run_active_count,
+                 case
+                   when coalesce(metadata->>'priority_lane', metadata->>'lane')='repair' or metadata ? 'retry_context' or metadata ? 'blocked_context' then 0
+                   when coalesce(metadata->>'priority_lane', metadata->>'lane')='runtime' or role='runtime-maintainer' then 1
+                   when coalesce(metadata->>'priority_lane', metadata->>'lane')='implementation' or role='developer' or metadata->>'worker_mode'='developer_worker' then 2
+                   else 3
+                  end as lane_rank,
+                  row_number() over (
+                    partition by run_id
+                    order by created_at
+                  ) as run_fairness_rank,
+                  row_number() over (
+                   partition by role,
+                     coalesce(metadata->>'cohort_id',''),
+                     coalesce(metadata->>'dag_id', metadata->>'dag_node_id', metadata->>'node_id',''),
+                     coalesce(metadata->>'active_pii_id', metadata->>'pii_id',''),
+                     coalesce(metadata->>'priority_lane', metadata->>'lane','')
+                   order by created_at
+                  ) as fairness_rank
+            from tasks
+            left join lateral (
+              select ac.cohort_id, ac.max_parallel,
+                     (select count(*)::int from tasks active
+                      where active.run_id=tasks.run_id
+                        and active.status in ('claimed','running','in_progress')
+                        and (active.metadata->>'cohort_id'=ac.cohort_id or ac.node_ids ? coalesce(active.metadata->>'node_id',''))) as active_count
+              from active_cohorts ac
+              where ac.run_id=tasks.run_id and ac.status in ('active','running','verifying')
+                and (ac.cohort_id=tasks.metadata->>'cohort_id' or ac.node_ids ? coalesce(tasks.metadata->>'node_id',''))
+              order by ac.started_at
+              limit 1
+            ) cohort_capacity on true
+           where status in ('ready','retrying')
+             and spawn_required=true
+             and coalesce((metadata->>'launch_not_before')::timestamptz, '-infinity'::timestamptz) <= now()
+             and coalesce(metadata->'blocked_context'->>'failure_class','') <> 'invalid_handoff_artifact'
+             and (cohort_capacity.max_parallel is null or cohort_capacity.active_count < cohort_capacity.max_parallel)
         )
         select * from ranked
-        order by role_rank, created_at
+        order by lane_rank, run_fairness_rank, run_active_count, fairness_rank, created_at
         limit %s
     """, [max(capacity * 3, capacity)]).fetchall()
 
@@ -602,6 +787,9 @@ def spawn_worker(conn, task):
     task = dict(reserved)
     conn.execute("insert into task_locks(lock_id, run_id, task_id, agent_role, worker_id, claim_id, selected_folder, canonical_scope, status, lease_expires_at, heartbeat_at, recovery_owner) values (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,'active',now()+(%s::text || ' seconds')::interval,now(),%s) on conflict do nothing", [f"lock-{task['task_id']}", task["run_id"], task["task_id"], task["role"], worker_id, claim_id, task["selected_folder"], json.dumps({"read_scope": task.get("read_scope") or [], "edit_scope": task.get("edit_scope") or [], "execute_scope": task.get("execute_scope") or [], "canonical_edit_scope": candidate_edit_scope}), str(SUPERVISOR_START_LEASE_SECONDS), task.get("parent_task_id") or task.get("role")])
     metadata = task.get("metadata") or {}
+    work_unit = work_unit_metadata(task)
+    lane = priority_lane_for(task)
+    model_pool = model_pool_for(task)
     retry_context = metadata.get("retry_context") if isinstance(metadata.get("retry_context"), dict) else {}
     retry_model_override = retry_model_override_for(task)
     worker_cwd = resolve_selected_folder(task["selected_folder"])
@@ -626,7 +814,7 @@ def spawn_worker(conn, task):
     if retry_model_override:
         argv.extend(["--model", retry_model_override])
     prompt_relative = prompt_path.relative_to(task_runtime).as_posix()
-    conn.execute("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, command, status, heartbeat_at, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,'supervisor_spawned',now(),%s::jsonb) on conflict (worker_id) do update set status='supervisor_spawned', heartbeat_at=now(), metadata=excluded.metadata", [worker_id, task["run_id"], task["task_id"], task["role"], task["selected_folder"], json.dumps(argv), json.dumps({"heartbeat_owner": "worker_supervisor_python", "supervisor_pid": None, "prompt_path": prompt_relative, "prompt_file": str(prompt_path), "resolved_selected_folder": str(worker_cwd), "runtime_root": str(task_runtime), "visioner_task_id": task.get("visioner_task_id"), "iteration": task.get("iteration") or 1})])
+    conn.execute("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, command, status, heartbeat_at, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,'supervisor_spawned',now(),%s::jsonb) on conflict (worker_id) do update set status='supervisor_spawned', heartbeat_at=now(), metadata=excluded.metadata", [worker_id, task["run_id"], task["task_id"], task["role"], task["selected_folder"], json.dumps(argv), json.dumps({"heartbeat_owner": "worker_supervisor_python", "supervisor_pid": None, "prompt_path": prompt_relative, "prompt_file": str(prompt_path), "resolved_selected_folder": str(worker_cwd), "runtime_root": str(task_runtime), "visioner_task_id": task.get("visioner_task_id"), "iteration": task.get("iteration") or 1, "work_unit": work_unit, "priority_lane": lane, "model_pool": model_pool})])
     env = {**os.environ, "CODEFACTORY_SELECTED_FOLDER": str(worker_cwd), "CODEFACTORY_RUN_ID": task["run_id"]}
     if retry_model_override:
         env["CODEFACTORY_WORKER_MODEL_OVERRIDE"] = retry_model_override
@@ -679,24 +867,44 @@ def reap_stale(conn):
 
 def poll_once():
     with connect() as conn:
-        conn.execute("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ('agent-orchestrator','running',now(),now(),%s,%s::jsonb,%s::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [GLOBAL_CONCURRENCY, json.dumps(ROLE_CONCURRENCY), json.dumps({"poll_seconds": POLL_SECONDS, "implementation": "python", "source_of_truth": "postgres", "max_spawn_per_poll": MAX_SPAWN_PER_POLL})])
+        conn.execute("insert into scheduler_state(scheduler_id, status, last_poll_at, heartbeat_at, global_concurrency, role_concurrency, metadata, updated_at) values ('agent-orchestrator','running',now(),now(),%s,%s::jsonb,%s::jsonb,now()) on conflict (scheduler_id) do update set status='running', last_poll_at=now(), heartbeat_at=now(), global_concurrency=excluded.global_concurrency, role_concurrency=excluded.role_concurrency, metadata=excluded.metadata, updated_at=now()", [GLOBAL_CONCURRENCY, json.dumps(ROLE_CONCURRENCY), json.dumps({"poll_seconds": POLL_SECONDS, "implementation": "python", "source_of_truth": "postgres", "max_spawn_per_poll": MAX_SPAWN_PER_POLL, "work_unit_metadata": MODEL_POOL_CAPACITY_METADATA})])
         reap_stale(conn)
-        total, roles = active_counts(conn)
+        total, roles, lanes, models, runs = active_counts(conn)
         capacity = max(0, GLOBAL_CONCURRENCY - total)
         spawned = []
         if capacity:
             tasks = fair_ready_tasks(conn, min(MAX_SPAWN_PER_POLL, capacity))
+            cohort_launches = {}
             for task in tasks:
                 role = task["role"]
+                lane = priority_lane_for(task)
+                model_pool = model_pool_for(task)
+                cohort_id = task.get("scheduler_cohort_id") or (task.get("metadata") or {}).get("cohort_id")
+                cohort_max = task.get("cohort_max_parallel")
+                run_id = task.get("run_id")
+                if cohort_id and cohort_max is not None:
+                    cohort_active = int(task.get("cohort_active_count") or 0) + cohort_launches.get(cohort_id, 0)
+                    if cohort_active >= int(cohort_max):
+                        continue
                 if roles.get(role, 0) >= int(ROLE_CONCURRENCY.get(role, 1)):
+                    continue
+                if runs.get(run_id, 0) >= RUN_SLOT_QUOTA and any(count < RUN_SLOT_QUOTA for count in runs.values()):
+                    continue
+                if models.get(model_pool, 0) >= int(MODEL_POOL_CAPACITY.get(model_pool, GLOBAL_CONCURRENCY)):
                     continue
                 result = spawn_worker(conn, dict(task))
                 if result:
                     spawned.append(result)
                     roles[role] = roles.get(role, 0) + 1
+                    lanes[lane] = lanes.get(lane, 0) + 1
+                    models[model_pool] = models.get(model_pool, 0) + 1
+                    runs[run_id] = runs.get(run_id, 0) + 1
+                    if cohort_id:
+                        cohort_launches[cohort_id] = cohort_launches.get(cohort_id, 0) + 1
                     total += 1
                     if len(spawned) >= MAX_SPAWN_PER_POLL or total >= GLOBAL_CONCURRENCY:
                         break
+        conn.execute("update scheduler_state set metadata=coalesce(metadata,'{}'::jsonb) || %s::jsonb, updated_at=now() where scheduler_id='agent-orchestrator'", [json.dumps({"capacity_utilization": utilization_snapshot(roles, lanes, models, runs), "fairness": {"run_slot_quota": RUN_SLOT_QUOTA, "policy": "round_robin_per_run_with_soft_slot_quota"}})])
         conn.commit()
         return spawned
 
@@ -708,7 +916,8 @@ def main():
     while True:
         try:
             spawned = poll_once()
-            log.write_text(log.read_text(encoding="utf-8") + f"[scheduler_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} spawned={len(spawned)}\n" if log.exists() else f"[scheduler_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} spawned={len(spawned)}\n", encoding="utf-8")
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(f"[scheduler_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} spawned={len(spawned)}\n")
         except Exception as error:
             with log.open("a", encoding="utf-8") as handle:
                 handle.write(f"[scheduler_python] {time.strftime('%Y-%m-%dT%H:%M:%S')} error={error}\n")

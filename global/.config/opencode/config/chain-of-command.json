@@ -21,6 +21,160 @@
     "runtime-maintainer",
     "interactive-agent"
   ],
+  "delivery_modes": {
+    "incremental_pii": {
+      "description": "Default mode. Activate one vertical slice or PII at a time, close it with evidence, then refresh the backlog.",
+      "max_active_piis": 1,
+      "requires_product_closure_before_next_activation": true
+    },
+    "parallel_pii_cohorts": {
+      "description": "Throughput mode. Activate a bounded cohort of independent vertical slices only when dependency, edit-scope, validation, and runtime-state isolation are proven.",
+      "max_active_piis": "bounded_by_parallel_pii_policy",
+      "requires_parallel_pii_policy": true,
+      "requires_isolated_validation_evidence": true
+    },
+    "throughput_parallel": {
+      "description": "DAG throughput mode. Principal Planner and Principal Engineer fan out ready independent vertical-slice DAG nodes, managers coordinate fan-in, and workers produce receipt-only node evidence.",
+      "requires_ready_parallel_nodes": true,
+      "requires_manager_fanin": true,
+      "requires_conditional_verifiers": true
+    }
+  },
+  "dag_node_statuses": [
+    "provisional",
+    "blocked",
+    "waiting_on_completed_dependency",
+    "waiting_on_started_sibling",
+    "ready_parallel",
+    "queued",
+    "claimed",
+    "running",
+    "fan_in_pending",
+    "verifier_pending",
+    "done",
+    "rejected",
+    "cancelled"
+  ],
+  "role_modes": {
+    "manager": {
+      "description": "Owns DAG/node selection, safe fan-out, worker receipt fan-in, conflict resolution, and one downstream handoff.",
+      "required_outputs": [
+        "cohort_or_node_plan",
+        "ready_parallel_node_list",
+        "worker_unit_packets",
+        "fanin_rollup",
+        "next_handoff_or_blocker"
+      ]
+    },
+    "worker": {
+      "description": "Executes one bounded same-role worker unit and writes a receipt. Workers do not activate new DAG nodes or hand off downstream.",
+      "required_outputs": [
+        "worker_unit_receipt",
+        "evidence_paths",
+        "changed_files_or_files_reviewed",
+        "validation_or_review_result",
+        "recommended_manager_action"
+      ]
+    },
+    "conditional_verifier": {
+      "description": "Runs only when node risk, touched surface, or artifacts require specialist verification before fan-in can close.",
+      "required_outputs": [
+        "verifier_receipt",
+        "approved_or_rejected_status",
+        "required_fixes_or_risks"
+      ]
+    }
+  },
+  "conditional_verifiers": {
+    "security-reviewer": [
+      "auth_or_permissions_changed",
+      "secret_or_credential_surface_touched",
+      "dependency_or_supply_chain_changed",
+      "file_io_or_browser_automation_changed",
+      "deployment_surface_changed"
+    ],
+    "database-reviewer": [
+      "schema_or_migration_changed",
+      "query_plan_or_index_risk",
+      "transaction_or_locking_changed",
+      "data_retention_or_pii_changed"
+    ],
+    "integration-agent": [
+      "api_contract_changed",
+      "event_contract_changed",
+      "openapi_or_schema_changed",
+      "cross_service_boundary_changed"
+    ],
+    "release-agent": [
+      "dockerfile_or_compose_changed",
+      "kubernetes_manifest_changed",
+      "runtime_config_or_startup_changed"
+    ],
+    "ui-tester": [
+      "user_visible_ui_changed",
+      "accessibility_or_responsive_behavior_changed"
+    ]
+  },
+  "throughput_parallel_requires": [
+    "same_run_id_and_selected_folder",
+    "explicit_delivery_mode_throughput_parallel_or_parallel_pii_cohorts",
+    "ready_parallel_dag_node_status",
+    "no_dependency_conflict",
+    "no_overlapping_edit_scope",
+    "isolated_validation_evidence_paths",
+    "no_shared_mutable_runtime_state",
+    "bounded_worker_unit_packet",
+    "manager_fanin_owner",
+    "conditional_verifier_policy_applied",
+    "postgres_enqueue_and_claim_authority"
+  ],
+  "same_role_worker_units": {
+    "description": "Throughput-mode worker units are same-role shards with DAG node metadata and receipt-only completion.",
+    "allowed_roles": [
+      "primary-planner",
+      "principal-product-owner",
+      "principal-planner",
+      "principal-engineer",
+      "product-owner",
+      "staff-engineer",
+      "developer",
+      "code-reviewer",
+      "tester",
+      "ui-tester",
+      "test-lead",
+      "security-reviewer",
+      "database-reviewer",
+      "integration-agent",
+      "runtime-maintainer",
+      "release-agent"
+    ],
+    "forbidden_roles": [
+      "visioner",
+      "pir-initiator",
+      "interactive-agent"
+    ],
+    "required_fields": [
+      "run_id",
+      "cohort_id",
+      "dag_node_id",
+      "dag_node_status",
+      "parent_task_id",
+      "worker_unit_id",
+      "agent",
+      "role_mode",
+      "objective",
+      "read_scope",
+      "edit_scope",
+      "execute_scope",
+      "dependency_inputs",
+      "expected_outputs",
+      "conditional_verifiers",
+      "merge_owner",
+      "no_downstream_handoff",
+      "stop_condition"
+    ],
+    "stop_condition": "receipt_written"
+  },
   "allowed_handoffs": {
     "visioner": [
       "primary-planner"
@@ -450,9 +604,7 @@
     "scope",
     "expectations",
     "artifact_paths",
-    "acceptance_criteria"
-  ],
-  "suggested_handoff_fields": [
+    "acceptance_criteria",
     "contracts",
     "happy_paths",
     "edge_cases",
@@ -462,6 +614,7 @@
     "validation_evidence",
     "retry_metadata"
   ],
+  "suggested_handoff_fields": [],
   "same_role_sharding": {
     "shard_capable_roles": [
       "primary-planner",
@@ -552,8 +705,8 @@
     "primary_planner_skips_principal_product_owner",
     "principal_planner_skips_principal_engineer_team_design",
     "pir_initiator_plans_or_designs",
-    "developer_uses_model_other_than_local_ram",
-    "planning_or_validation_uses_local_ram",
+    "developer_uses_model_other_than_local_implementation_qwen",
+    "planning_or_validation_uses_local_implementation_qwen",
     "implementation_agent_approves_own_work",
     "tester_closes_product_acceptance",
     "runtime_maintainer_makes_product_architecture_security_or_release_decision",
@@ -566,7 +719,7 @@
     "pir_initiator_run_receipt",
     "product_owner_story_receipt",
     "staff_engineer_lld_receipt",
-    "developer_ram_implementation_receipt",
+    "developer_local_implementation_qwen_receipt",
     "staff_engineer_implementation_review_receipt",
     "code_review_receipt",
     "functional_test_receipt",
@@ -574,8 +727,9 @@
     "product_owner_closure_receipt"
   ],
   "model_responsibilities": {
-    "planning_and_validation": "gpt-5.5",
-    "implementation": "gpt-5.5 actual model; compatibility label only: local-implementation/Ram"
+    "planning_and_validation": "openai/gpt-5.5",
+    "implementation": "local-implementation/Qwen/Qwen3.6-27B-FP8",
+    "retry_and_final_verification": "openai/gpt-5.5"
   },
   "native_subagent_context_preservation": {
     "delegate_first_units": [

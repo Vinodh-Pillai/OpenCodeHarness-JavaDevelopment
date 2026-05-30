@@ -85,6 +85,16 @@ REQUIREMENT_SOURCE_PATHS = (
 # as file paths.
 DEFAULT_LAUNCHER_TEMPLATE = "{opencode_executable} run --agent build --dir {resolved_selected_folder} --format json Read-the-attached-CodeFactory-worker-bootstrap-file-and-follow-it-exactly --file {prompt_file}"
 LAUNCHER_TEMPLATE = os.environ.get("CODEFACTORY_OPENCODE_WORKER_COMMAND") or DEFAULT_LAUNCHER_TEMPLATE
+WORK_UNIT_METADATA_FIELDS = (
+    "cohort_id",
+    "unit_id",
+    "slice_id",
+    "node_id",
+    "context_packet_path",
+    "worker_mode",
+    "work_unit_receipt_only",
+)
+EXPLICIT_WORKER_MODES = {"developer_worker", "review_worker", "test_worker"}
 
 
 def connect():
@@ -180,6 +190,34 @@ def normalize_artifact_text(value):
     if text.startswith("selected-folder:"):
         text = text[len("selected-folder:"):]
     return text.lstrip("/")
+
+
+def work_unit_metadata_from_claim(claim_info, payload=None):
+    payload = payload or {}
+    claim_metadata = claim_info.get("metadata") or {}
+    payload_metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    result = {}
+    for field in WORK_UNIT_METADATA_FIELDS:
+        value = payload_metadata.get(field, claim_metadata.get(field))
+        if value not in (None, "", []):
+            result[field] = value
+    return result
+
+
+def is_work_unit_receipt_only(claim_info, payload=None):
+    return work_unit_metadata_from_claim(claim_info, payload).get("work_unit_receipt_only") is True
+
+
+def update_dag_work_unit_state_for_task(conn, claim_info, task_id, status, summary=""):
+    metadata = claim_info.get("metadata") or {}
+    work_unit = work_unit_metadata_from_claim(claim_info)
+    work_unit_id = work_unit.get("unit_id") or metadata.get("work_unit_id") or metadata.get("unit_id")
+    node_id = work_unit.get("node_id") or metadata.get("node_id")
+    mapped_status = "done" if status == "done" else "blocked" if status == "blocked" else "failed" if status == "failed" else status
+    failure_payload = {"failure_task_id": task_id, "failure_summary": summary, "failure_status": mapped_status}
+    conn.execute("update work_units set status=%s, metadata=case when %s in ('blocked','failed') then metadata || %s::jsonb else metadata end, updated_at=now() where task_id=%s or work_unit_id=coalesce(%s, work_unit_id)", [mapped_status, mapped_status, json.dumps(failure_payload), task_id, work_unit_id])
+    conn.execute("update dag_nodes set status=%s, dependency_state=case when %s in ('blocked','failed') then 'blocked' else dependency_state end, metadata=case when %s in ('blocked','failed') then metadata || %s::jsonb else metadata end, updated_at=now() where task_id=%s or node_id=coalesce(%s, node_id) or work_unit_id=coalesce(%s, work_unit_id)", [mapped_status, mapped_status, mapped_status, json.dumps(failure_payload), task_id, node_id, work_unit_id])
+    conn.execute("update active_cohorts ac set status=case when exists (select 1 from dag_nodes n where n.dag_id=ac.dag_id and ac.node_ids ? n.node_id and n.status in ('blocked','failed')) then 'blocked' when not exists (select 1 from dag_nodes n where n.dag_id=ac.dag_id and ac.node_ids ? n.node_id and n.status not in ('done','closed','skipped')) then 'closed' else ac.status end, completed_at=case when status <> 'closed' and not exists (select 1 from dag_nodes n where n.dag_id=ac.dag_id and ac.node_ids ? n.node_id and n.status not in ('done','closed','skipped')) then now() else completed_at end, updated_at=now() where ac.run_id=%s and (ac.node_ids ? coalesce(%s, '') or (coalesce(jsonb_array_length(ac.node_ids), 0)=0 and ac.metadata->>'cohort_id'=%s))", [claim_info.get("run_id"), node_id, metadata.get("cohort_id")])
 
 
 def extract_active_pii_id(claim_info, payload=None):
@@ -397,8 +435,6 @@ def archive_stale_outbox(args, runtime: Path, claim_id: str):
     for file in [
         runtime / "worker-outbox" / f"{stem}.json",
         selected_runtime_root(args) / "worker-outbox" / f"{stem}.json",
-        legacy_selected_runtime_root(args) / "worker-outbox" / f"{stem}.json",
-        Path(args.worker_cwd) / "worker-outbox" / f"{stem}.json",
     ]:
         if not file.exists():
             continue
@@ -567,7 +603,7 @@ def git_status_tail(worker_cwd: str):
         return {"available": False, "summary": "git executable not found", "changed_files": []}
     try:
         completed = subprocess.run(
-            [git, "-C", worker_cwd, "status", "--short", "--", "projects/eligibility-service", ".agent-runtime/current/developer"],
+            [git, "-C", worker_cwd, "status", "--short", "--", ".agent-runtime/runs", ".agent-dag/current", "product", "planning", "engineering", "developer", "tests", "docs"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -650,9 +686,11 @@ def claim(conn, args, runtime: Path):
     conn.execute("update handoffs set lifecycle_status='claimed', claimed_at=now() where task_id=%s and lifecycle_status='pending'", [args.task_id])
     stem = safe_artifact_stem(args.task_id)
     archive_stale_outbox(args, runtime, claim_id)
-    session_payload = {"task_id": args.task_id, "canonical_task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "delegate_role": args.role, "active_persona": args.role, "selected_folder": args.selected_folder, "resolved_selected_folder": args.worker_cwd, "status": "running", "claim_id": claim_id, "worker_id": args.worker_id, "session_id": session_id, "attempt": row["attempt"], "heartbeat_owner": "worker_supervisor_python", "source_of_truth": "postgres"}
+    work_unit = work_unit_metadata_from_claim(row)
+    session_payload = {"task_id": args.task_id, "canonical_task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "delegate_role": args.role, "active_persona": args.role, "selected_folder": args.selected_folder, "resolved_selected_folder": args.worker_cwd, "status": "running", "claim_id": claim_id, "worker_id": args.worker_id, "session_id": session_id, "attempt": row["attempt"], "heartbeat_owner": "worker_supervisor_python", "source_of_truth": "postgres", "work_unit": work_unit}
     selected_outbox_rel = selected_runtime_rel(args, f"worker-outbox/{stem}.json")
-    startup_payload = {"task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "delegate_role": args.role, "active_persona": args.role, "persona_matches_role": True, "launch_agent_arg": args.role, "status": "started", "selected_run_runtime_root": selected_runtime_rel(args), "worker_outbox_path": selected_outbox_rel, "stop_condition": "worker_outbox_handoff_result_or_blocker", "created_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    stop_condition = "worker_outbox_result_or_blocker_receipt_only" if is_work_unit_receipt_only(row) else "worker_outbox_handoff_result_or_blocker"
+    startup_payload = {"task_id": args.task_id, "run_id": row["run_id"], "role": args.role, "delegate_role": args.role, "active_persona": args.role, "persona_matches_role": True, "launch_agent_arg": "build", "launch_contract": "build runner wrapper with delegate_role carrying the CodeFactory role", "status": "started", "selected_run_runtime_root": selected_runtime_rel(args), "worker_outbox_path": selected_outbox_rel, "stop_condition": stop_condition, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "work_unit": work_unit}
     session_path = runtime / "sessions" / stem / f"{args.role}.json"
     startup_path = runtime / "sessions" / stem / f"{args.role}.startup.json"
     selected_session_path = selected_runtime_root(args) / "sessions" / stem / f"{args.role}.json"
@@ -662,7 +700,7 @@ def claim(conn, args, runtime: Path):
     write_json(selected_session_path, session_payload)
     write_json(selected_startup_path, startup_payload)
     with open(args.prompt_file, "a", encoding="utf-8") as handle:
-        handle.write(f"\nworker_runtime_context:\nsession_id: {session_id}\nworker_id: {args.worker_id}\nselected_run_runtime_root: {selected_runtime_rel(args)}\nworker_outbox_path: {selected_outbox_rel}\nRun-scoped selected runtime: write all new lifecycle artifacts only under selected_run_runtime_root. .agent-runtime/current is read-only legacy fallback and must not appear in worker-outbox write/lifecycle fields; legacy read evidence must be explicitly prefixed legacy-read:evidence:.\nArtifact-first rule: write the startup receipt before analysis; write the worker-outbox handoff/result/blocker before exit.\nSupervisor owns heartbeat, lease extension, progress detection, and PostgreSQL mutation. Do not call heartbeat tools.\n")
+        handle.write(f"\nworker_runtime_context:\nsession_id: {session_id}\nworker_id: {args.worker_id}\nselected_run_runtime_root: {selected_runtime_rel(args)}\nworker_outbox_path: {selected_outbox_rel}\nwork_unit_metadata: {json.dumps(work_unit)}\ncontext_packet_path: {work_unit.get('context_packet_path') or '<none>'}\nworker_mode: {work_unit.get('worker_mode') or '<default-role-worker>'}\nRun-scoped selected runtime: write all new lifecycle artifacts only under selected_run_runtime_root. .agent-runtime/current is read-only legacy fallback and must not appear in worker-outbox write/lifecycle fields; legacy read evidence must be explicitly prefixed legacy-read:evidence:.\nArtifact-first rule: write the startup receipt before analysis; write the worker-outbox handoff/result/blocker before exit.\nSupervisor owns heartbeat, lease extension, progress detection, and PostgreSQL mutation. Do not call heartbeat tools.\n")
     conn.commit()
     return dict(row), claim_id, session_id
 
@@ -672,7 +710,8 @@ def heartbeat(conn, args, claim_id, session_id, runtime: Path, child_pid=None):
     conn.execute("update task_attempts set heartbeat_at=now() where task_id=%s and claim_id=%s", [args.task_id, claim_id])
     conn.execute("update task_locks set heartbeat_at=now(), lease_expires_at=now()+(%s::text || ' seconds')::interval where task_id=%s and claim_id=%s and status='active'", [str(LEASE_SECONDS), args.task_id, claim_id])
     safe_worker = safe_artifact_stem(args.worker_id)
-    metadata = {"heartbeat_owner": "worker_supervisor_python", "supervisor_pid": os.getpid(), "child_pid": child_pid, "resolved_selected_folder": args.worker_cwd, "runtime_root": str(runtime), "selected_run_runtime_root": selected_runtime_rel(args), "prompt_file": str(Path(args.prompt_file).resolve()), "stdout_log": f"scheduler/logs/{safe_worker}.stdout.log", "stderr_log": f"scheduler/logs/{safe_worker}.stderr.log", "chat_log": f"scheduler/logs/{safe_worker}.chat.log", "worker_outbox_path": selected_runtime_rel(args, f"worker-outbox/{safe_artifact_stem(args.task_id)}.json")}
+    claim_row = conn.execute("select metadata from tasks where task_id=%s limit 1", [args.task_id]).fetchone() or {}
+    metadata = {"heartbeat_owner": "worker_supervisor_python", "supervisor_pid": os.getpid(), "child_pid": child_pid, "resolved_selected_folder": args.worker_cwd, "runtime_root": str(runtime), "selected_run_runtime_root": selected_runtime_rel(args), "prompt_file": str(Path(args.prompt_file).resolve()), "stdout_log": f"scheduler/logs/{safe_worker}.stdout.log", "stderr_log": f"scheduler/logs/{safe_worker}.stderr.log", "chat_log": f"scheduler/logs/{safe_worker}.chat.log", "worker_outbox_path": selected_runtime_rel(args, f"worker-outbox/{safe_artifact_stem(args.task_id)}.json"), "work_unit": work_unit_metadata_from_claim(claim_row)}
     conn.execute("insert into worker_processes(worker_id, run_id, task_id, role, selected_folder, pid, command, status, heartbeat_at, metadata) values (%s,%s,%s,%s,%s,%s,%s::jsonb,'running',now(),%s::jsonb) on conflict (worker_id) do update set heartbeat_at=now(), pid=excluded.pid, status='running', metadata=excluded.metadata", [args.worker_id, args.run_id, args.task_id, args.role, args.selected_folder or args.worker_cwd, child_pid or os.getpid(), json.dumps(split_launcher(args)), json.dumps(metadata)])
     conn.commit()
 
@@ -693,7 +732,6 @@ def read_outbox(runtime: Path, task_id, worker_cwd=None, run_id=None):
     if worker_cwd:
         for mirror in [
             Path(worker_cwd) / ".agent-runtime" / "runs" / safe_name(run_id) / "current" / "worker-outbox" / f"{safe_artifact_stem(task_id)}.json",
-            Path(worker_cwd) / "worker-outbox" / f"{safe_artifact_stem(task_id)}.json",
         ]:
             if not mirror.exists():
                 continue
@@ -707,7 +745,7 @@ def read_outbox(runtime: Path, task_id, worker_cwd=None, run_id=None):
             file.parent.mkdir(parents=True, exist_ok=True)
             payload = json.loads(legacy.read_text(encoding="utf-8"))
             if isinstance(payload, dict):
-                payload["__legacy_worker_outbox_path"] = f".agent-runtime/current/worker-outbox/{safe_artifact_stem(task_id)}.json"
+                payload["__legacy_worker_outbox_path"] = f"legacy-read:evidence:.agent-runtime/current/worker-outbox/{safe_artifact_stem(task_id)}.json"
             write_json(file, payload)
             return payload, file
     return None, file
@@ -716,11 +754,6 @@ def read_outbox(runtime: Path, task_id, worker_cwd=None, run_id=None):
 def clear_stale_outbox(runtime: Path, task_id, worker_cwd=None):
     stem = safe_artifact_stem(task_id)
     paths = [runtime / "worker-outbox" / f"{stem}.json"]
-    if worker_cwd:
-        paths.extend([
-            Path(worker_cwd) / ".agent-runtime" / "current" / "worker-outbox" / f"{stem}.json",
-            Path(worker_cwd) / "worker-outbox" / f"{stem}.json",
-        ])
     for path in paths:
         try:
             path.unlink(missing_ok=True)
@@ -731,6 +764,130 @@ def clear_stale_outbox(runtime: Path, task_id, worker_cwd=None):
 
 def normalize_list(value):
     return value if isinstance(value, list) else []
+
+
+SUPPORTED_FANIN_POLICIES = {"all_required_pass_optional_high_severity_blocks", "all_required_pass", "manual_fanin_required"}
+DEFAULT_FANIN_POLICY = "all_required_pass_optional_high_severity_blocks"
+
+
+def normalize_fanin_policy(value):
+    policy = str(value or DEFAULT_FANIN_POLICY).strip().lower().replace("-", "_")
+    aliases = {
+        "all_required": "all_required_pass",
+        "required_only": "all_required_pass",
+        "manual": "manual_fanin_required",
+        "manual_required": "manual_fanin_required",
+        "all_required_pass_optional_blocks": "all_required_pass_optional_high_severity_blocks",
+    }
+    policy = aliases.get(policy, policy)
+    if policy not in SUPPORTED_FANIN_POLICIES:
+        raise RuntimeError(f"unsupported fanin_policy: {value}")
+    return policy
+
+
+def json_value(value, fallback=None):
+    if isinstance(value, (dict, list)):
+        return value
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except Exception:
+            return fallback
+    return fallback
+
+
+def has_high_severity_finding(findings):
+    for finding in findings or []:
+        if isinstance(finding, dict) and str(finding.get("severity") or "").lower() in {"critical", "high", "blocker"}:
+            return True
+    return False
+
+
+def normalize_verifier_verdict(value):
+    raw = str(value or "pass").lower()
+    if raw in {"done", "approved", "passed", "pass"}:
+        return "pass"
+    if raw in {"blocked", "cancelled"}:
+        return "blocked"
+    if raw in {"review", "changes_required", "rejected", "failed", "fail"}:
+        return "changes_required"
+    return raw
+
+
+def defect_findings_from_receipts(receipts):
+    defects = []
+    for receipt in receipts:
+        verdict = normalize_verifier_verdict(receipt.get("verdict"))
+        findings = json_value(receipt.get("findings"), []) or []
+        if verdict in {"blocked", "changes_required", "failed", "fail"} and not findings:
+            defects.append({"role": receipt.get("role"), "receipt_id": receipt.get("receipt_id"), "severity": "medium", "summary": f"{receipt.get('role')} verifier returned {verdict}"})
+        for finding in findings:
+            if isinstance(finding, dict):
+                defects.append({"role": receipt.get("role"), "receipt_id": receipt.get("receipt_id"), **finding})
+            else:
+                defects.append({"role": receipt.get("role"), "receipt_id": receipt.get("receipt_id"), "severity": "medium", "summary": str(finding)})
+    return defects
+
+
+def write_verification_defect_packet(conn, cohort, fanin_id, defects):
+    if not defects:
+        return None
+    metadata = json_value(cohort.get("metadata"), {}) or {}
+    packet_id = f"defects-{fanin_id}"
+    packet_metadata = {"source_fanin": fanin_id, "source_task_id": cohort["source_task_id"], "cohort_id": cohort["cohort_id"], "fix_scope": "developer", "validation_required": json_value(cohort.get("required_verifiers"), []) or []}
+    row = conn.execute("insert into merged_defect_packets(packet_id, run_id, dag_id, source_rollup_id, status, defects, target_role, metadata) values (%s,%s,%s,%s,'open',%s::jsonb,'developer',%s::jsonb) on conflict (packet_id) do update set defects=excluded.defects, status='open', target_role='developer', metadata=merged_defect_packets.metadata || excluded.metadata returning *", [packet_id, cohort["run_id"], metadata.get("dag_id"), fanin_id, json.dumps(defects), json.dumps(packet_metadata)]).fetchone()
+    return dict(row)
+
+
+def auto_fanin_verification_cohort(conn, cohort_id):
+    cohort = conn.execute("select * from verification_cohorts where cohort_id=%s", [cohort_id]).fetchone()
+    if not cohort:
+        return None
+    receipts = conn.execute("select * from verifier_receipts where cohort_id=%s", [cohort_id]).fetchall()
+    required = json_value(cohort.get("required_verifiers"), []) or []
+    optional = json_value(cohort.get("optional_verifiers"), []) or json_value(cohort.get("conditional_verifiers"), []) or []
+    receipt_roles = {row["role"] for row in receipts}
+    missing = [role for role in required if role not in receipt_roles]
+    if missing:
+        return None
+    required_receipts = [row for row in receipts if row["role"] in required]
+    optional_receipts = [row for row in receipts if row["role"] in optional]
+    required_verdicts = [normalize_verifier_verdict(row["verdict"]) for row in required_receipts]
+    fanin_policy = normalize_fanin_policy(cohort.get("fanin_policy"))
+    if fanin_policy == "manual_fanin_required":
+        return None
+    optional_high_blockers = [] if fanin_policy == "all_required_pass" else [row for row in optional_receipts if normalize_verifier_verdict(row["verdict"]) == "blocked" or has_high_severity_finding(json_value(row.get("findings"), []) or [])]
+    verdict = "blocked" if any(v == "blocked" for v in required_verdicts) or optional_high_blockers else "changes_required" if any(v in {"changes_required", "failed", "fail"} for v in required_verdicts) else "pass"
+    fanin_id = f"fanin-{cohort_id}"
+    defects = defect_findings_from_receipts([row for row in receipts if row["verdict"] != "pass"] + optional_high_blockers)
+    defect_packet = write_verification_defect_packet(conn, cohort, fanin_id, defects) if defects else None
+    metadata = {"auto_fanin": True, "source": "worker_supervisor_python", "fanin_policy": fanin_policy, "source_task_transition_ready": verdict == "pass", "defect_packet_id": defect_packet.get("packet_id") if defect_packet else None}
+    blocking_findings = {"missing_required_verifiers": missing, "optional_high_severity_blockers": [row["receipt_id"] for row in optional_high_blockers]}
+    fanin = conn.execute("insert into verification_fanin_receipts(fanin_id, cohort_id, run_id, source_task_id, verdict, verifier_receipts, blocking_findings, merged_fix_packet, metadata) values (%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s::jsonb) on conflict (fanin_id) do update set verdict=excluded.verdict, verifier_receipts=excluded.verifier_receipts, blocking_findings=excluded.blocking_findings, merged_fix_packet=excluded.merged_fix_packet, metadata=verification_fanin_receipts.metadata || excluded.metadata returning *", [fanin_id, cohort_id, cohort["run_id"], cohort["source_task_id"], verdict, json.dumps([row["receipt_id"] for row in receipts]), json.dumps(blocking_findings), defect_packet.get("packet_id") if defect_packet else None, json.dumps(metadata)]).fetchone()
+    conn.execute("update verification_cohorts set status=%s, updated_at=now() where cohort_id=%s", [verdict, cohort_id])
+    return {**dict(fanin), "defect_packet": defect_packet}
+
+
+def record_verifier_receipt_from_worker_output(conn, args, claim_info, payload, artifacts):
+    metadata = claim_info.get("metadata") or {}
+    payload_metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    cohort_id = payload.get("cohort_id") or payload_metadata.get("verification_cohort_id") or payload_metadata.get("cohort_id") or metadata.get("verification_cohort_id") or metadata.get("cohort_id")
+    if not cohort_id:
+        return None
+    cohort = conn.execute("select * from verification_cohorts where cohort_id=%s", [cohort_id]).fetchone()
+    if not cohort:
+        return None
+    role = payload.get("role") or args.role
+    allowed_roles = set((json_value(cohort.get("required_verifiers"), []) or []) + (json_value(cohort.get("optional_verifiers"), []) or []) + (json_value(cohort.get("conditional_verifiers"), []) or []))
+    if allowed_roles and role not in allowed_roles:
+        return None
+    verdict = normalize_verifier_verdict(payload.get("verdict") or payload.get("status") or "pass")
+    receipt_id = payload.get("receipt_id") or f"receipt-{cohort_id}-{role}"
+    evidence = normalize_list(payload.get("evidence")) + normalize_list(payload.get("artifacts")) + artifacts[:1]
+    findings = normalize_list(payload.get("findings"))
+    receipt = conn.execute("insert into verifier_receipts(receipt_id, cohort_id, run_id, task_id, role, verdict, evidence, findings, metadata) values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb) on conflict (cohort_id, role) do update set receipt_id=excluded.receipt_id, task_id=excluded.task_id, verdict=excluded.verdict, evidence=excluded.evidence, findings=excluded.findings, metadata=verifier_receipts.metadata || excluded.metadata returning *", [receipt_id, cohort_id, claim_info["run_id"], args.task_id, role, verdict, json.dumps(evidence), json.dumps(findings), json.dumps({"source": "worker_supervisor_python", "worker_outbox": artifacts[0] if artifacts else None, **payload_metadata})]).fetchone()
+    fanin = auto_fanin_verification_cohort(conn, cohort_id)
+    return {"receipt_id": receipt["receipt_id"], "cohort_id": cohort_id, "auto_fanin": dict(fanin) if fanin else None}
 
 
 def validate_handoff_artifacts(payload, args, claim_info):
@@ -787,6 +944,8 @@ def require_no_legacy_worker_outbox_write_fields(payload):
 
 
 def require_canonical_terminal_artifact(payload, args, claim_info):
+    if is_work_unit_receipt_only(claim_info, payload):
+        return
     expected = canonical_terminal_artifact(args, claim_info, payload)
     if not expected:
         return
@@ -871,6 +1030,10 @@ def write_handoff_packet(args, claim_info, task_id, next_role, workflow_stage, n
     }
     if isinstance(payload.get("metadata"), dict):
         packet["metadata"] = authoritative_runtime_value(args, payload.get("metadata"))
+    work_unit = work_unit_metadata_from_claim(claim_info, payload)
+    if work_unit:
+        packet.setdefault("metadata", {})
+        packet["metadata"].update(authoritative_runtime_value(args, work_unit))
     for key in ("source_citations", "inputs_read", "terminal_artifact"):
         packet[key] = authoritative_runtime_value(args, packet.get(key))
     require_authoritative_runtime_artifacts(args, packet)
@@ -887,6 +1050,8 @@ def validate_substantive_outbox(payload, args, claim_info, file: Path):
         return
     require_no_legacy_worker_outbox_write_fields(payload)
     metadata = claim_info.get("metadata") or {}
+    if is_work_unit_receipt_only(claim_info, payload) and payload.get("type") == "handoff":
+        raise RuntimeError("receipt-only work-unit must use type=result or type=blocker; downstream handoff is not allowed")
     if metadata.get("route_only") is True or payload.get("route_only") is True or (payload.get("metadata") or {}).get("route_only") is True:
         raise RuntimeError("route_only is allowed only for initial visioner -> primary-planner intake routing")
     payload_metadata = payload.get("metadata") or {}
@@ -929,7 +1094,7 @@ def validate_substantive_outbox(payload, args, claim_info, file: Path):
     substantive_artifacts = artifacts_created + (artifacts if transport_recovery_only else [])
     if all(item == outbox_rel or item.startswith("worker-outbox/") for item in substantive_artifacts):
         raise RuntimeError("artifacts_created must include a substantive role artifact outside worker-outbox")
-    if not any(item.startswith(SUBSTANTIVE_ARTIFACT_ROOTS) for item in substantive_artifacts):
+    if not is_work_unit_receipt_only(claim_info, payload) and not any(item.startswith(SUBSTANTIVE_ARTIFACT_ROOTS) for item in substantive_artifacts):
         raise RuntimeError("artifacts_created must include a role-owned planning/product/engineering/developer/test artifact")
     require_canonical_terminal_artifact(payload, args, claim_info)
     if not selected_artifact_exists(terminal_artifact, args):
@@ -1123,8 +1288,9 @@ def block_invalid_outbox(conn, args, claim_info, claim_id, session_id, reason, p
     conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, bounded_logs, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,now(),%s,%s,%s::jsonb) on conflict do nothing", [f"failure-{args.task_id}-{int(time.time()*1000)}", claim_info["run_id"], args.task_id, claim_info.get("attempt") or 0, failure_class, summary, summary, blocker_payload["recommended_strategy"], json.dumps(artifacts)])
     blocked_context = {"failure_class": failure_class, "failure_subclass": failure_subclass, "workflow_stage": claim_info.get("workflow_stage"), "next_workflow_stage": claim_info.get("next_workflow_stage"), "summary": summary, "required_next_owner": "runtime-maintainer", "terminal_artifact": blocker_rel, "selected_folder_terminal_artifact": f"selected-folder:{selected_blocker_rel}", "no_approval_synthesized": True, "deterministic_invalid_outbox": True, "schema_rejection_reason": reason, "original_blocker_cause": blocker_payload["original_blocker_cause"]}
     conn.execute("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, max_retries=least(max_retries, attempt), metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s and claim_id=%s", [json.dumps(blocked_context), args.task_id, claim_id])
+    update_dag_work_unit_state_for_task(conn, claim_info, args.task_id, "blocked", summary)
     conn.execute("update task_attempts set status='blocked', finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [json.dumps(artifacts), summary, args.task_id, claim_id])
-    conn.execute("update worker_processes set status='invalid_outbox_rejected', stopped_at=now(), exit_code=1, metadata=coalesce(metadata,'{}'::jsonb) || %s::jsonb where worker_id=%s", [json.dumps({"fallback_outbox": artifacts[0], "selected_folder_fallback_outbox": artifacts[1], "selected_folder_log": artifacts[2]}), args.worker_id])
+    conn.execute("update worker_processes set status='invalid_outbox_rejected', stopped_at=now(), exit_code=1, metadata=coalesce(metadata,'{}'::jsonb) || %s::jsonb where worker_id=%s", [json.dumps({"fallback_outbox": artifacts[0], "selected_folder_fallback_outbox": artifacts[1], "selected_folder_log": artifacts[4]}), args.worker_id])
     conn.execute("update handoffs set lifecycle_status='failed', completed_at=now() where task_id=%s and lifecycle_status='claimed'", [args.task_id])
     conn.execute("update task_locks set status='released' where task_id=%s and claim_id=%s and status='active'", [args.task_id, claim_id])
     conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'worker_outbox_rejected',%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, json.dumps({"status": "blocked", "summary": summary, "failure_class": failure_class, "failure_subclass": failure_subclass, "deterministic_invalid_outbox": True, "artifacts": artifacts})])
@@ -1344,6 +1510,96 @@ def write_deterministic_route_outbox(args, claim_info):
     return payload, outbox_path
 
 
+def verifier_units_for_role(plan, role):
+    units = []
+    if not isinstance(plan, dict):
+        return units
+    for key in ("review_units", "test_units", "ui_units", "integration_units", "database_units", "security_units", "release_units"):
+        for unit in plan.get(key) or []:
+            if isinstance(unit, dict) and unit.get("role") == role:
+                units.append(unit)
+    return units
+
+
+def verifier_roles_from_plan(plan):
+    roles = []
+    if not isinstance(plan, dict):
+        return roles
+    for key in ("required_verifiers", "verifiers"):
+        roles.extend(dedupe_strings(plan.get(key)))
+    for key in ("review_units", "test_units", "ui_units", "integration_units", "database_units", "security_units", "release_units"):
+        for unit in plan.get(key) or []:
+            if isinstance(unit, dict):
+                roles.extend(dedupe_strings([unit.get("role")]))
+            elif isinstance(unit, str):
+                roles.extend(dedupe_strings([unit]))
+    return dedupe_strings(roles)
+
+
+def developer_verification_plan_from_claim(claim_info, payload):
+    metadata = claim_info.get("metadata") or {}
+    payload_metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    plan = payload_metadata.get("verification_plan") or payload_metadata.get("verification") or payload_metadata.get("verificationPlan") or metadata.get("verification_plan") or metadata.get("verification") or metadata.get("verificationPlan")
+    return plan if isinstance(plan, dict) else None
+
+
+def require_developer_verification_plan(args, claim_info, payload, status):
+    if args.role == "developer" and status == "done" and not developer_verification_plan_from_claim(claim_info, payload):
+        raise RuntimeError("developer completion requires verification_plan before implementation can advance to verification or closed")
+
+
+def require_developer_handoff_verification_plan(args, claim_info, payload, next_role):
+    if args.role == "developer" and payload.get("type") == "handoff" and next_role in {"staff-engineer", "code-reviewer", "tester", "ui-tester"} and not developer_verification_plan_from_claim(claim_info, payload):
+        raise RuntimeError("developer handoff to staff-engineer requires verification_plan before implementation can advance")
+
+
+def should_fanout_developer_verification(args, payload, status=None):
+    if args.role != "developer":
+        return False
+    if payload.get("type") == "handoff":
+        return payload.get("next_role") in {"staff-engineer", "code-reviewer", "tester", "ui-tester"}
+    return (status or payload.get("status") or "done") == "done"
+
+
+def fanout_verification_from_worker_completion(conn, args, claim_info, payload):
+    if args.role != "developer":
+        return None
+    status = payload.get("status") or "done"
+    if status != "done":
+        return None
+    plan = developer_verification_plan_from_claim(claim_info, payload)
+    if not plan:
+        return None
+    metadata = claim_info.get("metadata") or {}
+    payload_metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    merged_metadata = {**metadata, **payload_metadata}
+    run_id = plan.get("run_id") or merged_metadata.get("run_id") or claim_info.get("run_id")
+    slice_id = plan.get("slice_id") or merged_metadata.get("slice_id") or merged_metadata.get("slice") or args.task_id
+    cohort_id = plan.get("cohort_id") or merged_metadata.get("verification_cohort_id") or merged_metadata.get("cohort_id") or f"verify-{run_id}-{slice_id}"
+    required = dedupe_strings(plan.get("required_verifiers") or merged_metadata.get("required_verifiers") or verifier_roles_from_plan(plan))
+    optional = dedupe_strings(plan.get("optional_verifiers") or plan.get("conditional_verifiers") or merged_metadata.get("conditional_verifiers"))
+    if not run_id or not cohort_id or not required:
+        raise RuntimeError("developer verification_plan must include run_id/cohort_id context and at least one verifier role")
+    existing = conn.execute("select * from verification_cohorts where cohort_id=%s", [cohort_id]).fetchone()
+    if existing and json_value(existing.get("fanout_task_ids"), []):
+        return {"cohort_id": cohort_id, "fanout_task_ids": json_value(existing.get("fanout_task_ids"), []) or [], "already_fanned_out": True}
+    cohort_metadata = {"slice_id": slice_id, "source": "developer_completion", "verification_plan": plan, **{key: value for key, value in merged_metadata.items() if key in {"dag_id", "pii_id", "work_unit_id"}}}
+    fanin_policy = normalize_fanin_policy(plan.get("fanin_policy") or merged_metadata.get("fanin_policy"))
+    conn.execute("insert into verification_cohorts(cohort_id, run_id, source_task_id, status, required_verifiers, optional_verifiers, conditional_verifiers, fanin_policy, metadata) values (%s,%s,%s,'pending',%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb) on conflict (cohort_id) do update set required_verifiers=excluded.required_verifiers, optional_verifiers=excluded.optional_verifiers, conditional_verifiers=excluded.conditional_verifiers, fanin_policy=excluded.fanin_policy, metadata=verification_cohorts.metadata || excluded.metadata, updated_at=now()", [cohort_id, run_id, args.task_id, json.dumps(required), json.dumps(optional), json.dumps(plan.get("conditional_verifiers") or optional), fanin_policy, json.dumps(cohort_metadata)])
+    fanout_task_ids = []
+    for role in required:
+        verifier_task_id = f"{args.task_id}-verify-{safe_name(role)}"
+        verifier_metadata = {"source_of_truth": "postgres", "task_category": "verification", "verification_cohort_id": cohort_id, "source_task_id": args.task_id, "slice_id": slice_id, "verification_plan": plan, "verification_units": verifier_units_for_role(plan, role)}
+        required_action = f"Verify developer completion for source task {args.task_id} in cohort {cohort_id}; record verifier receipt for role {role}."
+        acceptance = plan.get("acceptance_criteria") or plan.get("closure_requirements") or [f"Given developer completion {args.task_id} when {role} verification finishes then a verifier receipt is recorded for cohort {cohort_id}."]
+        conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,true) on conflict (task_id) do update set status='ready', parent_task_id=excluded.parent_task_id, role=excluded.role, required_action=excluded.required_action, acceptance_criteria=excluded.acceptance_criteria, metadata=excluded.metadata, updated_at=now()", [verifier_task_id, run_id, args.task_id, claim_info.get("visioner_task_id"), claim_info.get("iteration") or 1, role, args.selected_folder or args.worker_cwd, "implementation", "verification_fanin", json.dumps(plan.get("read_scope") or []), json.dumps([]), json.dumps(plan.get("execute_scope") or []), required_action, json.dumps(acceptance), int(plan.get("max_retries") or 3), json.dumps(verifier_metadata)])
+        conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'verification_task_enqueued',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, verifier_task_id, json.dumps({"cohort_id": cohort_id, "source_task_id": args.task_id, "role": role})])
+        fanout_task_ids.append(verifier_task_id)
+    conn.execute("update verification_cohorts set status='fanout_pending', fanout_task_ids=%s::jsonb, updated_at=now() where cohort_id=%s", [json.dumps(fanout_task_ids), cohort_id])
+    conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'verification_cohort_fanned_out',%s::jsonb)", [f"evt-{uuid.uuid4()}", run_id, args.task_id, json.dumps({"cohort_id": cohort_id, "fanout_task_ids": fanout_task_ids, "source": "worker_supervisor_python"})])
+    return {"cohort_id": cohort_id, "fanout_task_ids": fanout_task_ids, "already_fanned_out": False}
+
+
 def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: Path):
     if not payload:
         return False
@@ -1354,13 +1610,17 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
     validate_principal_review_verdict(payload, claim_info, args.role)
     validate_substantive_outbox(payload, args, claim_info, file)
     artifacts = [file.relative_to(run_runtime_root(args.run_id)).as_posix()] + normalize_list(payload.get("artifacts"))
+    work_unit = work_unit_metadata_from_claim(claim_info, payload)
     if kind == "handoff":
+        if is_work_unit_receipt_only(claim_info, payload):
+            raise RuntimeError("receipt-only work-unit cannot create downstream handoff")
         next_role = payload.get("next_role")
         if not next_role:
             next_role = infer_unambiguous_next_role(args, claim_info)
             if not next_role:
                 raise RuntimeError("worker-outbox handoff missing next_role")
             payload["next_role"] = next_role
+        require_developer_handoff_verification_plan(args, claim_info, payload, next_role)
         validate_handoff_artifacts(payload, args, claim_info)
         task_id = payload.get("task_id")
         if not task_id or task_id == args.task_id:
@@ -1371,7 +1631,7 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
         next_workflow_stage = payload.get("next_workflow_stage") or workflow_stage
         spawn_required = payload.get("spawn_required") is not False
         handoff_id, packet_rel, selected_packet_rel, packet = write_handoff_packet(args, claim_info, task_id, next_role, workflow_stage, next_workflow_stage, spawn_required, payload, artifacts, file)
-        metadata = {"source_of_truth": "postgres", "worker_outbox": artifacts[0], "handoff_id": handoff_id, "handoff_packet_path": selected_packet_rel, "runtime_handoff_packet_path": packet_rel, "terminal_artifact": packet["terminal_artifact"], "artifacts_created": packet["artifacts_created"], "inputs_read": packet["inputs_read"], "source_citations": packet["source_citations"], "delegated_by": args.role, **(payload.get("metadata") or {})}
+        metadata = {"source_of_truth": "postgres", "worker_outbox": artifacts[0], "handoff_id": handoff_id, "handoff_packet_path": selected_packet_rel, "runtime_handoff_packet_path": packet_rel, "terminal_artifact": packet["terminal_artifact"], "artifacts_created": packet["artifacts_created"], "inputs_read": packet["inputs_read"], "source_citations": packet["source_citations"], "delegated_by": args.role, **work_unit, **(payload.get("metadata") or {})}
         # spawn_required:false is a parent-return resume, not a new child task.
         if not spawn_required:
             parent_task_id = claim_info.get("parent_task_id") or payload.get("parent_task_id")
@@ -1431,19 +1691,40 @@ def handle_outbox(conn, args, claim_info, claim_id, session_id, payload, file: P
             metadata["retry_model_override"] = str(metadata.get("retry_model_override") or "openai/gpt-5.5")
             metadata.setdefault("retry_context", {"summary": "retry override inferred from worker handoff", "model_override": metadata["retry_model_override"]})
         required_action = f"Read handoff_packet_path={selected_packet_rel} first. Then read terminal_artifact={packet['terminal_artifact']}. {packet['required_action']}"
+        verification_fanout = fanout_verification_from_worker_completion(conn, args, claim_info, payload) if should_fanout_developer_verification(args, payload) else None
+        if verification_fanout:
+            metadata["verification_fanout"] = verification_fanout
+        fanin_passed = None
+        if verification_fanout:
+            fanin_passed = conn.execute("select 1 from verification_fanin_receipts where cohort_id=%s and verdict='pass' limit 1", [verification_fanout["cohort_id"]]).fetchone()
+        if verification_fanout and not fanin_passed:
+            gated_handoff = {"next_task_id": task_id, "next_role": next_role, "workflow_stage": workflow_stage, "next_workflow_stage": next_workflow_stage, "handoff_packet_path": selected_packet_rel, "runtime_handoff_packet_path": packet_rel, "terminal_artifact": packet["terminal_artifact"], "required_action": required_action, "acceptance_criteria": acceptance, "spawn_required": spawn_required}
+            conn.execute("update verification_cohorts set metadata=metadata || %s::jsonb, updated_at=now() where cohort_id=%s", [json.dumps({"gated_direct_handoff": gated_handoff, "developer_handoff_gated_until_fanin": True}), verification_fanout["cohort_id"]])
+            conn.execute("update tasks set status='handoff', updated_at=now() where task_id=%s and claim_id=%s", [args.task_id, claim_id])
+            conn.execute("update task_attempts set status='handoff', finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [json.dumps(artifacts), payload.get("summary") or "developer handoff gated until verification fan-in", args.task_id, claim_id])
+            conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'developer_handoff_gated_until_verification_fanin',%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, json.dumps({"next_task_id": task_id, "next_role": next_role, "verification_fanout": verification_fanout})])
+            conn.execute("update worker_processes set status='stopped', stopped_at=now(), exit_code=0 where worker_id=%s", [args.worker_id])
+            conn.execute("update handoffs set lifecycle_status='processed', completed_at=now() where task_id=%s and lifecycle_status='claimed'", [args.task_id])
+            conn.execute("update task_locks set status='released' where task_id=%s and claim_id=%s and status='active'", [args.task_id, claim_id])
+            conn.commit()
+            return True
         conn.execute("insert into tasks(task_id, run_id, parent_task_id, visioner_task_id, iteration, role, selected_folder, status, workflow_stage, next_workflow_stage, read_scope, edit_scope, execute_scope, required_action, acceptance_criteria, max_retries, metadata, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'ready',%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s,%s::jsonb,%s) on conflict (task_id) do update set status=case when tasks.status in ('ready','retrying') then 'ready' else tasks.status end, metadata=tasks.metadata || excluded.metadata, required_action=excluded.required_action, updated_at=now()", [task_id, claim_info["run_id"], args.task_id, claim_info.get("visioner_task_id"), claim_info.get("iteration") or 1, next_role, args.selected_folder or args.worker_cwd, workflow_stage, next_workflow_stage, json.dumps(packet["read_scope"]), json.dumps(packet["edit_scope"]), json.dumps(packet["execute_scope"]), required_action, json.dumps(acceptance), int(payload.get("max_retries") or claim_info.get("max_retries") or 10), json.dumps(metadata), spawn_required])
         pending_payload = {**authoritative_runtime_value(args, payload), "from_agent": args.role, "to_agent": next_role, "task_id": task_id, "parent_task_id": args.task_id, "run_id": claim_info["run_id"], "spawn_required": spawn_required, "handoff_packet_path": selected_packet_rel, "runtime_handoff_packet_path": packet_rel, "terminal_artifact": packet["terminal_artifact"], "artifacts": packet["artifacts"], "artifacts_created": packet["artifacts_created"], "inputs_read": packet["inputs_read"], "source_citations": packet["source_citations"], "read_scope": packet["read_scope"], "edit_scope": packet["edit_scope"]}
         conn.execute("insert into handoffs(handoff_id, run_id, task_id, visioner_task_id, iteration, from_agent, to_agent, lifecycle_status, workflow_stage, next_workflow_stage, payload, spawn_required) values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s::jsonb,%s) on conflict (handoff_id) do update set lifecycle_status=case when handoffs.lifecycle_status in ('pending','claimed') then handoffs.lifecycle_status else excluded.lifecycle_status end, payload=excluded.payload, spawn_required=excluded.spawn_required", [handoff_id, claim_info["run_id"], task_id, claim_info.get("visioner_task_id"), claim_info.get("iteration") or 1, args.role, next_role, workflow_stage, next_workflow_stage, json.dumps(pending_payload), spawn_required])
         conn.execute("update tasks set status='handoff', updated_at=now() where task_id=%s and claim_id=%s", [args.task_id, claim_id])
         conn.execute("update task_attempts set status='handoff', finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [json.dumps(artifacts), payload.get("summary") or "worker-outbox handoff accepted", args.task_id, claim_id])
-        conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'worker_outbox_handoff',%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, json.dumps({"next_task_id": task_id, "next_role": next_role})])
+        conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'worker_outbox_handoff',%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, json.dumps({"next_task_id": task_id, "next_role": next_role, "verification_fanout": verification_fanout})])
     elif kind in {"result", "blocker"}:
         status = "blocked" if kind == "blocker" else payload.get("status") or "done"
         if status not in {"done", "review", "blocked", "failed", "cancelled"}:
             status = "done"
+        require_developer_verification_plan(args, claim_info, payload, status)
+        verification_fanout = fanout_verification_from_worker_completion(conn, args, claim_info, payload) if should_fanout_developer_verification(args, payload, status) else None
         conn.execute("update tasks set status=%s, claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, updated_at=now() where task_id=%s and claim_id=%s", [status, args.task_id, claim_id])
+        update_dag_work_unit_state_for_task(conn, claim_info, args.task_id, status, payload.get("summary") or "worker-outbox result accepted")
+        verifier_receipt = record_verifier_receipt_from_worker_output(conn, args, claim_info, payload, artifacts)
         conn.execute("update task_attempts set status=%s, finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [status, json.dumps(artifacts), payload.get("summary") or "worker-outbox result accepted", args.task_id, claim_id])
-        conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'worker_outbox_result',%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, json.dumps({"status": status, "summary": payload.get("summary") or ""})])
+        conn.execute("insert into task_events(event_id, run_id, task_id, event_type, payload) values (%s,%s,%s,'worker_outbox_result',%s::jsonb)", [f"evt-{uuid.uuid4()}", claim_info["run_id"], args.task_id, json.dumps({"status": status, "summary": payload.get("summary") or "", "work_unit": work_unit, "receipt_only": is_work_unit_receipt_only(claim_info, payload), "verifier_receipt": verifier_receipt, "verification_fanout": verification_fanout})])
     else:
         raise RuntimeError(f"unsupported worker-outbox type: {kind}")
     conn.execute("update worker_processes set status='stopped', stopped_at=now(), exit_code=0 where worker_id=%s", [args.worker_id])
@@ -1514,7 +1795,7 @@ def mark_missing(conn, args, claim_info, claim_id, session_id, summary):
     blocked_context = {"failure_class": failure_class, "failure_subclass": failure_subclass, "workflow_stage": claim_info.get("workflow_stage"), "next_workflow_stage": claim_info.get("next_workflow_stage"), "summary": terminal_summary, "required_next_owner": required_next_owner, "terminal_artifact": blocker_rel, "selected_folder_terminal_artifact": f"selected-folder:{selected_blocker_rel}", "no_approval_synthesized": True, "code_changes_detected": code_changes_detected, "diagnostics": {"stdout_log": diagnostics.get("stdout_log"), "stderr_log": diagnostics.get("stderr_log"), "chat_log": diagnostics.get("chat_log"), "opencode_json": diagnostics.get("opencode_json"), "git_status": diagnostics.get("git_status")}}
     conn.execute("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s and claim_id=%s", [json.dumps(blocked_context), args.task_id, claim_id])
     conn.execute("update task_attempts set status='blocked', finished_at=now(), artifacts=%s::jsonb, bounded_logs=%s where task_id=%s and claim_id=%s", [json.dumps(artifacts), terminal_summary, args.task_id, claim_id])
-    conn.execute("update worker_processes set status='exited_without_terminal_result', stopped_at=now(), exit_code=1, metadata=coalesce(metadata,'{}'::jsonb) || %s::jsonb where worker_id=%s", [json.dumps({"fallback_outbox": artifacts[0], "selected_folder_fallback_outbox": artifacts[1], "selected_folder_log": artifacts[2], "diagnostics": {"stdout_log": diagnostics.get("stdout_log"), "stderr_log": diagnostics.get("stderr_log"), "chat_log": diagnostics.get("chat_log"), "opencode_json": diagnostics.get("opencode_json"), "git_status": diagnostics.get("git_status")}}), args.worker_id])
+    conn.execute("update worker_processes set status='exited_without_terminal_result', stopped_at=now(), exit_code=1, metadata=coalesce(metadata,'{}'::jsonb) || %s::jsonb where worker_id=%s", [json.dumps({"fallback_outbox": artifacts[0], "selected_folder_fallback_outbox": artifacts[2], "selected_folder_log": artifacts[4], "diagnostics": {"stdout_log": diagnostics.get("stdout_log"), "stderr_log": diagnostics.get("stderr_log"), "chat_log": diagnostics.get("chat_log"), "opencode_json": diagnostics.get("opencode_json"), "git_status": diagnostics.get("git_status")}}), args.worker_id])
     conn.execute("update handoffs set lifecycle_status='failed', completed_at=now() where task_id=%s and lifecycle_status='claimed'", [args.task_id])
     conn.execute("update task_locks set status='released' where task_id=%s and claim_id=%s and status='active'", [args.task_id, claim_id])
     event_type = "principal_review_no_verdict_blocker" if principal_review_blocked else "worker_outbox_fallback_blocker"

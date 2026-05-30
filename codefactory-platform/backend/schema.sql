@@ -138,6 +138,7 @@ alter table tasks add column if not exists spawn_required boolean not null defau
 alter table tasks add column if not exists spawned_at timestamptz;
 
 create index if not exists idx_tasks_role_status on tasks(role, status);
+create index if not exists idx_tasks_run_status on tasks(run_id, status);
 create index if not exists idx_tasks_lease on tasks(lease_expires_at) where status in ('claimed', 'running');
 create index if not exists idx_tasks_visioner_iteration on tasks(visioner_task_id, iteration);
 create index if not exists idx_tasks_ready_spawn_order on tasks(status, spawn_required, created_at) where status in ('ready', 'retrying') and spawn_required = true;
@@ -267,6 +268,8 @@ create table if not exists verification_cohorts (
   metadata jsonb not null default '{}'::jsonb
 );
 
+alter table verification_cohorts add column if not exists fanout_task_ids jsonb not null default '[]'::jsonb;
+
 create table if not exists verifier_receipts (
   receipt_id text primary key,
   cohort_id text not null references verification_cohorts(cohort_id) on delete cascade,
@@ -328,8 +331,11 @@ create table if not exists parent_return_locks (
   status text not null default 'active',
   lease_expires_at timestamptz,
   heartbeat_at timestamptz not null default now(),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
+
+alter table parent_return_locks add column if not exists updated_at timestamptz not null default now();
 
 create unique index if not exists idx_parent_return_active_scope on parent_return_locks(parent_task_id, workflow_stage, artifact_path) where status = 'active';
 
@@ -367,3 +373,131 @@ create table if not exists scheduler_state (
   metadata jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
+
+create table if not exists delivery_dags (
+  dag_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  pii_id text,
+  status text not null default 'planned',
+  selected_folder text not null,
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists dag_nodes (
+  node_id text primary key,
+  dag_id text not null references delivery_dags(dag_id) on delete cascade,
+  run_id text not null references runs(run_id) on delete cascade,
+  task_id text,
+  work_unit_id text,
+  role text not null,
+  status text not null default 'planned',
+  dependency_state text not null default 'waiting_on_activation_gate',
+  read_scope jsonb not null default '[]'::jsonb,
+  edit_scope jsonb not null default '[]'::jsonb,
+  execute_scope jsonb not null default '[]'::jsonb,
+  acceptance_criteria jsonb not null default '[]'::jsonb,
+  context_packet_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists dag_edges (
+  edge_id text primary key,
+  dag_id text not null references delivery_dags(dag_id) on delete cascade,
+  run_id text not null references runs(run_id) on delete cascade,
+  from_node_id text not null references dag_nodes(node_id) on delete cascade,
+  to_node_id text not null references dag_nodes(node_id) on delete cascade,
+  edge_type text not null default 'blocks',
+  created_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists active_cohorts (
+  cohort_id text primary key,
+  dag_id text not null references delivery_dags(dag_id) on delete cascade,
+  run_id text not null references runs(run_id) on delete cascade,
+  status text not null default 'active',
+  node_ids jsonb not null default '[]'::jsonb,
+  max_parallel integer not null default 1,
+  started_at timestamptz not null default now(),
+  completed_at timestamptz,
+  updated_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+alter table active_cohorts add column if not exists updated_at timestamptz not null default now();
+
+create table if not exists work_units (
+  work_unit_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  dag_id text references delivery_dags(dag_id) on delete cascade,
+  node_id text,
+  task_id text,
+  role text not null,
+  status text not null default 'planned',
+  selected_folder text not null,
+  required_action text not null default '',
+  read_scope jsonb not null default '[]'::jsonb,
+  edit_scope jsonb not null default '[]'::jsonb,
+  execute_scope jsonb not null default '[]'::jsonb,
+  acceptance_criteria jsonb not null default '[]'::jsonb,
+  context_packet_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists context_packets (
+  context_packet_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  dag_id text references delivery_dags(dag_id) on delete cascade,
+  work_unit_id text,
+  task_id text,
+  packet_type text not null default 'work_unit_context',
+  payload jsonb not null default '{}'::jsonb,
+  artifact_paths jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists swarm_rollups (
+  rollup_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  dag_id text references delivery_dags(dag_id) on delete cascade,
+  cohort_id text,
+  verdict text not null default 'pending',
+  node_receipts jsonb not null default '[]'::jsonb,
+  blockers jsonb not null default '[]'::jsonb,
+  merged_output jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create table if not exists merged_defect_packets (
+  packet_id text primary key,
+  run_id text not null references runs(run_id) on delete cascade,
+  dag_id text references delivery_dags(dag_id) on delete cascade,
+  source_rollup_id text,
+  status text not null default 'open',
+  defects jsonb not null default '[]'::jsonb,
+  target_role text,
+  created_at timestamptz not null default now(),
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create index if not exists idx_delivery_dags_run_status on delivery_dags(run_id, status);
+create index if not exists idx_dag_nodes_dag_status on dag_nodes(dag_id, status, dependency_state);
+create index if not exists idx_dag_edges_to_node on dag_edges(dag_id, to_node_id);
+create index if not exists idx_active_cohorts_run_status on active_cohorts(run_id, status);
+create index if not exists idx_work_units_run_status on work_units(run_id, status);
+create index if not exists idx_work_units_task_id on work_units(task_id);
+create index if not exists idx_work_units_node_status on work_units(node_id, status);
+create index if not exists idx_dag_nodes_task_id on dag_nodes(task_id);
+create index if not exists idx_dag_nodes_work_unit_id on dag_nodes(work_unit_id);
+create index if not exists idx_context_packets_run on context_packets(run_id, created_at desc);
+create index if not exists idx_swarm_rollups_run on swarm_rollups(run_id, created_at desc);
+create index if not exists idx_merged_defect_packets_run_status on merged_defect_packets(run_id, status);

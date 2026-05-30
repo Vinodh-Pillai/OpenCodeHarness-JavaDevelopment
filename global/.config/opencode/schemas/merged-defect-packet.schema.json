@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Merged Defect Packet",
+  "type": "object",
+  "required": ["run_id", "source_fanin", "defects", "fix_scope", "validation_required"],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1 },
+    "source_fanin": { "type": "string", "minLength": 1 },
+    "defects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["defect_id", "severity", "source_role", "file_refs", "repro_steps", "expected", "actual", "recommended_owner"],
+        "properties": {
+          "defect_id": { "type": "string", "minLength": 1 },
+          "severity": { "enum": ["blocker", "major", "minor"] },
+          "source_role": { "type": "string", "minLength": 1 },
+          "file_refs": { "type": "array" },
+          "repro_steps": { "type": "array" },
+          "expected": { "type": "string" },
+          "actual": { "type": "string" },
+          "recommended_owner": { "const": "developer" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "fix_scope": { "type": "array" },
+    "validation_required": { "type": "array" }
+  },
+  "additionalProperties": true
+}

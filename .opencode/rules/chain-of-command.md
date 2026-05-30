@@ -2,14 +2,15 @@
 
 ## Purpose
 
-The harness must enforce strict delegation with an executable role graph, workflow-stage state machine, required handoff contract, and closure gates. Agent prompts are advisory only; `cf_orchestrator_*`, `cf_run_matrix_*`, schemas, and validation are the enforcement boundary.
+The harness must enforce strict delegation with an executable role graph, workflow-stage state machine, required handoff contract, and closure gates. Agent prompts are advisory only; PostgreSQL-backed runtime APIs, `cf_orchestrator_*`, schemas, and validation are the enforcement boundary. `cf_run_matrix_*` tools are compatibility fallback only and must not be treated as the primary runtime mutation path.
 
 ## Model Responsibility
 
-- Default interactive/native OpenCode plan/build sessions, non-CodeFactory-role work, CodeFactory role work, concrete implementation, retries, and final verification use `openai/gpt-5.5`.
-- Concrete implementation remains owned only through developer agents and must return to independent GPT-5.5 review before acceptance.
-- Developer implementation packets must include `implementation_model: openai/gpt-5.5` and `verification_model: openai/gpt-5.5`; retry overrides must preserve the original task scope, route, artifacts, and acceptance criteria.
-- Compatibility label `Developer(Ram local implementation)` names the developer implementation stage only; it does not override the GPT-5.5-only model routing above.
+- Default interactive/native OpenCode plan/build sessions and non-CodeFactory-role work use `openai/gpt-5.5`.
+- First-attempt CodeFactory planning, review, test, release, and runtime roles use `local-llm/Qwen/Qwen3.6-27B-FP8`; first-attempt developer implementation uses `local-implementation/Qwen/Qwen3.6-27B-FP8`.
+- Concrete implementation remains owned only through developer agents and must return to independent GPT-5.5 verification/review before acceptance.
+- Developer implementation packets must include `implementation_model: local-implementation/Qwen/Qwen3.6-27B-FP8` and `verification_model: openai/gpt-5.5`; retry overrides must preserve the original task scope, route, artifacts, and acceptance criteria.
+- Every CodeFactory retry uses `model_override: openai/gpt-5.5`; the override is attempt-scoped and does not change the original role, handoff route, or acceptance criteria.
 
 ## Role Hierarchy
 
@@ -21,7 +22,7 @@ The harness must enforce strict delegation with an executable role graph, workfl
 - `pir-initiator` starts and tracks the PIR only after principal planning and principal engineering receipts exist.
 - `product-owner` owns team story enrichment and final product closure for a team-owned scope.
 - `staff-engineer` owns team-level technical design, LLD, developer-ready context, and implementation alignment review.
-- `developer` implements only from complete staff-engineer/product-owner story packets using Ram/local implementation model.
+- `developer` implements only from complete staff-engineer/product-owner story packets using `local-implementation/Qwen/Qwen3.6-27B-FP8` for first attempts; retries and final verification use `openai/gpt-5.5`.
 - `code-reviewer`, `tester`, `ui-tester`, `test-lead`, `security-reviewer`, `database-reviewer`, and `integration-agent` provide independent evidence only; they do not close product acceptance.
 - `runtime-maintainer` routes runtime state and messages but does not make product or technical decisions.
 - `interactive-agent` records user interventions and routes affected tasks back to the current valid owner.
@@ -32,14 +33,14 @@ The harness must enforce strict delegation with an executable role graph, workfl
 visioner -> primary-planner -> principal-product-owner -> principal-planner -> principal-engineer -> pir-initiator -> product-owner -> staff-engineer -> principal-engineer -> staff-engineer -> product-owner -> developer -> staff-engineer -> code-reviewer -> developer -> tester -> developer -> ui-tester -> developer -> product-owner -> parent_return_to_owning_planner_branch -> next_scope_or_mission_completed
 ```
 
-Developer is the only concrete implementation stage; planning, implementation, validation, review, and retry stages use `openai/gpt-5.5` for the run.
+Developer is the only concrete implementation stage. First attempts use the active local role/implementation routing above; retries and final verification use `openai/gpt-5.5`.
 
 ## Context Budget And Parallelization
 
 There are two different delegation mechanisms:
 
 - Native OpenCode subagents are required for interactive `plan` and `build` session parallelism. Use them to isolate independent inspection, planning research, review surfaces, log analysis, documentation lookup, bounded implementation units, and bounded validation units inside the current user session.
-- PostgreSQL scheduler enqueue is required for Vision-loop role handoffs and durable factory continuation. It is the only transport for cross-role factory tasks.
+- PostgreSQL scheduler enqueue through runtime APIs is required for Vision-loop role handoffs and durable factory continuation. It is the primary and only authoritative transport for cross-role factory tasks; file mirrors and `cf_run_matrix_*` direct-mode helpers are compatibility fallback only.
 
 Do not treat these as interchangeable. Native OpenCode subagents do not perform CodeFactory cross-role handoffs, mutate dashboard/runtime state, advance workflow stages, create durable factory handoffs, or replace `cf_orchestrator_*`, `cf_runtime_enqueue_task`, shard receipts, or PostgreSQL task state. PostgreSQL scheduler enqueue remains authoritative for Vision-loop role handoffs and is not required for ordinary plan/build subagent work that is not a Vision-loop role handoff.
 
@@ -61,7 +62,7 @@ SSE disconnect, timeout, model timeout, missing child response, and stuck subage
 
 Analysis-only exits are forbidden. Every non-shard agent must exit with exactly one of: recorded handoff, blocker, escalation, retry/reinitiation receipt, review request, closure request, or product closure. If work belongs to another role, the current role records the valid downstream handoff instead of explaining why it cannot proceed.
 
-A handoff artifact alone is not delegation. Handoff completion requires `cf_orchestrator_evaluate_transition` approval plus durable PostgreSQL enqueue through `cf_runtime_enqueue_task` or a compatible DB enqueue. Direct `cf_run_matrix_record_handoff_and_start` is compatibility-only and must not be used as the execution transport for scheduler-mode work. Every handoff must state `spawn_required: true|false` in the handoff summary or required_action. Set `spawn_required: false` only when `to_agent` is the sender's immediate parent role and the sender is returning review/fix/validation evidence to an already-running parent branch. For every other handoff, set `spawn_required: true`, enqueue the DB task immediately, and stop owning receiver startup; the scheduler/router must claim and launch the receiver from PostgreSQL. Same-role shards must be enqueued/created as soon as an independent non-overlapping branch is identified, not after all planning finishes. Agents must never wait for every branch to be planned or implemented when a safe independent task can be queued now. If DB enqueue fails, record a blocker/retry artifact naming the failed enqueue and must not claim handoff success.
+A handoff artifact alone is not delegation. Handoff completion requires `cf_orchestrator_evaluate_transition` approval plus durable PostgreSQL enqueue through `cf_runtime_enqueue_task` or a compatible DB enqueue. Direct `cf_run_matrix_record_handoff_and_start` is compatibility-only and must not be used as the execution transport for scheduler-mode work. Developer implementation handoffs must fan out to the configured verification cohort and wait for stored fan-in policy closure before any direct next-role implementation handoff is made claimable; premature parallel staff/code/test/UI handoff is invalid. Every handoff must state `spawn_required: true|false` in the handoff summary or required_action. Set `spawn_required: false` only when `to_agent` is the sender's immediate parent role and the sender is returning review/fix/validation evidence to an already-running parent branch. For every other handoff, set `spawn_required: true`, enqueue the DB task immediately, and stop owning receiver startup; the scheduler/router must claim and launch the receiver from PostgreSQL. Same-role shards must be enqueued/created as soon as an independent non-overlapping branch is identified, not after all planning finishes. Agents must never wait for every branch to be planned or implemented when a safe independent task can be queued now. If DB enqueue fails, record a blocker/retry artifact naming the failed enqueue and must not claim handoff success.
 
 Retries are parent-owned. On any child timeout, SSE disconnect, model failure, invalid handoff, missing handoff, validation failure, or stuck-subagent issue, the immediate parent must record the failure classification and retry/reinitiation decision, preserve sibling-continuation state, and start the replacement child itself with references to prior session, handoff, shard, blocker, failure, and retry artifacts. Scheduler recovery must run every CodeFactory role retry with `model_override: openai/gpt-5.5`; first attempts continue to use the role's configured local model. The parent must not hand the failed child branch upward to its own parent while retries remain. Escalation upward is allowed only after bounded retries are exhausted, when policy/scope/secret/production risk blocks safe retry, or when the allowed role graph has no valid restart path. Replacement subagents must factor previous work and continue from those artifacts instead of starting from scratch.
 
@@ -146,7 +147,7 @@ Workflow stage is the strict business-process gate; runtime status is only execu
 
 ## Handoff Contract
 
-Every non-parent-return handoff must use `cf_orchestrator_evaluate_transition` and scheduler enqueue transport (`cf_runtime_enqueue_task` or compatible DB enqueue). Direct mode is legacy compatibility only; scheduler mode is authoritative: the parent records ready/pending work only, does not set `started`, and does not mark the receiver running. Cross-role handoff validation uses `action: record_handoff`, not `assign_child_task`; the sender must be `from_status: running`, the handoff transition must be `to_status: handoff`, and workflow stages must advance to the next allowed stage. Receiver runtime readiness happens only after the receiving worker atomically claims the task and writes a session/start artifact. Actual execution starts when the scheduler polls PostgreSQL tasks, applies concurrency and lock checks, creates a deterministic worker bootstrap prompt, and launches a receiver process; `started: true` is valid only after receiver claim/session startup. Agents may not depend on live parent chat context or passive file mirrors; durable DB tasks are the continuation mechanism. Agents must never start roles outside their direct command. Parent-return handoffs do not spawn a new agent; they must set `spawn_required: false`, name the parent session or upstream handoff being resumed when available, and provide enough evidence for that parent to continue. Required handoff fields are:
+Every non-parent-return handoff must use `cf_orchestrator_evaluate_transition` and scheduler enqueue transport (`cf_runtime_enqueue_task` or compatible DB enqueue). Direct mode is legacy compatibility only; scheduler mode is authoritative: the parent records ready/pending work only, does not set `started`, and does not mark the receiver running. `cf_run_matrix_*` may update compatibility mirrors only when the PostgreSQL/runtime API path is unavailable for a direct-mode legacy run; it must not bypass runtime APIs, scheduler claims, or dashboard synchronization. Cross-role handoff validation uses `action: record_handoff`, not `assign_child_task`; the sender must be `from_status: running`, the handoff transition must be `to_status: handoff`, and workflow stages must advance to the next allowed stage. Receiver runtime readiness happens only after the receiving worker atomically claims the task and writes a session/start artifact. Actual execution starts when the scheduler polls PostgreSQL tasks, applies concurrency and lock checks, creates a deterministic worker bootstrap prompt, and launches a receiver process; `started: true` is valid only after receiver claim/session startup. Agents may not depend on live parent chat context or passive file mirrors; durable DB tasks are the continuation mechanism. Agents must never start roles outside their direct command. Parent-return handoffs do not spawn a new agent; they must set `spawn_required: false`, name the parent session or upstream handoff being resumed when available, and provide enough evidence for that parent to continue. Required handoff fields are:
 
 Handoff fields must use project-relative paths only. For the active project root, set `selected_folder` to `"."`. Do not pass absolute project paths, external absolute paths, or copied absolute paths from search/file tools into `selected_folder`, `artifact_paths`, evidence, scope fields, or the spawned agent prompt.
 
@@ -206,7 +207,7 @@ For each active PII, the chain must progress to `pir-initiator`, then team-owned
 
 ## Completion Rule
 
-A story can move to `closed` only when Product Owner has validated all required receipts: principal product requirement, principal planner PII plan, principal engineer team/scope approval, PIR initiation, product story context, staff LLD, Ram implementation, staff implementation review, code review, functional test, UI/UX test, and final product closure.
+A story can move to `closed` only when Product Owner has validated all required receipts: principal product requirement, principal planner PII plan, principal engineer team/scope approval, PIR initiation, product story context, staff LLD, local implementation receipt for `local-implementation/Qwen/Qwen3.6-27B-FP8`, staff implementation review, code review, functional test, UI/UX test, and final product closure.
 
 ## Execution Boundary
 

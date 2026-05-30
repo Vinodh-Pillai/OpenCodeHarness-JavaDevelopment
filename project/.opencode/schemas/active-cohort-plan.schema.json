@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Active Cohort Plan",
+  "type": "object",
+  "required": ["run_id", "delivery_mode", "active_slice_ids", "why_safe_parallel", "edit_scope_conflicts", "validation_isolation", "shared_runtime_state_risks", "fan_in_owner"],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1 },
+    "delivery_mode": { "enum": ["incremental_pii", "parallel_pii_cohorts", "throughput_parallel"] },
+    "active_slice_ids": { "type": "array", "items": { "type": "string" } },
+    "why_safe_parallel": { "type": "array" },
+    "edit_scope_conflicts": { "type": "array" },
+    "validation_isolation": { "type": "array" },
+    "shared_runtime_state_risks": { "type": "array" },
+    "fan_in_owner": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": true
+}

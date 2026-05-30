@@ -1,0 +1,30 @@
+{
+  "run_id": "run-synthetic-dag",
+  "slice_id": "slice-a",
+  "work_units": [
+    {
+      "unit_id": "unit-a-backend",
+      "objective": "Implement backend behavior for slice-a",
+      "read_scope": ["code/backend/a", "tests/backend/a"],
+      "edit_scope": ["code/backend/a"],
+      "execute_scope": ["npm test"],
+      "acceptance_criteria": ["Given synthetic input, When endpoint is called, Then result is returned"],
+      "dependencies": [],
+      "validation": ["npm test"],
+      "receipt_path": ".agent-runtime/runs/run-synthetic-dag/current/developer/unit-a-backend/implementation-receipt.json",
+      "stop_condition": "receipt_written"
+    },
+    {
+      "unit_id": "unit-a-tests",
+      "objective": "Add tests for slice-a behavior",
+      "read_scope": ["code/backend/a", "tests/backend/a"],
+      "edit_scope": ["tests/backend/a"],
+      "execute_scope": ["npm test"],
+      "acceptance_criteria": ["Given tests run, When slice-a behavior exists, Then tests pass"],
+      "dependencies": ["unit-a-backend"],
+      "validation": ["npm test"],
+      "receipt_path": ".agent-runtime/runs/run-synthetic-dag/current/developer/unit-a-tests/implementation-receipt.json",
+      "stop_condition": "receipt_written"
+    }
+  ]
+}

@@ -4,7 +4,7 @@ Generated: 2026-05-07
 
 ## Purpose
 
-This catalog documents the user-facing CodeFactory commands configured in `project/opencode.json`, `project/opencode.jsonc`, `global/.config/opencode/opencode.json`, and `global/.config/opencode/opencode.jsonc`.
+This catalog documents the user-facing CodeFactory commands configured in `.opencode/opencode.jsonc` and mirrored into `project/opencode.jsonc` and `global/.config/opencode/opencode.jsonc` when harness mirrors are synced.
 
 Commands are convenience entry points. They do not replace task packets, runtime policy, role boundaries, validation, review, or PostgreSQL runtime truth.
 
@@ -14,10 +14,10 @@ Commands are convenience entry points. They do not replace task packets, runtime
 
 - Default agent: `visioner`
 - Purpose: start or resume a CodeFactory run from a requirement document or request.
-- Mutates runtime state: yes, through governed runtime artifacts and tools.
+- Mutates runtime state: yes, through `cf_orchestrator_evaluate_transition` and PostgreSQL scheduler enqueue with `spawn_required:true`.
 - May implement application code: no, unless a complete task packet explicitly assigns application implementation.
-- Required output: vision, PRD or product brief, story map, functional slices, DAG, task packets, dashboard state, and handoff artifacts.
-- Stop condition: blocking requirement decision, missing source document, unclear scope, unauthorized application implementation, or unsafe external assimilation.
+- Required output: one ready PostgreSQL task for `primary-planner`.
+- Stop condition: enqueue success reported as `handoff: run_id=<id> task_id=<id> status=ready source=postgres`, or bounded runtime retries fail and a blocker is recorded.
 
 ### `cf-slices`
 
@@ -60,8 +60,99 @@ Commands are convenience entry points. They do not replace task packets, runtime
 - Mutates runtime state: no.
 - Required configuration: PostgreSQL-backed runtime defaults or `CODEFACTORY_PG_URL` override.
 - If configuration is missing or disabled: report that PostgreSQL runtime is unreachable.
-- Required output: runtime mode, selected folder, pushed `0`, archived `0`, pending `0`, and confirmation that runtime writes go through `/runtime/outbox`.
+- Required output: runtime mode, selected folder, PostgreSQL reachability/status, pushed `0`, archived `0`, pending `0`, and confirmation that file-backed push is disabled because runtime writes are PostgreSQL-native.
 - Stop condition: status reported or PostgreSQL runtime is unreachable.
+
+## Fast Lane Commands
+
+These commands run in the current OpenCode session only. They do not start Visioner, the full factory chain, or PostgreSQL scheduler handoffs.
+
+### `cf-implement`
+
+- Default agent: `developer`
+- Purpose: implement one bounded code change from a minimal direct task packet.
+- Required guard: if the request is broad, product-scoped, unsafe, or lacks an edit boundary, stop and direct the user to `/cf-vision`.
+
+### `cf-fix`
+
+- Default agent: `developer`
+- Purpose: fix one bounded defect or validation failure.
+- Required guard: if the defect needs product decisions, new scope, or multi-role acceptance, stop and direct the user to `/cf-vision`.
+
+### `cf-test`
+
+- Default agent: `tester`
+- Purpose: run or author bounded functional validation.
+- Required guard: if validation needs product closure or broad factory evidence, stop and direct the user to `/cf-vision`.
+
+### `cf-ui-check`
+
+- Default agent: `ui-tester`
+- Purpose: perform bounded UI validation.
+- Required guard: if the check requires product closure, release mutation, or broad factory evidence, stop and direct the user to `/cf-vision`.
+
+## Vertical Slice DAG Throughput Commands
+
+### `cf-plan-slices`
+
+- Default agent: `principal-planner`
+- Purpose: plan vertical slices and select `incremental_pii`, `parallel_pii_cohorts`, or `throughput_parallel`.
+- Required output: active/provisional slices, acceptance criteria, dependencies, risks, delivery mode, and evidence paths.
+
+### `cf-plan-dag`
+
+- Default agent: `principal-planner`
+- Purpose: convert active slices into dependency-aware DAG nodes.
+- Required output: DAG node ids, `dag_node_statuses`, dependency edges, scopes, conditional verifier triggers, and `ready_parallel` classification.
+
+### `cf-start-cohort`
+
+- Default agent: `principal-planner`
+- Purpose: start a dependency-safe throughput cohort.
+- Required guard: every node must satisfy `throughput_parallel_requires` before scheduler enqueue.
+- Required output: cohort policy, worker unit packets, queued nodes, and blockers.
+
+### `cf-implement-cohort`
+
+- Default agent: `staff-engineer`
+- Purpose: fan out developer-ready implementation worker units for a started cohort.
+- Required output: developer node packets, edit-scope isolation proof, verifier trigger list, and fan-in owner.
+
+### `cf-dag-status`
+
+- Default agent: `runtime-maintainer`
+- Purpose: show cohort and DAG node status.
+- Required output: delivery mode, cohort id, node counts by status, running workers, `fan_in_pending`, `verifier_pending`, blockers, and next manager action.
+
+### `cf-next-ready`
+
+- Default agent: `runtime-maintainer`
+- Purpose: list ready parallel DAG nodes without claiming them.
+- Required output: nodes with `ready_parallel` status and the safety checks that make them eligible.
+
+### `cf-fanin`
+
+- Default agent: `staff-engineer`
+- Purpose: merge worker and verifier receipts for a cohort or DAG node.
+- Required output: fan-in rollup, conflicts, required fixes, approved receipts, and one downstream handoff, retry, or blocker.
+
+### `cf-dev`
+
+- Default agent: `developer`
+- Purpose: fast-lane alias for bounded current-session implementation.
+- Required guard: use `/cf-vision`, `/cf-start-cohort`, or `/cf-implement-cohort` for product-scoped or DAG-throughput work.
+
+### `cf-parallel`
+
+- Default agent: `principal-planner`
+- Purpose: plan and start safe `throughput_parallel` work.
+- Required output: throughput safety proof, cohort metadata, queued worker units, blockers, and conditional verifier policy.
+
+### `cf-ship`
+
+- Default agent: `product-owner`
+- Purpose: run final evidence review and closure routing for a cohort.
+- Required output: product closure receipt or allowed-chain fix route. Shipping without developer, review, test, UI, and conditional verifier receipts is blocked.
 
 ## Existing Harness Commands
 
@@ -79,9 +170,9 @@ Commands are convenience entry points. They do not replace task packets, runtime
 
 ### `cf-review`
 
-- Default agent: `architect`
-- Purpose: review a completed task.
-- Required guard: review must use result artifacts and allowed validation, then record approval or rejection.
+- Default agent: `staff-engineer`
+- Purpose: review a completed team-scoped implementation task, or route broader cross-team/platform review to `principal-engineer`.
+- Required guard: review must use result artifacts and allowed validation, then record approval or rejection through orchestrator/runtime receipt tools. Do not route to `architect`; it is disabled in the strict chain.
 
 ### `cf-factory`
 
@@ -91,7 +182,7 @@ Commands are convenience entry points. They do not replace task packets, runtime
 
 ### `cf-slice`
 
-- Default agent: `product-owner`
+- Default agent: `principal-planner`
 - Purpose: convert a requirement document into vertical functional slices.
 - Required guard: produce slices and gates only; do not implement code.
 
@@ -103,8 +194,8 @@ Commands are convenience entry points. They do not replace task packets, runtime
 
 ### `cf-design-review`
 
-- Default agent: `architect`
-- Purpose: review design readiness before UI implementation.
+- Default agent: `staff-engineer`
+- Purpose: review design readiness before UI implementation, routing broad/cross-team design questions to `principal-engineer`.
 - Required guard: design work must be spec-first with responsive and accessibility evidence.
 
 ### `cf-retro`
@@ -145,7 +236,7 @@ Refresh dashboard mirror:
 /cf-sync-dashboard
 ```
 
-Push file-backed outbox events later:
+Report PostgreSQL-native runtime status:
 
 ```text
 /cf-runtime-push
@@ -154,9 +245,8 @@ Push file-backed outbox events later:
 ## Safety Notes
 
 - Commands route work to roles; they do not bypass role boundaries.
-- PostgreSQL is used when backend configuration is present.
-- If PostgreSQL is not configured, `.agent-runtime/current` is the file-backed runtime source.
-- File-backed events should preserve enough data to push to PostgreSQL later.
+- PostgreSQL is the runtime source of truth. `.agent-runtime/current` is a local mirror and evidence/log area only.
+- File-backed runtime push is disabled; `/cf-runtime-push` reports PostgreSQL runtime status and does not push local outbox files.
 - Task packets remain mandatory for autonomous implementation.
 - Evidence remains mandatory before review or closure.
 - External repositories may inform patterns but must not be copied into the harness.

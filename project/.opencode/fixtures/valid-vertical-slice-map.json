@@ -1,0 +1,45 @@
+{
+  "run_id": "run-synthetic-dag",
+  "capability_map_ref": ".agent-runtime/runs/run-synthetic-dag/current/planning/capability-map.json",
+  "slices": [
+    {
+      "slice_id": "slice-a",
+      "capability_id": "cap-a",
+      "user_observable_behavior": "Backend endpoint returns the synthetic result",
+      "frontend_scope": [],
+      "backend_scope": ["code/backend/a"],
+      "data_scope": [],
+      "integration_scope": [],
+      "validation_scope": ["tests/backend/a"],
+      "dependencies": [],
+      "risk_class": "R1",
+      "can_parallelize": true
+    },
+    {
+      "slice_id": "slice-b",
+      "capability_id": "cap-a",
+      "user_observable_behavior": "UI displays the synthetic result shell",
+      "frontend_scope": ["code/ui/b"],
+      "backend_scope": [],
+      "data_scope": [],
+      "integration_scope": [],
+      "validation_scope": ["tests/ui/b"],
+      "dependencies": [],
+      "risk_class": "R1",
+      "can_parallelize": true
+    },
+    {
+      "slice_id": "slice-c",
+      "capability_id": "cap-a",
+      "user_observable_behavior": "UI reads backend result from slice-a",
+      "frontend_scope": ["code/ui/c"],
+      "backend_scope": ["code/backend/a"],
+      "data_scope": [],
+      "integration_scope": ["code/contracts/a"],
+      "validation_scope": ["tests/integration/c"],
+      "dependencies": ["slice-a"],
+      "risk_class": "R2",
+      "can_parallelize": false
+    }
+  ]
+}

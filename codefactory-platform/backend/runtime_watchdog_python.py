@@ -177,6 +177,85 @@ def process_alive(pid):
     return False
 
 
+def table_exists(conn, table):
+    return bool(conn.execute("select to_regclass(%s) as name", [table]).fetchone()["name"])
+
+
+def recompute_active_cohort_status(conn, run_id, cohort_id, graph_metadata):
+    if not run_id or not cohort_id or cohort_id == "single" or not table_exists(conn, "active_cohorts"):
+        return
+    cohort = conn.execute("select * from active_cohorts where run_id=%s and cohort_id=%s", [run_id, cohort_id]).fetchone()
+    if not cohort:
+        return
+    node_ids = cohort.get("node_ids") or []
+    if isinstance(node_ids, str):
+        try:
+            node_ids = json.loads(node_ids)
+        except Exception:
+            node_ids = []
+    statuses = []
+    if table_exists(conn, "work_units"):
+        if node_ids:
+            statuses.extend(row["status"] for row in conn.execute("select status from work_units where run_id=%s and node_id = any(%s)", [run_id, node_ids]).fetchall() if row.get("status"))
+        else:
+            statuses.extend(row["status"] for row in conn.execute("select status from work_units where run_id=%s and metadata->>'cohort_id'=%s", [run_id, cohort_id]).fetchall() if row.get("status"))
+    if table_exists(conn, "dag_nodes"):
+        if node_ids:
+            statuses.extend(row["status"] for row in conn.execute("select status from dag_nodes where run_id=%s and node_id = any(%s)", [run_id, node_ids]).fetchall() if row.get("status"))
+        else:
+            statuses.extend(row["status"] for row in conn.execute("select status from dag_nodes where run_id=%s and metadata->>'cohort_id'=%s", [run_id, cohort_id]).fetchall() if row.get("status"))
+    normalized = ["closed" if status in {"closed", "done", "completed"} else "running" if status in {"claimed", "running", "in_progress", "ready", "retrying"} else str(status) for status in statuses]
+    if not normalized:
+        return
+    if all(status == "closed" for status in normalized):
+        cohort_status = "closed"
+    elif any(status == "blocked" for status in normalized):
+        cohort_status = "blocked"
+    elif any(status == "running" for status in normalized):
+        cohort_status = "running"
+    elif all(status == "verifying" for status in normalized):
+        cohort_status = "verifying"
+    else:
+        cohort_status = "active"
+    source = "active_cohorts.node_ids" if node_ids else "metadata.cohort_id_fallback"
+    conn.execute("update active_cohorts set status=%s, updated_at=now(), metadata=metadata || %s::jsonb where run_id=%s and cohort_id=%s", [cohort_status, json.dumps({**graph_metadata, "cohort_status_source": source, "cohort_work_statuses": normalized}), run_id, cohort_id])
+
+
+def sync_work_graph_state(conn, task, status, failure_class=None):
+    metadata = task.get("metadata") or {}
+    run_id = task.get("run_id")
+    task_id = task.get("task_id")
+    if not run_id or not task_id:
+        return
+    graph_metadata = {"last_task_id": task_id, "last_task_status": status, "failure_class": failure_class, "updated_by": "runtime_watchdog_python"}
+    work_unit_id = metadata.get("work_unit_id") or metadata.get("unit_id")
+    node_id = metadata.get("dag_node_id") or metadata.get("node_id")
+    dag_id = metadata.get("dag_id")
+    pii_id = metadata.get("active_pii_id") or metadata.get("pii_id")
+    cohort_id = metadata.get("cohort_id") or "single"
+    dependency_state = "blocked" if status == "blocked" else "ready_parallel"
+    if table_exists(conn, "work_units") and work_unit_id:
+        conn.execute("update work_units set status=%s, updated_at=now(), metadata=metadata || %s::jsonb where run_id=%s and work_unit_id=%s", [status, json.dumps(graph_metadata), run_id, work_unit_id])
+    if table_exists(conn, "dag_nodes") and (node_id or task_id):
+        conn.execute("update dag_nodes set status=%s, dependency_state=%s, updated_at=now(), metadata=metadata || %s::jsonb where run_id=%s and (node_id=%s or task_id=%s)", [status, dependency_state, json.dumps(graph_metadata), run_id, node_id, task_id])
+    if table_exists(conn, "pii_status_index") and pii_id:
+        conn.execute(
+            """
+            insert into pii_status_index(run_id, pii_id, cohort_id, status, activation_state, dependency_state, active_task_count, blocked_task_count, done_task_count, metadata, updated_at)
+            values (%s,%s,%s,%s,'active',%s,0,%s,%s,%s::jsonb,now())
+            on conflict (run_id, pii_id, cohort_id) do update set
+              status=excluded.status,
+              dependency_state=excluded.dependency_state,
+              blocked_task_count=pii_status_index.blocked_task_count + excluded.blocked_task_count,
+              done_task_count=pii_status_index.done_task_count + excluded.done_task_count,
+              metadata=pii_status_index.metadata || excluded.metadata,
+              updated_at=now()
+            """,
+            [run_id, pii_id, cohort_id, status, dependency_state, 1 if status == "blocked" else 0, 1 if status == "done" else 0, json.dumps(graph_metadata)],
+        )
+    recompute_active_cohort_status(conn, run_id, cohort_id, graph_metadata)
+
+
 def requeue_or_block(conn, task, failure_class, summary, strategy, artifacts=None):
     artifacts = artifacts or []
     blocked_context = task.get("blocked_context") or (task.get("metadata") or {}).get("blocked_context") or {}
@@ -186,10 +265,12 @@ def requeue_or_block(conn, task, failure_class, summary, strategy, artifacts=Non
     conn.execute("insert into task_failures(failure_id, run_id, task_id, attempt, failure_class, summary, last_heartbeat_at, recommended_strategy, artifacts) values (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) on conflict do nothing", [f"failure-{task['task_id']}-{int(time.time()*1000)}", task["run_id"], task["task_id"], task.get("attempt") or 0, failure_class, summary, task.get("heartbeat_at"), strategy, json.dumps(artifacts)])
     context = {"failure_class": failure_class, "summary": summary, "recommended_strategy": strategy, "watchdog": True, "terminal_artifact": artifacts[0] if artifacts else None, "model_override": "openai/gpt-5.5"}
     if failure_class != "invalid_handoff_artifact" and int(task.get("attempt") or 0) < int(task.get("max_retries") or DEFAULT_MAX_RETRIES):
+        sync_work_graph_state(conn, task, "ready", failure_class)
         conn.execute("update tasks set status='ready', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{retry_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(context), task["task_id"]])
         conn.execute("update handoffs set lifecycle_status='pending', claimed_at=null where task_id=%s and lifecycle_status='claimed'", [task["task_id"]])
         append("requeued task", {"task_id": task["task_id"], "failure_class": failure_class})
     else:
+        sync_work_graph_state(conn, task, "blocked", failure_class)
         conn.execute("update tasks set status='blocked', claim_id=null, worker_id=null, session_id=null, lease_expires_at=null, metadata=jsonb_set(coalesce(metadata,'{}'::jsonb), '{blocked_context}', %s::jsonb), updated_at=now() where task_id=%s", [json.dumps(context), task["task_id"]])
         conn.execute("update handoffs set lifecycle_status='failed', completed_at=coalesce(completed_at, now()) where task_id=%s and lifecycle_status in ('pending','claimed')", [task["task_id"]])
         append("blocked task", {"task_id": task["task_id"], "failure_class": failure_class})
@@ -265,6 +346,8 @@ def run_once():
             metadata = worker.get("metadata") or {}
             alive = process_alive(worker.get("pid"))
             if worker.get("task_status") in {"done", "handoff", "review", "blocked", "failed", "cancelled"}:
+                graph_status = "done" if worker.get("task_status") in {"done", "handoff", "review"} else "blocked"
+                sync_work_graph_state(conn, {"task_id": worker["task_id"], "run_id": worker.get("task_run_id") or worker.get("run_id"), "metadata": worker.get("task_metadata") or {}}, graph_status, None if graph_status == "done" else "terminal_task_status")
                 kill_process_tree(metadata.get("child_pid") or worker.get("pid"))
                 if metadata.get("supervisor_pid"):
                     kill_process_tree(metadata.get("supervisor_pid"))

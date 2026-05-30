@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Technical Boundary Map",
+  "type": "object",
+  "required": ["run_id", "bounded_contexts", "services", "modules", "contracts", "data_boundaries", "ownership", "cross_cutting_concerns", "edit_scope_partitions", "validation_partitions"],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1 },
+    "bounded_contexts": { "type": "array" },
+    "services": { "type": "array" },
+    "modules": { "type": "array" },
+    "contracts": { "type": "array" },
+    "data_boundaries": { "type": "array" },
+    "ownership": { "type": "array" },
+    "cross_cutting_concerns": { "type": "array" },
+    "edit_scope_partitions": { "type": "array" },
+    "validation_partitions": { "type": "array" }
+  },
+  "additionalProperties": true
+}

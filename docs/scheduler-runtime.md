@@ -31,27 +31,49 @@ The committed Kubernetes manifest is local/dev-only and uses Postgres trust auth
 
 ## Scheduler
 
-Start the lightweight Python scheduler daemon:
+Start or restart the scheduler through the daemon manager. On Windows, daemon `start` and `restart` must run in the background through the approved headless conhost wrapper:
 
 ```text
-python codefactory-platform/backend/scheduler_python.py
+Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "start") -WorkingDirectory "<repo-root>" -WindowStyle Hidden
 ```
 
-For a global OpenCode install, use the mirrored scheduler script and point it at the selected project folder:
+Use `restart` in the same wrapper when refreshing a running daemon set:
 
 ```text
-CODEFACTORY_SELECTED_FOLDER=. python ~/.config/opencode/scheduler/scheduler_python.py
+Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "restart") -WorkingDirectory "<repo-root>" -WindowStyle Hidden
 ```
 
-The global scheduler has a local/dev default database URL of `postgresql://codefactory@192.168.4.102:30432/codefactory`, matching the committed Kubernetes Postgres service. Override `CODEFACTORY_PG_URL` only when using a different database.
-
-Run it continuously in a separate terminal before or during a factory run:
+Verify after the background launch returns:
 
 ```text
-python ~/.config/opencode/scheduler/scheduler_python.py
+python codefactory-platform/backend/runtime_daemons.py status
+GET /api/scheduler
 ```
 
-The Python scheduler and handoff router read `tasks`, `handoffs`, `worker_processes`, and `scheduler_state` from PostgreSQL. File artifacts are not authoritative. By default, the Python scheduler polls every 30 seconds; override with `CODEFACTORY_PY_SCHEDULER_POLL_SECONDS` only for local diagnostics.
+The global scheduler has a local/dev default database URL of `postgresql://codefactory@192.168.4.102:30432/codefactory`, matching the committed Kubernetes Postgres service. Override `CODEFACTORY_PG_URL` only when using a different database. Do not run `scheduler_python.py` or `runtime_daemons.py start|restart` as foreground long-running commands.
+
+Stopping and status inspection may use the foreground daemon manager commands because they are bounded:
+
+```text
+python codefactory-platform/backend/runtime_daemons.py status
+python codefactory-platform/backend/runtime_daemons.py stop
+```
+
+The Python scheduler and handoff router read `tasks`, `handoffs`, `worker_processes`, and `scheduler_state` from PostgreSQL. File artifacts are not authoritative, and there is no file-backed runtime fallback for scheduler-mode commands. `/cf-runtime-push` reports PostgreSQL-native status and does not push local outbox files. By default, the Python scheduler polls every 2 seconds; override with `CODEFACTORY_PY_SCHEDULER_POLL_SECONDS` only for local diagnostics.
+
+Operator note: `python codefactory-platform/backend/scheduler_python.py` is the scheduler implementation entrypoint, but operators must not run it as a foreground daemon. Use the background daemon wrapper above for start/restart and reserve direct Python invocations for bounded diagnostics explicitly documented by the daemon tooling.
+
+## Vertical Slice DAG Throughput Mode
+
+Throughput mode uses the same PostgreSQL scheduler, claim, lock, worker-supervisor, and worker-outbox path as normal handoffs. It changes planning metadata and fan-out policy, not the runtime source of truth.
+
+- `delivery_mode=throughput_parallel` means managers may enqueue multiple independent DAG worker units from the same active cohort.
+- A node may run only when its `dag_node_status` is `ready_parallel` and the manager has proven `throughput_parallel_requires`: no dependency conflict, no overlapping edit scope, isolated validation evidence paths, no shared mutable runtime state, bounded worker unit packet, fan-in owner, conditional verifier policy, and PostgreSQL enqueue/claim authority.
+- Worker units are same-role shards with DAG metadata. They write receipts only and never perform downstream handoffs.
+- Manager agents perform fan-in. They merge worker receipts, resolve conflicts, wait for conditional verifier receipts, then create exactly one downstream handoff, retry, or blocker.
+- Conditional verifiers are triggered by touched surfaces: security, database, integration, release, and UI validation run only when the DAG node risk or artifacts require them.
+- Runtime prompts should prefer the actual aliases `cf_runtime_planning_compiler_enqueue`, `cf_runtime_planning_compiler_next_ready`, `cf_runtime_planning_compiler_start_cohort`, `cf_runtime_planning_compiler_fanin`, `cf_runtime_developer_work_units_create`, `cf_runtime_developer_work_units_batch_enqueue`, `cf_runtime_swarm_rollups_record`, and `cf_runtime_dag_node_status`; the existing `cf_runtime_dag_enqueue`, `cf_runtime_dag_next_ready`, `cf_runtime_dag_start_cohort`, `cf_runtime_dag_fanin`, `cf_runtime_dag_status`, `cf_runtime_work_units_create`, `cf_runtime_work_units_batch_enqueue`, and `cf_runtime_context_packets_create` tool names stay supported as compatibility names.
+- Runtime status commands such as `/cf-dag-status` and `/cf-next-ready` must read PostgreSQL first and treat `.agent-runtime/current` as a mirror.
 
 On Windows, run daemon `start` and `restart` in the background with `Start-Process -FilePath "conhost.exe" -ArgumentList @("--headless", "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "codefactory-platform/backend/runtime_daemons.ps1", "-Action", "restart") -WorkingDirectory "<repo-root>" -WindowStyle Hidden`. Verify with `python codefactory-platform/backend/runtime_daemons.py status` and `GET /api/scheduler` after the background launch returns.
 
@@ -72,7 +94,7 @@ Set `CODEFACTORY_OPENCODE_WORKER_COMMAND` to an argv-style template to override 
    - Parent-return handoffs must use `spawn_required:false`, target the immediate parent role, name a substantive return artifact, acquire `parent_return_locks`, mark the child done, store `parent_return_context`, and requeue the persisted parent branch with `spawn_required:true`. They must not create a Visioner loop or duplicate child task.
    - Parallel PII cohorts use run-scoped metadata: `delivery_mode=parallel_pii_cohorts`, `active_pii_ids`, `cohort_id`, `parallel_pii_policy`, and isolated validation paths. Dashboard lanes group tasks by `run_id`, `active_pii_id`, and `cohort_id`; `.agent-runtime/current` is only a mirror.
 8. The supervisor keeps raw stdout/stderr logs and writes a readable chat transcript beside them at `.agent-runtime/current/scheduler/logs/<worker_id>.chat.log`.
-8. Each research-and-repair loop must begin from a clean local workspace and fresh runtime: delete files under the selected project folder, clear local runtime mirror state, and clear targeted CodeFactory PostgreSQL runtime/orchestration state before enqueueing a fresh Visioner task. PostgreSQL remains the source of truth during execution; cleanup must not drop schemas/databases or touch unrelated external data.
+8. Each research-and-repair loop that intentionally starts fresh must use scoped cleanup only: archive or remove task-owned generated artifacts under `.agent-runtime/**`, `.agent-dag/**`, and other explicitly named run artifact paths, clear local runtime mirror state through approved runtime cleanup tools, and clear only the targeted CodeFactory PostgreSQL runtime/orchestration rows for that run before enqueueing a fresh Visioner task. PostgreSQL remains the source of truth throughout cleanup. It must not imply or perform broad selected-folder deletion, source-code deletion, schema/database drops, or cleanup of unrelated external data.
 9. Worker completes with result, next handoff, blocker, or failure.
 10. Scheduler reaps stale workers, records retry context, releases locks, and requeues while retries remain.
 11. Worker process rows record supervisor and child PIDs; stop/reap paths terminate the child process tree so stopped loops do not leave orphaned OpenCode workers.

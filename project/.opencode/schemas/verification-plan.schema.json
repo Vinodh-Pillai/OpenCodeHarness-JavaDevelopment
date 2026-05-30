@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Verification Plan",
+  "type": "object",
+  "required": ["run_id", "slice_id", "required_verifiers", "conditional_verifiers", "review_units", "test_units", "ui_units", "integration_units", "database_units", "security_units", "release_units", "closure_requirements"],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1 },
+    "slice_id": { "type": "string", "minLength": 1 },
+    "required_verifiers": { "type": "array", "items": { "type": "string" } },
+    "conditional_verifiers": { "type": "array", "items": { "type": "string" } },
+    "review_units": { "type": "array" },
+    "test_units": { "type": "array" },
+    "ui_units": { "type": "array" },
+    "integration_units": { "type": "array" },
+    "database_units": { "type": "array" },
+    "security_units": { "type": "array" },
+    "release_units": { "type": "array" },
+    "closure_requirements": { "type": "array" }
+  },
+  "additionalProperties": true
+}

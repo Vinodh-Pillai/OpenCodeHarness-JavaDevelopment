@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeFactory Dependency DAG",
+  "type": "object",
+  "required": ["run_id", "nodes", "edges", "active_cohort"],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1 },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["node_id", "slice_id", "type", "depends_on", "blocks", "status", "edit_scope", "validation_scope", "shared_runtime_state"],
+        "properties": {
+          "node_id": { "type": "string", "minLength": 1 },
+          "slice_id": { "type": "string", "minLength": 1 },
+          "type": { "enum": ["vertical_slice", "technical_enabler", "verification", "release"] },
+          "depends_on": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "blocks": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "status": { "enum": ["provisional", "blocked", "waiting_on_completed_dependency", "waiting_on_started_sibling", "ready_parallel", "queued", "claimed", "running", "fan_in_pending", "verifier_pending", "done", "rejected", "cancelled"] },
+          "edit_scope": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "validation_scope": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "shared_runtime_state": { "type": "boolean" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "type"],
+        "properties": {
+          "from": { "type": "string", "minLength": 1 },
+          "to": { "type": "string", "minLength": 1 },
+          "type": { "enum": ["depends_on", "blocks", "validates", "releases", "related"] },
+          "reason": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "active_cohort": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+  },
+  "additionalProperties": true
+}

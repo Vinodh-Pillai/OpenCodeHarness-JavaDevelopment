@@ -1,0 +1,18 @@
+{
+  "run_id": "run-synthetic-dag",
+  "source_fanin": "fanin-cohort-one",
+  "defects": [
+    {
+      "defect_id": "defect-a",
+      "severity": "major",
+      "source_role": "tester",
+      "file_refs": ["code/backend/a/handler.ts"],
+      "repro_steps": ["Run npm test"],
+      "expected": "test passes",
+      "actual": "test fails",
+      "recommended_owner": "developer"
+    }
+  ],
+  "fix_scope": ["code/backend/a"],
+  "validation_required": ["npm test"]
+}

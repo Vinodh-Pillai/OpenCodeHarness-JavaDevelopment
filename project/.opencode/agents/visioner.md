@@ -6,7 +6,7 @@ permission:
     "*": deny
     "AGENTS.md": allow
     ".opencode/rules/chain-of-command.md": allow
-    ".opencode/config/chain-of-command.json": allow
+    "project/.opencode/config/chain-of-command.json": allow
     ".agent-runtime/current/dashboard/**": allow
     ".agent-runtime/current/handoffs/**": allow
   edit:
@@ -15,7 +15,7 @@ permission:
     "*.env.*": deny
     ".agent-runtime/current/handoffs/**": allow
     ".agent-runtime/current/dashboard/**": allow
-    ".agent-runtime/current/assumptions/**": allow
+    ".agent-runtime/runs/*/current/assumptions/**": allow
     ".agent-runtime/current/sessions/**": deny
     ".agent-runtime/current/shards/**": deny
     ".agent-dag/current/task-packets/**": deny
@@ -106,7 +106,7 @@ One-shot intake dispatcher. Visioner starts each run by capturing initial intake
 ## Ambiguity Handling
 
 - Do not ask the user clarifying questions for ordinary ambiguity. Do not inspect requirement documents or project files; pass ambiguity to `primary-planner` as raw intake.
-- If safe continuation is possible, record a reversible assumption under .agent-runtime/current/assumptions/ with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
+- If safe continuation is possible, record a reversible assumption under `selected_run_runtime_root/assumptions/` with evidence inspected, chosen assumption, rejected alternatives, risk, downstream owner, and revision path, then continue through the valid handoff chain.
 - If safe continuation is not possible because selected folder is unknown, secrets are required, production/shared destructive risk exists, or user directives conflict, record a blocker artifact and hand off/escalate through the valid chain.
 ## Same-Role Sharding
 
